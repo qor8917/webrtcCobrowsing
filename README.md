@@ -28,5 +28,5 @@ Janus 미디어 포트는 UDP 20000–20100 (이 PC에서 10000–10100은 다�
 ```bash
 cd server && npm test
 cd web && npm test
-docker run --rm --entrypoint npm cobrowse-browser test   # 크롬이 필요한 테스트
+docker compose --profile image build browser-image && docker run --rm --entrypoint npm cobrowse-browser test   # 크롬이 필요한 테스트
 ```

@@ -2,6 +2,11 @@
   "name": "cobrowse-browser",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node --test" },
-  "dependencies": { "puppeteer-core": "^23.11.1", "ws": "^8.18.0" }
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.js"
+  },
+  "dependencies": {
+    "puppeteer-core": "^23.11.1",
+    "ws": "^8.18.0"
+  }
 }
