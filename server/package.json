@@ -1,0 +1,7 @@
+{
+  "name": "cobrowse-server",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" },
+  "dependencies": { "ws": "^8.18.0" }
+}

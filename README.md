@@ -1,0 +1,30 @@
+# WebRTC 코브라우징 데모
+
+상담사(PC)와 고객(모바일)이 1:1 통화 중에, 서버 Docker 컨테이너의 크롬 화면을 Janus로 같이 보고 같이 조작하는 데모.
+설계: `docs/superpowers/specs/2026-12-10-webrtc-cobrowsing-design.md`
+
+## 실행 (Windows 11 + Docker Desktop)
+
+1. `.env.example`을 `.env`로 복사하고 `HOST_IP`에 이 PC의 LAN IP를 넣는다 (`ipconfig`의 Wi-Fi IPv4).
+2. 인증서: Git Bash에서 `bash scripts/gen-cert.sh`
+3. 방화벽 (관리자 PowerShell, 한 번만):
+   ```powershell
+   New-NetFirewallRule -DisplayName cobrowse-udp -Direction Inbound -Protocol UDP -LocalPort 20000-20100 -Action Allow
+   New-NetFirewallRule -DisplayName cobrowse-https -Direction Inbound -Protocol TCP -LocalPort 8443 -Action Allow
+   ```
+4. 빌드와 실행:
+   ```bash
+   docker compose --profile image build browser-image
+   docker compose up -d --build
+   ```
+5. PC: `https://localhost:8443/` → 새 상담. 폰(같은 Wi-Fi): 상담사 화면에 나오는 고객 링크 `https://<HOST_IP>:8443/customer.html?room=...` 열기 → 인증서 경고에서 "계속".
+
+Janus 미디어 포트는 UDP 20000–20100 (이 PC에서 10000–10100은 다른 컨테이너가 사용 중).
+
+## 테스트
+
+```bash
+cd server && npm test
+cd web && npm test
+docker run --rm --entrypoint npm cobrowse-browser test   # 크롬이 필요한 테스트
+```
