@@ -11,8 +11,9 @@ export function ffmpegArgs({ width, height, dpr, host, port }) {
     // superfast + 2s keyframes: measured SSIM 0.993 vs 0.938 (ultrafast, 1s) on scrolling text at 900k;
     // keyframes are the costliest frames, but a new viewer may wait up to 2s for the first picture
     '-pix_fmt', 'yuv420p', '-g', '30', '-keyint_min', '30', '-sc_threshold', '0',
-    // 900k leaves room for RTP/UDP headers under the 1Mbps budget
-    '-b:v', '900k', '-maxrate', '900k', '-bufsize', '900k', '-an',
+    // CRF: spend only what the picture needs (a still page measured ~300k vs ~690k with a 900k target, same SSIM);
+    // maxrate keeps motion under the 1Mbps budget with room for RTP/UDP headers
+    '-crf', '28', '-maxrate', '900k', '-bufsize', '900k', '-an',
     '-payload_type', '96', '-f', 'rtp', `rtp://${host}:${port}?pkt_size=1200`,
   ];
 }
