@@ -9,4 +9,7 @@
 <body>
 <script>if (location.search.includes('red')) document.body.className = 'red';</script>
 <button id="open" onclick="window.open(location.href.split('?')[0] + '?popup')">open</button>
+<button id="btn" onclick="window.clicks = (window.clicks || 0) + 1">btn</button>
+<form id="f" onsubmit="event.preventDefault(); window.submitted = true"><input id="q" type="search"></form>
+<div id="long" style="height: 3000px">long</div>
 </body></html>

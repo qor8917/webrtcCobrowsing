@@ -13,6 +13,7 @@
 <script type="module">
 import { connect, startCall } from './call.js';
 import { initCobrowse } from './cobrowse.js';
+import { initInput } from './input.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!room) location.href = './';
 const link = `${location.origin}/customer.html?room=${room}`;
@@ -37,6 +38,7 @@ const cb = initCobrowse({ send: sock.send, role: 'agent', root: $('phone'), onSh
   updateBtn();
 } });
 handlers.push(cb.onMessage);
+const input = initInput({ send: sock.send, overlay: cb.overlay, role: 'agent' });
 $('share').onclick = () => {
   if (sharing) sock.send({ type: 'share-stop' });
   else { starting = true; sock.send({ type: 'share-start' }); }

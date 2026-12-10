@@ -9,6 +9,7 @@
 import { connect, startCall } from './call.js';
 import { deviceInfo } from './lib.js';
 import { initCobrowse } from './cobrowse.js';
+import { initInput } from './input.js';
 const room = new URLSearchParams(location.search).get('room');
 const $ = id => document.getElementById(id);
 const handlers = [];
@@ -21,6 +22,7 @@ const cb = initCobrowse({ send: sock.send, role: 'customer', root: $('stage'), o
   $('stage').classList.toggle('hidden', !on);
 } });
 handlers.push(cb.onMessage);
+const input = initInput({ send: sock.send, overlay: cb.overlay, role: 'customer' });
 const call = await startCall({ send: sock.send, role: 'customer', localVideo: $('local'), remoteVideo: $('remote') });
 handlers.push(call.onMessage);
 window.cobrowseCtx = { sock, handlers, $, cb };

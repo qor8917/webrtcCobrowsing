@@ -2,6 +2,7 @@ import WebSocket from 'ws';
 import { startDisplay, launchChrome } from './chrome.js';
 import { Tabs } from './tabs.js';
 import { startStream } from './stream.js';
+import { handleInput } from './input.js';
 
 const env = process.env;
 const width = Number(env.WIDTH), height = Number(env.HEIGHT), dpr = Number(env.DPR);
@@ -23,6 +24,9 @@ const routes = {
   nav: m => (m.action === 'go' ? tabs.go(m.url ?? '') : tabs[m.action]()),
   resize: async m => { await tabs.setViewport(m.w, m.h); stream.restart(m.w, m.h); },
   resync: () => tabs.resync(),
+  touch: m => handleInput(tabs.activeCdp(), m, tabs),
+  wheel: m => handleInput(tabs.activeCdp(), m, tabs),
+  key: m => handleInput(tabs.activeCdp(), m, tabs),
 };
 
 ws.on('message', async raw => {
