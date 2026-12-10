@@ -20,7 +20,8 @@ const RULES = {
   'share-answer': [ANY, m => isObj(m.jsep) && m.jsep.type === 'answer' && typeof m.jsep.sdp === 'string'],
   'share-ice': [ANY, m => m.candidate === null || isObj(m.candidate)],
   touch: [ANY, m => ['start', 'move', 'end', 'cancel'].includes(m.phase) && Array.isArray(m.points) && m.points.length <= 5
-    && m.points.every(p => isObj(p) && isUnit(p.x) && isUnit(p.y) && isInt(p.id, 0, 9))],
+    && m.points.every(p => isObj(p) && isUnit(p.x) && isUnit(p.y) && isInt(p.id, 0, 9))
+    && (m.t === undefined || isNum(m.t, 0, 1e12))],
   wheel: [ANY, m => isUnit(m.x) && isUnit(m.y) && isNum(m.dy, -5000, 5000)],
   key: [ANY, m => KEYS.has(m.key)],
   text: [ANY, m => isStr(m.value, 10000) && isInt(m.selStart, 0, 10000) && isInt(m.selEnd, 0, 10000)],

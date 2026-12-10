@@ -61,7 +61,7 @@ export function initInput({ send, overlay, role }) {
     const onTouch = phase => e => {
       e.preventDefault(); // the page under the video must not scroll or zoom
       const points = pts(e.touches);
-      send({ type: 'touch', phase, points });
+      send({ type: 'touch', phase, points, t: e.timeStamp });
       if (phase === 'start') tap = e.touches.length === 1 ? { ...pts(e.changedTouches)[0], t: Date.now() } : null;
       if (phase === 'move' && tap && points[0] && Math.hypot((points[0].x - tap.x) * rect().width, (points[0].y - tap.y) * rect().height) > 10) tap = null;
       if (phase === 'end' && tap && e.touches.length === 0 && Date.now() - tap.t < 500) {
@@ -84,10 +84,10 @@ export function initInput({ send, overlay, role }) {
       if (e.button !== 0) return;
       down = true;
       overlay.setPointerCapture(e.pointerId);
-      send({ type: 'touch', phase: 'start', points: p(e) });
+      send({ type: 'touch', phase: 'start', points: p(e), t: e.timeStamp });
     });
-    overlay.addEventListener('pointermove', e => { if (down) send({ type: 'touch', phase: 'move', points: p(e) }); });
-    const up = e => { if (!down) return; down = false; send({ type: 'touch', phase: e.type === 'pointercancel' ? 'cancel' : 'end', points: [] }); };
+    overlay.addEventListener('pointermove', e => { if (down) send({ type: 'touch', phase: 'move', points: p(e), t: e.timeStamp }); });
+    const up = e => { if (!down) return; down = false; send({ type: 'touch', phase: e.type === 'pointercancel' ? 'cancel' : 'end', points: [], t: e.timeStamp }); };
     overlay.addEventListener('pointerup', up);
     overlay.addEventListener('pointercancel', up);
     overlay.addEventListener('wheel', e => {

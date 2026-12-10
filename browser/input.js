@@ -10,13 +10,35 @@ const KEYS = {
   ArrowDown: { code: 'ArrowDown', vk: 40 },
 };
 
+// Touches cross Wi-Fi and often arrive in bursts. Chrome derives fling speed from event timing, so a slow drag
+// delivered in a burst looks like a fast swipe and the page jumps. Replay each gesture at the sender's own
+// spacing (msg.t, ms on its clock): a small jitter buffer anchored at the gesture's first event.
+const MAX_WAIT_MS = 100; // longer gaps are real pauses (or a stalled network): re-anchor instead of stalling
+let anchor = null, touchChain = Promise.resolve();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function paceTouch(msg) {
+  if (typeof msg.t !== 'number') return undefined;
+  const now = Date.now();
+  if (msg.phase === 'start' && msg.points.length <= 1 || !anchor) anchor = now - msg.t;
+  let due = anchor + msg.t;
+  if (due - now > MAX_WAIT_MS) { anchor = now - msg.t; due = now; }
+  if (due > now) await sleep(due - now);
+  return Math.min(due, Date.now()) / 1000;
+}
+
 export async function handleInput(cdp, msg, { width, height }) {
   if (msg.type === 'touch') {
-    // for "end" the points are the fingers still down, as in TouchEvent.touches
-    return cdp.send('Input.dispatchTouchEvent', {
-      type: PHASE[msg.phase],
-      touchPoints: msg.points.map(p => ({ x: p.x * width, y: p.y * height, id: p.id })),
+    // serialized: a paced event must not be overtaken by the next one
+    const run = touchChain.then(async () => {
+      const timestamp = await paceTouch(msg);
+      // for "end" the points are the fingers still down, as in TouchEvent.touches
+      return cdp.send('Input.dispatchTouchEvent', {
+        type: PHASE[msg.phase], ...(timestamp && { timestamp }),
+        touchPoints: msg.points.map(p => ({ x: p.x * width, y: p.y * height, id: p.id })),
+      });
     });
+    touchChain = run.catch(() => {});
+    return run;
   }
   if (msg.type === 'wheel') {
     return cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: msg.x * width, y: msg.y * height, deltaX: 0, deltaY: msg.dy });

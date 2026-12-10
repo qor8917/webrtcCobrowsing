@@ -36,6 +36,33 @@ test('touch drag scrolls', async () => {
   await settleAndReset();
 });
 
+test('a slow drag that arrives in a network burst does not fling the page far', async () => {
+  // finger moved 320px over 600ms on the phone (t = ms on the phone's clock), but all events arrive at once
+  const t_cdp = () => t.tabs.activeCdp();
+  const t0 = 50_000;
+  await handleInput(t_cdp(), { type: 'touch', phase: 'start', points: [{ x: 0.5, y: 0.8, id: 0 }], t: t0 }, t.viewport);
+  for (let i = 1; i <= 10; i++)
+    await handleInput(t_cdp(), { type: 'touch', phase: 'move', points: [{ x: 0.5, y: 0.8 - i * 0.05, id: 0 }], t: t0 + i * 60 }, t.viewport);
+  await handleInput(t_cdp(), { type: 'touch', phase: 'end', points: [], t: t0 + 660 }, t.viewport);
+  let prev = -1, y = 0;
+  await waitFor(async () => { y = await t.tabs.activePage().evaluate('scrollY'); const same = y === prev; prev = y; await new Promise(r => setTimeout(r, 150)); return same; });
+  assert.ok(y > 200 && y < 480, `scrolled ${y}px for a 320px drag`);
+  await t.tabs.activePage().evaluate('scrollTo(0, 0)');
+});
+
+test('a fast flick still flings', async () => {
+  const t0 = 90_000;
+  const cdp = t.tabs.activeCdp();
+  await handleInput(cdp, { type: 'touch', phase: 'start', points: [{ x: 0.5, y: 0.8, id: 0 }], t: t0 }, t.viewport);
+  for (let i = 1; i <= 5; i++)
+    await handleInput(cdp, { type: 'touch', phase: 'move', points: [{ x: 0.5, y: 0.8 - i * 0.06, id: 0 }], t: t0 + i * 12 }, t.viewport);
+  await handleInput(cdp, { type: 'touch', phase: 'end', points: [], t: t0 + 72 }, t.viewport);
+  let prev = -1, y = 0;
+  await waitFor(async () => { y = await t.tabs.activePage().evaluate('scrollY'); const same = y === prev; prev = y; await new Promise(r => setTimeout(r, 150)); return same; });
+  assert.ok(y > 400, `a 192px flick in 60ms should coast; scrolled ${y}px`);
+  await t.tabs.activePage().evaluate('scrollTo(0, 0)');
+});
+
 test('Enter submits focused form', async () => {
   const p = await t.centerOf('#q');
   await touch('start', [{ ...p, id: 0 }]);

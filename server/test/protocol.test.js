@@ -24,6 +24,10 @@ test('touch points normalized and limited', () => {
   const p = (x, y, id = 0) => ({ x, y, id });
   assert.equal(validateClient({ type: 'touch', phase: 'start', points: [p(0.5, 0.5)] }, 'customer'), true);
   assert.equal(validateClient({ type: 'touch', phase: 'start', points: [p(1.5, 0.5)] }, 'customer'), false);
+  // t: the event time on the sender's clock (ms), so the browser computes fling speed from real timing
+  assert.equal(validateClient({ type: 'touch', phase: 'move', points: [p(0.5, 0.5)], t: 1234.5 }, 'customer'), true);
+  assert.equal(validateClient({ type: 'touch', phase: 'move', points: [p(0.5, 0.5)], t: 'x' }, 'customer'), false);
+  assert.equal(validateClient({ type: 'touch', phase: 'move', points: [p(0.5, 0.5)], t: -1 }, 'customer'), false);
   assert.equal(validateClient({ type: 'touch', phase: 'move', points: Array.from({ length: 6 }, (_, i) => p(0.1, 0.1, i)) }, 'customer'), false);
   assert.equal(validateClient({ type: 'touch', phase: 'pinch', points: [] }, 'customer'), false);
 });
