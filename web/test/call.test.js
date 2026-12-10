@@ -11,7 +11,7 @@ class FakeWS {
 }
 globalThis.WebSocket = FakeWS;
 globalThis.location = { host: 'h:8443' };
-const { connect, playRemote } = await import('../call.js');
+const { connect, playRemote, capVideoBitrate, MAX_VIDEO_BPS } = await import('../call.js');
 const flush = () => new Promise(r => setTimeout(r, 10));
 
 test('messages that arrive before the call is ready wait for it (camera permission prompt)', async () => {
@@ -57,4 +57,14 @@ test('autoplay with sound blocked: the face still shows (muted) and the user is 
   v.playing = false;
   await unmute();   // runs inside the user's tap
   assert.equal(v.muted, false);
+});
+
+test('call video is capped under 1Mbps (audio untouched)', async () => {
+  const sender = kind => ({ track: { kind }, params: { encodings: [{ active: true }] },
+    getParameters() { return structuredClone(this.params); }, async setParameters(p) { this.params = p; } });
+  const v = sender('video'), a = sender('audio');
+  await capVideoBitrate({ getSenders: () => [v, a] });
+  assert.equal(MAX_VIDEO_BPS, 900_000);
+  assert.deepEqual(v.params.encodings, [{ active: true, maxBitrate: 900_000 }]);
+  assert.deepEqual(a.params.encodings, [{ active: true }]);
 });

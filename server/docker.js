@@ -32,7 +32,7 @@ export function browserContainerSpec({ sessionId, token, rtpPort, width, height,
       `RTP_PORT=${rtpPort}`, `WIDTH=${width}`, `HEIGHT=${height}`, `DPR=${dpr}`, `UA=${ua}`,
       'START_URL=https://www.google.com',
     ],
-    HostConfig: { NetworkMode: 'cobrowse-net', Memory: GiB, NanoCpus: 1e9, ShmSize: GiB, AutoRemove: true },
+    HostConfig: { NetworkMode: 'cobrowse-net', Memory: 2 * GiB, NanoCpus: 1e9, ShmSize: GiB, AutoRemove: true },
   };
 }
 

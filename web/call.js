@@ -37,6 +37,18 @@ function askTapToUnmute(unmute) {
   document.body.append(btn);
 }
 
+// Each call video stays under 1Mbps (audio, ~32kbps Opus, fits in the remaining headroom).
+export const MAX_VIDEO_BPS = 900_000;
+export async function capVideoBitrate(pc) {
+  for (const s of pc.getSenders()) {
+    if (s.track?.kind !== 'video') continue;
+    const p = s.getParameters();
+    if (!p.encodings?.length) p.encodings = [{}];
+    p.encodings.forEach(e => { e.maxBitrate = MAX_VIDEO_BPS; });
+    await s.setParameters(p).catch(e => console.warn('bitrate cap', e.message));
+  }
+}
+
 export async function startCall({ send, role, localVideo, remoteVideo }) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: 'user' } });
   localVideo.srcObject = stream;
@@ -58,6 +70,7 @@ export async function startCall({ send, role, localVideo, remoteVideo }) {
   async function offer() {
     const p = newPc();
     await p.setLocalDescription(await p.createOffer());
+    await capVideoBitrate(p); // encodings exist only after setLocalDescription
     send({ type: 'p2p', data: { sdp: p.localDescription } });
   }
 
@@ -72,6 +85,7 @@ export async function startCall({ send, role, localVideo, remoteVideo }) {
         const p = newPc();
         await p.setRemoteDescription(sdp);
         await p.setLocalDescription(await p.createAnswer());
+        await capVideoBitrate(p);
         send({ type: 'p2p', data: { sdp: p.localDescription } });
       } else if (sdp?.type === 'answer') await pc?.setRemoteDescription(sdp);
       else if (candidate !== undefined && pc) await pc.addIceCandidate(candidate ?? undefined).catch(() => {});
