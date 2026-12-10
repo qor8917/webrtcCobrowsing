@@ -11,5 +11,9 @@
 <button id="open" onclick="window.open(location.href.split('?')[0] + '?popup')">open</button>
 <button id="btn" onclick="window.clicks = (window.clicks || 0) + 1">btn</button>
 <form id="f" onsubmit="event.preventDefault(); window.submitted = true"><input id="q" type="search"></form>
+<input id="name" type="text" oninput="window.inputEvents = (window.inputEvents || 0) + 1">
+<input id="pw" type="password" value="secret">
+<textarea id="ta"></textarea>
+<div id="ce" contenteditable="true" style="min-height: 24px; border: 1px solid #999"></div>
 <div id="long" style="height: 3000px">long</div>
 </body></html>

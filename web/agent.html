@@ -39,6 +39,10 @@ const cb = initCobrowse({ send: sock.send, role: 'agent', root: $('phone'), onSh
 } });
 handlers.push(cb.onMessage);
 const input = initInput({ send: sock.send, overlay: cb.overlay, role: 'agent' });
+handlers.push(m => {
+  if (m.type === 'editables') input.setEditables(m.items);
+  if (m.type === 'focus') input.onFocus(m);
+});
 $('share').onclick = () => {
   if (sharing) sock.send({ type: 'share-stop' });
   else { starting = true; sock.send({ type: 'share-start' }); }

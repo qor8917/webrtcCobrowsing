@@ -51,3 +51,7 @@ button:disabled { background: #555; cursor: default; }
 .agent .cb { height: 100%; width: fit-content; border: 10px solid #2a2a2a; border-radius: 22px; overflow: hidden; }
 .agent .cb-toolbar { width: 0; min-width: 100%; }
 .agent .cb-screen { flex: none; height: calc(100% - 88px); aspect-ratio: var(--ar, 9 / 16); }
+.cb-ime { position: absolute; left: 0; top: 40%; width: 80%; height: 40px; opacity: 0; font-size: 16px; caret-color: transparent;
+  pointer-events: none; border: 0; padding: 0; z-index: 1; }
+.cb .cb-kbd { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 5; background: #2d6cdf; color: #fff;
+  font-size: 15px; padding: 10px 16px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }

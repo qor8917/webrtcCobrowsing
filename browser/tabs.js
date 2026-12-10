@@ -1,4 +1,5 @@
 import { toUrl } from './url.js';
+import { INJECT_SRC } from './inject.js';
 
 // Tabs of the shared browser. Every page goes through register() exactly once, whether we opened
 // it (newTab) or the site did (window.open); the agent owns the tab list and broadcasts it.
@@ -26,9 +27,11 @@ export class Tabs {
     this.seq = 0;
     this.activeId = null;
     this.hooks = [];
+    this.pageHandlers = [];
   }
 
   onPageRegistered(fn) { this.hooks.push(fn); }
+  onPageMessage(fn) { this.pageHandlers.push(fn); }
 
   async newTab(url = this.startUrl) {
     if (this.entries.size + this.reserved >= this.maxTabs) return this.#tooMany();
@@ -55,6 +58,7 @@ export class Tabs {
     this.activeId = id;
     await e.page.bringToFront();
     this.#emitState();
+    this.#rescan(e);
   }
 
   go(input) { return this.#goto(this.activePage(), toUrl(input)); }
@@ -79,7 +83,19 @@ export class Tabs {
     };
   }
 
-  resync() { this.#emitState(); }
+  resync() {
+    this.#emitState();
+    if (this.activeEntry()) this.#rescan(this.activeEntry());
+  }
+
+  #rescan(e) { e.page.evaluate('window.__cbRescan && window.__cbRescan()').catch(() => {}); }
+
+  // editables/focus only matter for the visible tab; other page messages go to registered handlers
+  #onPageEvent(id, json) {
+    let m; try { m = JSON.parse(json); } catch { return; }
+    if (m.type === 'editables' || m.type === 'focus') { if (id === this.activeId) this.emit(m); return; }
+    for (const h of this.pageHandlers) h(id, m);
+  }
 
   // pages the site opened: register, enforce the cap, focus the new tab
   async #adopt(page) {
@@ -103,6 +119,9 @@ export class Tabs {
     const e = { id: `t${++this.seq}`, page, title: '' };
     e.cdp = await page.createCDPSession();
     await this.#emulate(e.cdp);
+    await page.exposeFunction('__cbEmit', json => this.#onPageEvent(e.id, json));
+    await page.evaluateOnNewDocument(INJECT_SRC);
+    page.evaluate(INJECT_SRC).catch(() => {}); // the document already loading (window.open) missed evaluateOnNewDocument
     this.entries.set(e.id, e);
     const refresh = async () => {
       e.title = await page.title().catch(() => e.title);

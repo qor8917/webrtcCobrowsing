@@ -7,14 +7,18 @@
 <video id="local" class="self" autoplay playsinline muted></video>
 <script type="module">
 import { connect, startCall } from './call.js';
-import { deviceInfo } from './lib.js';
+import { deviceInfo, shouldResendDevice } from './lib.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
 const room = new URLSearchParams(location.search).get('room');
 const $ = id => document.getElementById(id);
 const handlers = [];
+let lastDev = null;
+const sendDevice = d => { lastDev = d; sock.send({ type: 'device', ...d }); };
+// the server ignores a same-size device, so resending on every (re)join is harmless
+addEventListener('resize', () => { const d = deviceInfo(window); if (shouldResendDevice(lastDev, d)) sendDevice(d); });
 const sock = connect({ room, role: 'customer', onMessage: async m => {
-  if (m.type === 'joined') sock.send({ type: 'device', ...deviceInfo(window) });
+  if (m.type === 'joined') sendDevice(lastDev ?? deviceInfo(window));
   for (const h of handlers) await h(m);
 } });
 const cb = initCobrowse({ send: sock.send, role: 'customer', root: $('stage'), onSharing: on => {
@@ -23,6 +27,10 @@ const cb = initCobrowse({ send: sock.send, role: 'customer', root: $('stage'), o
 } });
 handlers.push(cb.onMessage);
 const input = initInput({ send: sock.send, overlay: cb.overlay, role: 'customer' });
+handlers.push(m => {
+  if (m.type === 'editables') input.setEditables(m.items);
+  if (m.type === 'focus') input.onFocus(m);
+});
 const call = await startCall({ send: sock.send, role: 'customer', localVideo: $('local'), remoteVideo: $('remote') });
 handlers.push(call.onMessage);
 window.cobrowseCtx = { sock, handlers, $, cb };

@@ -27,6 +27,7 @@ const routes = {
   touch: m => handleInput(tabs.activeCdp(), m, tabs),
   wheel: m => handleInput(tabs.activeCdp(), m, tabs),
   key: m => handleInput(tabs.activeCdp(), m, tabs),
+  text: m => handleInput(tabs.activeCdp(), m, tabs),
 };
 
 ws.on('message', async raw => {

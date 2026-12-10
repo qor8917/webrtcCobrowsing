@@ -21,6 +21,10 @@ export async function handleInput(cdp, msg, { width, height }) {
   if (msg.type === 'wheel') {
     return cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: msg.x * width, y: msg.y * height, deltaX: 0, deltaY: msg.dy });
   }
+  if (msg.type === 'text') {
+    const expr = `window.__cbSetValue && window.__cbSetValue(${JSON.stringify(msg.value)}, ${msg.selStart}, ${msg.selEnd})`;
+    return cdp.send('Runtime.evaluate', { expression: expr });
+  }
   if (msg.type === 'key') {
     const k = KEYS[msg.key];
     if (!k) return;

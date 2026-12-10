@@ -1,17 +1,75 @@
 // Captures input on the overlay above the shared-browser video and sends it as normalized coordinates.
-import { normalizePoint } from './lib.js';
+// Typing goes through a hidden local <input>: the phone's own keyboard and IME (Korean) work on it,
+// and its whole value is mirrored to the focused remote field.
+import { normalizePoint, hitEditable } from './lib.js';
+
+const KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+const INPUT_MODE = { email: 'email', url: 'url', tel: 'tel', number: 'decimal', search: 'search' };
 
 export function initInput({ send, overlay, role }) {
+  const screen = overlay.parentElement;
   const rect = () => overlay.getBoundingClientRect();
+  let editables = [], composing = false, pendingEnter = false;
+
+  const hidden = Object.assign(document.createElement('input'), { className: 'cb-ime', autocomplete: 'off', spellcheck: false });
+  hidden.setAttribute('autocapitalize', 'off');
+  hidden.setAttribute('autocorrect', 'off');
+  const kbdBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'cb-kbd hidden', textContent: '⌨ 키보드 열기' });
+  screen.append(hidden, kbdBtn);
+
+  function openKeyboard(item) {
+    hidden.type = item.inputType === 'password' ? 'password' : 'text';
+    hidden.inputMode = INPUT_MODE[item.inputType] ?? 'text';
+    hidden.enterKeyHint = item.inputType === 'search' ? 'search' : 'enter';
+    hidden.value = item.value ?? '';
+    if (item.x !== undefined) {
+      Object.assign(hidden.style, { left: item.x * 100 + '%', top: item.y * 100 + '%', width: item.w * 100 + '%', height: item.h * 100 + '%' });
+    }
+    kbdBtn.classList.add('hidden');
+    hidden.focus({ preventScroll: true });
+    const end = hidden.value.length;
+    try { hidden.setSelectionRange(end, end); } catch {}
+  }
+
+  const sendText = () => send({
+    type: 'text', value: hidden.value,
+    selStart: hidden.selectionStart ?? hidden.value.length, selEnd: hidden.selectionEnd ?? hidden.value.length,
+  });
+  hidden.addEventListener('input', sendText);
+  hidden.addEventListener('compositionstart', () => { composing = true; });
+  hidden.addEventListener('compositionend', () => {
+    composing = false;
+    sendText();
+    // desktop IMEs swallow the Enter that commits the composition; replay it once the text is in
+    if (pendingEnter) { pendingEnter = false; send({ type: 'key', key: 'Enter' }); }
+  });
+  hidden.addEventListener('keydown', e => {
+    if (!KEYS.has(e.key)) return;
+    if (e.isComposing) { if (e.key === 'Enter') pendingEnter = true; return; }
+    if (e.key === 'Enter' || e.key === 'Tab') e.preventDefault();
+    send({ type: 'key', key: e.key });
+  });
+  kbdBtn.addEventListener('click', () => openKeyboard(lastFocus ?? { inputType: 'text', value: '' }));
+
   const pts = list => {
     const r = rect();
     return [...list].slice(0, 5).map(t => ({ ...normalizePoint(t.clientX, t.clientY, r), id: t.identifier % 10 }));
   };
 
   if (role === 'customer') {
+    let tap = null;
     const onTouch = phase => e => {
       e.preventDefault(); // the page under the video must not scroll or zoom
-      send({ type: 'touch', phase, points: pts(e.touches) });
+      const points = pts(e.touches);
+      send({ type: 'touch', phase, points });
+      if (phase === 'start') tap = e.touches.length === 1 ? { ...pts(e.changedTouches)[0], t: Date.now() } : null;
+      if (phase === 'move' && tap && points[0] && Math.hypot((points[0].x - tap.x) * rect().width, (points[0].y - tap.y) * rect().height) > 10) tap = null;
+      if (phase === 'end' && tap && e.touches.length === 0 && Date.now() - tap.t < 500) {
+        // iOS only raises the keyboard for focus() inside the tap handler itself, so decide locally now
+        const hit = hitEditable(editables, tap.x, tap.y);
+        if (hit) openKeyboard(hit);
+        tap = null;
+      }
     };
     overlay.addEventListener('touchstart', onTouch('start'), { passive: false });
     overlay.addEventListener('touchmove', onTouch('move'), { passive: false });
@@ -21,6 +79,7 @@ export function initInput({ send, overlay, role }) {
     // the agent's mouse drives the remote page as a single finger
     let down = false;
     const p = e => [{ ...normalizePoint(e.clientX, e.clientY, rect()), id: 0 }];
+    overlay.addEventListener('mousedown', e => e.preventDefault()); // keep focus (and typing) in the hidden input
     overlay.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
       down = true;
@@ -38,5 +97,24 @@ export function initInput({ send, overlay, role }) {
     }, { passive: false });
   }
 
-  return { setEditables() {}, onFocus() {} };
+  let lastFocus = null;
+  return {
+    setEditables(items) { editables = items; },
+    onFocus(m) {
+      if (!m.editable) {
+        lastFocus = null;
+        kbdBtn.classList.add('hidden');
+        if (document.activeElement === hidden) hidden.blur();
+        return;
+      }
+      lastFocus = m;
+      if (document.activeElement !== hidden) {
+        // a desktop can focus programmatically; a phone needs a tap, so offer a button
+        if (role === 'agent') openKeyboard(m);
+        else kbdBtn.classList.remove('hidden');
+      } else if (!composing && m.value !== undefined && m.inputType !== 'password' && m.value !== hidden.value) {
+        hidden.value = m.value;
+      }
+    },
+  };
 }

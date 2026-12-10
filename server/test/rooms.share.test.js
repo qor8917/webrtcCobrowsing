@@ -182,3 +182,10 @@ test('browser agent disconnect -> share-error failed', async () => {
   assert.deepEqual(a.sent.at(-1), { type: 'share-error', reason: 'failed' });
   assert.deepEqual(docker.removed, ['c1']);
 });
+
+test('same-size device during share (reconnect) -> no resize', async () => {
+  const agent = await startReady();
+  const before = agent.sent.length;
+  await rooms.onClientMessage(c, DEVICE);
+  assert.equal(agent.sent.slice(before).some(m => m.type === 'resize'), false);
+});

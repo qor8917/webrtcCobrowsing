@@ -9,3 +9,12 @@ const clamp01 = v => Math.min(1, Math.max(0, v));
 export function normalizePoint(clientX, clientY, rect) {
   return { x: clamp01((clientX - rect.left) / rect.width), y: clamp01((clientY - rect.top) / rect.height) };
 }
+
+export function hitEditable(items, x, y) {
+  return items.find(i => x >= i.x && x <= i.x + i.w && y >= i.y && y <= i.y + i.h) ?? null;
+}
+
+// The soft keyboard only shrinks the height; only a width change (rotation) resizes the remote browser.
+export function shouldResendDevice(prev, next) {
+  return prev == null || prev.w !== next.w;
+}

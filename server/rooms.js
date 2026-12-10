@@ -113,10 +113,13 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
       const share = room.share;
       switch (msg.type) {
         case 'p2p': return send(room.conns[other(conn.role)], msg);
-        case 'device':
+        case 'device': {
+          // clients resend their device on every (re)join; only a real size change restarts the capture
+          const changed = !room.device || room.device.w !== msg.w || room.device.h !== msg.h;
           room.device = { w: msg.w, h: msg.h, dpr: msg.dpr, ua: msg.ua };
-          if (share?.ready) send(share.agentConn, { type: 'resize', w: msg.w, h: msg.h });
+          if (share?.ready && changed) send(share.agentConn, { type: 'resize', w: msg.w, h: msg.h });
           return;
+        }
         case 'share-start': return startShare(room);
         case 'share-stop': return share && stopShare(room, share);
         case 'share-answer':
