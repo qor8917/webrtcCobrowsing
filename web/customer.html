@@ -31,7 +31,9 @@ handlers.push(m => {
   if (m.type === 'editables') input.setEditables(m.items);
   if (m.type === 'focus') input.onFocus(m);
 });
-const call = await startCall({ send: sock.send, role: 'customer', localVideo: $('local'), remoteVideo: $('remote') });
-handlers.push(call.onMessage);
+const callReady = startCall({ send: sock.send, role: 'customer', localVideo: $('local'), remoteVideo: $('remote') })
+  .then(call => { handlers.push(call.onMessage); })
+  .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); });
+sock.hold(callReady);
 window.cobrowseCtx = { sock, handlers, $, cb };
 </script>

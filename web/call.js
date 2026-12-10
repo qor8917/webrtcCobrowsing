@@ -14,7 +14,11 @@ export function connect({ room, role, onMessage }) {
     ws.onclose = e => { if (e.code !== 4000) setTimeout(open, 1000); };
   }
   open();
-  return { send(obj) { const s = JSON.stringify(obj); ws.readyState === 1 ? ws.send(s) : queue.push(s); } };
+  return {
+    send(obj) { const s = JSON.stringify(obj); ws.readyState === 1 ? ws.send(s) : queue.push(s); },
+    // hold incoming messages until `promise` settles (e.g. the camera permission prompt), so an early offer isn't lost
+    hold(promise) { chain = chain.then(() => promise).catch(() => {}); },
+  };
 }
 
 export async function startCall({ send, role, localVideo, remoteVideo }) {

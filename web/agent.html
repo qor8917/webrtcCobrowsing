@@ -20,6 +20,8 @@ const link = `${location.origin}/customer.html?room=${room}`;
 const $ = id => document.getElementById(id);
 $('link').href = $('link').textContent = link;
 $('copy').onclick = () => navigator.clipboard.writeText(link);
+// a localhost link can't be opened from the phone; the page has to be opened via the PC's LAN IP
+if (['localhost', '127.0.0.1'].includes(location.hostname)) $('link').textContent = '폰에서 열 수 없어요: 이 페이지를 PC의 IP 주소(https://<IP>:8443)로 다시 여세요';
 const handlers = [];
 let customerPresent = false, sharing = false, starting = false;
 const updateBtn = () => {
@@ -48,7 +50,9 @@ $('share').onclick = () => {
   else { starting = true; sock.send({ type: 'share-start' }); }
   updateBtn();
 };
-const call = await startCall({ send: sock.send, role: 'agent', localVideo: $('local'), remoteVideo: $('remote') });
-handlers.push(call.onMessage);
+const callReady = startCall({ send: sock.send, role: 'agent', localVideo: $('local'), remoteVideo: $('remote') })
+  .then(call => { handlers.push(call.onMessage); })
+  .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); });
+sock.hold(callReady);
 window.cobrowseCtx = { sock, handlers, $, cb };
 </script>
