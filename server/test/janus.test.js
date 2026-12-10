@@ -29,6 +29,9 @@ before(async () => {
 });
 after(() => { j.close(); wss.close(); });
 
+// keepalives arrive every 20ms, so look up the last message of a given kind
+const lastOf = kind => fake.received.findLast(m => m.janus === kind);
+
 async function waitFor(fn, ms = 2000) {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (fn()) return; await new Promise(r => setTimeout(r, 5)); }
@@ -42,7 +45,7 @@ test('connect creates session and sends keepalive', async () => {
 
 test('attach returns handle id', async () => {
   assert.equal(await j.attach(), 222);
-  assert.equal(fake.received.at(-1).plugin, 'janus.plugin.streaming');
+  assert.equal(lastOf('attach').plugin, 'janus.plugin.streaming');
 });
 
 test('message resolves on event after ack, with jsep', async () => {
@@ -57,7 +60,7 @@ test('message resolves on event after ack, with jsep', async () => {
   const r = await j.message(222, { request: 'watch', id: 5000 });
   assert.deepEqual(r.jsep, { type: 'offer', sdp: 'v=0' });
   assert.deepEqual(r.data, { streaming: 'event' });
-  const sent = fake.received.at(-1);
+  const sent = lastOf('message');
   assert.equal(sent.handle_id, 222);
   assert.deepEqual(sent.body, { request: 'watch', id: 5000 });
   fake.reply = null;
@@ -71,7 +74,7 @@ test('message sends jsep when given', async () => {
     return true;
   };
   await j.message(222, { request: 'start' }, { type: 'answer', sdp: 'a' });
-  assert.deepEqual(fake.received.at(-1).jsep, { type: 'answer', sdp: 'a' });
+  assert.deepEqual(lastOf('message').jsep, { type: 'answer', sdp: 'a' });
   fake.reply = null;
 });
 
@@ -108,14 +111,14 @@ test('message rejects on janus error', async () => {
 
 test('trickle sends candidate, null means completed', async () => {
   await j.trickle(222, { candidate: 'c', sdpMid: 'v' });
-  assert.deepEqual(fake.received.at(-1).candidate, { candidate: 'c', sdpMid: 'v' });
+  assert.deepEqual(lastOf('trickle').candidate, { candidate: 'c', sdpMid: 'v' });
   await j.trickle(222, null);
-  assert.deepEqual(fake.received.at(-1).candidate, { completed: true });
+  assert.deepEqual(lastOf('trickle').candidate, { completed: true });
 });
 
 test('detach', async () => {
   await j.detach(222);
-  assert.equal(fake.received.at(-1).janus, 'detach');
+  assert.ok(lastOf('detach'));
 });
 
 test('mountpointBody pins h264 settings', () => {
