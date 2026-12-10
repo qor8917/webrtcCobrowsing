@@ -11,7 +11,7 @@ class FakeWS {
 }
 globalThis.WebSocket = FakeWS;
 globalThis.location = { host: 'h:8443' };
-const { connect } = await import('../call.js');
+const { connect, playRemote } = await import('../call.js');
 const flush = () => new Promise(r => setTimeout(r, 10));
 
 test('messages that arrive before the call is ready wait for it (camera permission prompt)', async () => {
@@ -34,4 +34,27 @@ test('join is sent on open, with resume on reconnect', async () => {
   const ws = FakeWS.last;
   ws.open();
   assert.deepEqual(ws.sent[0], { type: 'join', room: 'r', role: 'agent' });
+});
+
+function fakeVideo({ allowSound }) {
+  return { muted: false, playing: false,
+    play() { if (!this.muted && !allowSound) return Promise.reject(Object.assign(new Error('blocked'), { name: 'NotAllowedError' }));
+             this.playing = true; return Promise.resolve(); } };
+}
+
+test('remote video plays with sound when autoplay allows it', async () => {
+  const v = fakeVideo({ allowSound: true });
+  let asked = false;
+  await playRemote(v, () => { asked = true; });
+  assert.deepEqual([v.playing, v.muted, asked], [true, false, false]);
+});
+
+test('autoplay with sound blocked: the face still shows (muted) and the user is asked for a tap to unmute', async () => {
+  const v = fakeVideo({ allowSound: false });
+  let unmute;
+  await playRemote(v, fn => { unmute = fn; });
+  assert.deepEqual([v.playing, v.muted], [true, true]);
+  v.playing = false;
+  await unmute();   // runs inside the user's tap
+  assert.equal(v.muted, false);
 });

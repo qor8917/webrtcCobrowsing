@@ -71,3 +71,5 @@ button:disabled { background: #555; cursor: default; }
 .cb .cb-option.selected { background: #e8f0fe; color: #1967d2; font-weight: 600; }
 .cb-filebtn { display: block; text-align: center; padding: 14px; border-radius: 8px; font-size: 16px; cursor: pointer; }
 .cb-filebtn input { display: none; }
+.cb-unmute { position: fixed; left: 50%; top: 40%; transform: translateX(-50%); z-index: 50; background: #2d6cdf; color: #fff;
+  border: 0; border-radius: 24px; font-size: 16px; padding: 12px 20px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }

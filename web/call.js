@@ -21,6 +21,22 @@ export function connect({ room, role, onMessage }) {
   };
 }
 
+// Chrome blocks autoplay *with sound* until the user has touched the page (the camera prompt doesn't count).
+// Then play muted so the face shows, and let `askTap` offer an unmute that runs inside the user's tap.
+export async function playRemote(video, askTap) {
+  try { await video.play(); return; } catch (e) { if (e.name !== 'NotAllowedError') return; }
+  video.muted = true;
+  await video.play().catch(() => {});
+  askTap(async () => { video.muted = false; await video.play().catch(() => {}); });
+}
+
+function askTapToUnmute(unmute) {
+  if (document.querySelector('.cb-unmute')) return;
+  const btn = Object.assign(document.createElement('button'), { type: 'button', className: 'cb-unmute', textContent: '🔊 탭해서 소리 켜기' });
+  btn.onclick = () => { btn.remove(); unmute(); };
+  document.body.append(btn);
+}
+
 export async function startCall({ send, role, localVideo, remoteVideo }) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: 'user' } });
   localVideo.srcObject = stream;
@@ -32,7 +48,11 @@ export async function startCall({ send, role, localVideo, remoteVideo }) {
     pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
     stream.getTracks().forEach(t => pc.addTrack(t, stream));
     pc.onicecandidate = e => send({ type: 'p2p', data: { candidate: e.candidate } });
-    pc.ontrack = e => { remoteVideo.srcObject = e.streams[0]; };
+    pc.ontrack = e => {
+      if (remoteVideo.srcObject === e.streams[0]) return; // fires once per track
+      remoteVideo.srcObject = e.streams[0];
+      playRemote(remoteVideo, askTapToUnmute);
+    };
     return pc;
   }
   async function offer() {
