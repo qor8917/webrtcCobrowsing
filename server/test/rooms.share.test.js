@@ -189,3 +189,18 @@ test('same-size device during share (reconnect) -> no resize', async () => {
   await rooms.onClientMessage(c, DEVICE);
   assert.equal(agent.sent.slice(before).some(m => m.type === 'resize'), false);
 });
+
+test('capture dpr is clamped so the scaled viewport fits the 2000px virtual screen in either orientation', async () => {
+  await rooms.onClientMessage(c, { ...DEVICE, w: 600, h: 1100, dpr: 3 });
+  await rooms.onClientMessage(a, { type: 'share-start' });
+  const { width, height, dpr } = docker.created[0];
+  assert.ok(Math.max(width, height) * dpr <= 2000, `${width}x${height}@${dpr}`);
+  assert.ok(dpr >= 1);
+});
+
+test('device bigger than the screen at the share dpr during share -> no resize', async () => {
+  const agent = await startReady();           // 390x668 @2 -> 1336 fits
+  const before = agent.sent.length;
+  await rooms.onClientMessage(c, { ...DEVICE, w: 1200, h: 668 }); // 2400 at dpr 2: off screen
+  assert.equal(agent.sent.slice(before).some(m => m.type === 'resize'), false);
+});

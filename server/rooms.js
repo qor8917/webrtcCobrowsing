@@ -7,6 +7,10 @@ const other = role => (role === 'agent' ? 'customer' : 'agent');
 const ROLES = ['agent', 'customer'];
 const RTP_PORTS = Array.from({ length: 100 }, (_, i) => 5000 + i);
 
+// browser/chrome.js runs Xvfb at 2000x2000; the capture (w*dpr x h*dpr) must fit in either orientation
+const SCREEN_PX = 2000;
+export const captureDpr = d => Math.floor(Math.min(d.dpr, 2, SCREEN_PX / Math.max(d.w, d.h)) * 100) / 100;
+
 export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3 }) {
   const rooms = new Map();
   const usedPorts = new Set();
@@ -55,7 +59,7 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
     const port = RTP_PORTS.find(p => !usedPorts.has(p));
     if (activeShares >= maxShares || port === undefined) return send(agentConn, { type: 'share-error', reason: 'busy' });
 
-    const share = { port, token: makeToken(), handles: {}, containerId: null, agentConn: null, ready: false, stopped: false };
+    const share = { port, dpr: captureDpr(room.device), token: makeToken(), handles: {}, containerId: null, agentConn: null, ready: false, stopped: false };
     room.share = share;
     usedPorts.add(port);
     activeShares++;
@@ -64,7 +68,7 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
       await janus.message(ctrlHandle, mountpointBody(port, port));
       const d = room.device;
       share.containerId = await docker.createBrowser({
-        sessionId: room.id, token: share.token, rtpPort: port, width: d.w, height: d.h, dpr: Math.min(d.dpr, 2), ua: d.ua,
+        sessionId: room.id, token: share.token, rtpPort: port, width: d.w, height: d.h, dpr: share.dpr, ua: d.ua,
       });
       // stopped while the container was being created: stopShare could not remove it yet
       if (share.stopped) await safe('remove late container', () => docker.removeContainer(share.containerId));
@@ -117,7 +121,8 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
           // clients resend their device on every (re)join; only a real size change restarts the capture
           const changed = !room.device || room.device.w !== msg.w || room.device.h !== msg.h;
           room.device = { w: msg.w, h: msg.h, dpr: msg.dpr, ua: msg.ua };
-          if (share?.ready && changed) send(share.agentConn, { type: 'resize', w: msg.w, h: msg.h });
+          const fits = Math.max(msg.w, msg.h) * (share?.dpr ?? 1) <= SCREEN_PX;
+          if (share?.ready && changed && fits) send(share.agentConn, { type: 'resize', w: msg.w, h: msg.h });
           return;
         }
         case 'share-start': return startShare(room);

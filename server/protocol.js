@@ -13,7 +13,7 @@ const ANY = ['agent', 'customer'];
 const RULES = {
   join: [null, m => /^[A-Za-z0-9-]{1,64}$/.test(m.room ?? '') && ANY.includes(m.role)
     && (m.resume === undefined || typeof m.resume === 'boolean')],
-  device: [['customer'], m => isInt(m.w, 200, 2000) && isInt(m.h, 200, 3000) && isNum(m.dpr, 1, 4) && isStr(m.ua, 512)],
+  device: [['customer'], m => isInt(m.w, 200, 2000) && isInt(m.h, 200, 2000) && isNum(m.dpr, 1, 4) && isStr(m.ua, 512)],
   p2p: [ANY, m => isObj(m.data)],
   'share-start': [['agent'], () => true],
   'share-stop': [['agent'], () => true],
