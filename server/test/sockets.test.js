@@ -1,0 +1,75 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import WebSocket from 'ws';
+import { attachClientSockets, attachAgentSockets } from '../sockets.js';
+
+let servers = [], base = {};
+const seen = [];
+const rooms = {
+  async onClientMessage(conn, msg) { seen.push(msg.type); if (msg.type === 'join') conn.send(JSON.stringify({ type: 'joined' })); },
+  async onClientClose() {}, async onAgentMessage() {}, async onAgentClose() {},
+};
+// separate HTTP servers, as in index.js (HTTPS for clients, internal HTTP for agents)
+before(async () => {
+  for (const [path, attach] of [['/ws', attachClientSockets], ['/agent', attachAgentSockets]]) {
+    const s = http.createServer(); attach(s, rooms);
+    await new Promise(r => s.listen(0, '127.0.0.1', r));
+    servers.push(s); base[path] = `ws://127.0.0.1:${s.address().port}`;
+  }
+});
+after(() => servers.forEach(s => s.close()));
+
+const openUrl = u => new Promise((resolve, reject) => {
+  const w = new WebSocket(u);
+  w.on('open', () => resolve(w)); w.on('error', reject);
+});
+const open = path => openUrl(base[path] + path);
+const closed = w => new Promise(r => w.on('close', r));
+
+test('a file upload at the 7MiB cap is accepted (payload limit above the validator cap)', async () => {
+  const w = await open('/ws');
+  w.send(JSON.stringify({ type: 'join', room: 'r', role: 'customer' }));
+  const data = 'A'.repeat(Math.ceil(7 * 1024 * 1024 * 4 / 3));
+  w.send(JSON.stringify({ type: 'file-reply', id: 'f1', files: [{ name: 'a.bin', data }] }));
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(w.readyState, WebSocket.OPEN);
+  w.close();
+});
+
+// The server runs in a child process: an unhandled ws 'error' kills the process, which node:test would hide in-process.
+const SERVER_SRC = `
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { attachClientSockets, attachAgentSockets } from ${JSON.stringify(new URL('../sockets.js', import.meta.url).href)};
+const rooms = { async onClientMessage(c, m) { if (m.type === 'join') c.send(JSON.stringify({ type: 'joined' })); },
+  async onClientClose() {}, async onAgentMessage() {}, async onAgentClose() {} };
+const ports = [];
+for (const attach of [attachClientSockets, attachAgentSockets]) {
+  const s = http.createServer(); attach(s, rooms);
+  await new Promise(r => s.listen(0, '127.0.0.1', r)); ports.push(s.address().port);
+}
+console.log(JSON.stringify(ports));`;
+
+for (const path of ['/ws', '/agent']) {
+  test(`oversized frame on ${path} closes that socket but the server keeps serving`, async t => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', SERVER_SRC], { cwd: new URL('..', import.meta.url) });
+    t.after(() => child.kill());
+    const [wsPort, agentPort] = await new Promise((res, rej) => {
+      child.stdout.once('data', d => res(JSON.parse(d))); child.once('exit', c => rej(new Error('server exited ' + c)));
+    });
+    const url = p => `ws://127.0.0.1:${p === '/ws' ? wsPort : agentPort}${p}`;
+    const bad = await openUrl(url(path));
+    const done = closed(bad);
+    bad.send('x'.repeat(13 * 1024 * 1024));
+    await done;
+    await new Promise(r => setTimeout(r, 200));
+    assert.equal(child.exitCode, null, 'server process must still be running');
+    const good = await openUrl(url('/ws'));
+    const reply = new Promise(r => good.once('message', d => r(JSON.parse(d))));
+    good.send(JSON.stringify({ type: 'join', room: 'r2', role: 'agent' }));
+    assert.deepEqual(await reply, { type: 'joined' });
+    good.close();
+  });
+}
