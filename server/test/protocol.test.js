@@ -4,6 +4,8 @@ import { validateClient, parseClientMessage, FORWARD_TYPES } from '../protocol.j
 
 test('join requires valid room and role', () => {
   assert.equal(validateClient({ type: 'join', room: 'abc-123', role: 'agent' }, null), true);
+  assert.equal(validateClient({ type: 'join', room: 'r', role: 'agent', resume: true }, null), true);
+  assert.equal(validateClient({ type: 'join', room: 'r', role: 'agent', resume: 'y' }, null), false);
   assert.equal(validateClient({ type: 'join', room: 'a b', role: 'agent' }, null), false);
   assert.equal(validateClient({ type: 'join', room: 'abc', role: 'admin' }, null), false);
   assert.equal(validateClient({ type: 'touch', phase: 'start', points: [] }, null), false);

@@ -1,0 +1,21 @@
+<!doctype html><html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>상담</title><link rel="stylesheet" href="style.css">
+<body class="customer">
+<section id="stage" class="hidden"></section>
+<video id="remote" class="face" autoplay playsinline></video>
+<video id="local" class="self" autoplay playsinline muted></video>
+<script type="module">
+import { connect, startCall } from './call.js';
+import { deviceInfo } from './lib.js';
+const room = new URLSearchParams(location.search).get('room');
+const $ = id => document.getElementById(id);
+const handlers = [];
+const sock = connect({ room, role: 'customer', onMessage: async m => {
+  if (m.type === 'joined') sock.send({ type: 'device', ...deviceInfo(window) });
+  for (const h of handlers) await h(m);
+} });
+const call = await startCall({ send: sock.send, role: 'customer', localVideo: $('local'), remoteVideo: $('remote') });
+handlers.push(call.onMessage);
+window.cobrowseCtx = { sock, handlers, $ };
+</script>

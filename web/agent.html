@@ -1,0 +1,30 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>상담사</title><link rel="stylesheet" href="style.css">
+<body class="agent">
+<header>고객 링크: <a id="link" target="_blank"></a> <button id="copy">복사</button> <span id="status">대기 중</span></header>
+<main>
+  <section id="phone" class="phone hidden"></section>
+  <aside>
+    <video id="remote" autoplay playsinline></video>
+    <video id="local" autoplay playsinline muted></video>
+    <button id="share" disabled>화면 공유</button>
+  </aside>
+</main>
+<script type="module">
+import { connect, startCall } from './call.js';
+const room = new URLSearchParams(location.search).get('room');
+if (!room) location.href = './';
+const link = `${location.origin}/customer.html?room=${room}`;
+const $ = id => document.getElementById(id);
+$('link').href = $('link').textContent = link;
+$('copy').onclick = () => navigator.clipboard.writeText(link);
+const handlers = [];
+const sock = connect({ room, role: 'agent', onMessage: async m => {
+  if (m.type === 'peer-joined' || (m.type === 'joined' && m.peerPresent)) $('status').textContent = '고객 접속';
+  if (m.type === 'peer-left') $('status').textContent = '고객 나감';
+  for (const h of handlers) await h(m);
+} });
+const call = await startCall({ send: sock.send, role: 'agent', localVideo: $('local'), remoteVideo: $('remote') });
+handlers.push(call.onMessage);
+window.cobrowseCtx = { sock, handlers, $ };
+</script>

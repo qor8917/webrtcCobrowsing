@@ -1,1 +1,8 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><title>코브라우징 데모</title><h1>코브라우징 데모</h1>
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>코브라우징 데모</title><link rel="stylesheet" href="style.css">
+<body class="landing">
+<h1>코브라우징 데모</h1>
+<button id="new">새 상담 만들기</button>
+<script>
+document.getElementById('new').onclick = () => { location.href = 'agent.html?room=' + crypto.randomUUID().slice(0, 8); };
+</script>
