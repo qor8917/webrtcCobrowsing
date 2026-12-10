@@ -23,7 +23,8 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
   toolbar.style.height = TOOLBAR_H + 'px';
   const tabList = h('div', { className: 'cb-tablist hidden' });
   const toast = h('div', { className: 'cb-toast hidden' });
-  const box = h('div', { className: 'cb' }, toolbar, screen, tabList, toast);
+  const sheet = h('div', { className: 'cb-sheet hidden' });
+  const box = h('div', { className: 'cb' }, toolbar, screen, tabList, sheet, toast);
   root.append(box);
 
   urlForm.onsubmit = e => {
@@ -76,7 +77,72 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
     showToast.t = setTimeout(() => toast.classList.add('hidden'), 3000);
   }
 
+  // Native UI the video can't carry. Every one needs a tap on this device (iOS won't open pickers from
+  // script), so each is a sheet; the first person to answer closes it for both.
+  let sheetId = null;
+  function openSheet(id, title, ...content) {
+    sheetId = id;
+    sheet.replaceChildren(h('div', { className: 'cb-sheet-card' }, h('div', { className: 'cb-sheet-title', textContent: title }), ...content));
+    sheet.classList.remove('hidden');
+  }
+  function closeSheet(id) {
+    if (id !== undefined && id !== sheetId) return;
+    sheetId = null;
+    sheet.classList.add('hidden');
+    sheet.replaceChildren();
+  }
+  const btn = (label, onclick, primary) => h('button', { type: 'button', className: primary ? 'cb-primary' : '', textContent: label, onclick });
+  const row = (...kids) => h('div', { className: 'cb-sheet-buttons' }, ...kids);
+
+  function showDialog(m) {
+    const reply = (accept, text) => { send({ type: 'dialog-reply', id: m.id, accept, ...(text !== undefined && { text }) }); closeSheet(m.id); };
+    const input = h('input', { type: 'text', value: m.defaultValue ?? '' });
+    const title = { alert: '알림', confirm: '확인', prompt: '입력', beforeunload: '페이지를 나갈까요?' }[m.kind] ?? '알림';
+    openSheet(m.id, title, h('p', { className: 'cb-sheet-msg', textContent: m.message }),
+      ...(m.kind === 'prompt' ? [input] : []),
+      m.kind === 'alert' ? row(btn('확인', () => reply(true), true))
+        : row(btn(m.kind === 'beforeunload' ? '머무르기' : '취소', () => reply(false)),
+              btn(m.kind === 'beforeunload' ? '나가기' : '확인', () => reply(true, m.kind === 'prompt' ? input.value : undefined), true)));
+  }
+
+  function showPick(m) {
+    const reply = value => { send({ type: 'pick-reply', id: m.id, value }); closeSheet(m.id); };
+    const cancel = btn('취소', () => closeSheet(m.id));
+    if (m.kind === 'select' && !m.multiple) {
+      openSheet(m.id, '선택', h('div', { className: 'cb-options' }, ...m.options.map(o =>
+        h('button', { type: 'button', className: 'cb-option' + (o.selected ? ' selected' : ''), textContent: o.label, disabled: o.disabled, onclick: () => reply(o.value) }))),
+        row(cancel));
+    } else if (m.kind === 'select') {
+      const boxes = m.options.map(o => ({ o, cb: h('input', { type: 'checkbox', checked: o.selected, disabled: o.disabled }) }));
+      openSheet(m.id, '선택 (여러 개)', h('div', { className: 'cb-options' }, ...boxes.map(({ o, cb }) => h('label', { className: 'cb-option' }, cb, ' ' + o.label))),
+        row(cancel, btn('확인', () => reply(boxes.filter(b => b.cb.checked).map(b => b.o.value)), true)));
+    } else {
+      const input = h('input', { type: m.kind, value: m.value ?? '' });
+      openSheet(m.id, '선택', input, row(cancel, btn('확인', () => reply(input.value), true)));
+    }
+  }
+
+  const MAX_FILES = 7 * 1024 * 1024;
+  function showFileChooser(m) {
+    const input = h('input', { type: 'file', multiple: m.multiple });
+    input.onchange = async () => {
+      const list = [...input.files];
+      if (list.reduce((n, f) => n + f.size, 0) > MAX_FILES) return showToast('파일은 합계 7MB까지 올릴 수 있어요');
+      const files = await Promise.all(list.map(f => new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve({ name: f.name, data: String(r.result).split(',')[1] ?? '' });
+        r.onerror = reject;
+        r.readAsDataURL(f);
+      })));
+      send({ type: 'file-reply', id: m.id, files });
+      closeSheet(m.id);
+    };
+    openSheet(m.id, '파일 선택', h('label', { className: 'cb-primary cb-filebtn' }, '파일 고르기', input),
+      row(btn('취소', () => { send({ type: 'file-reply', id: m.id, files: [] }); closeSheet(m.id); })));
+  }
+
   function stop() {
+    closeSheet();
     pc?.close();
     pc = null;
     video.srcObject = null;
@@ -105,6 +171,10 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
         case 'share-error': stop(); return showToast(ERRORS[m.reason] ?? '공유 오류');
         case 'state': state = m; return renderTabs();
         case 'notice': return showToast(m.text);
+        case 'dialog': return showDialog(m);
+        case 'pick': return showPick(m);
+        case 'filechooser': return showFileChooser(m);
+        case 'dialog-close': case 'pick-close': return closeSheet(m.id);
       }
     },
   };

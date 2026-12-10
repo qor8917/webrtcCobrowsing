@@ -3,6 +3,7 @@ import { startDisplay, launchChrome } from './chrome.js';
 import { Tabs } from './tabs.js';
 import { startStream } from './stream.js';
 import { handleInput } from './input.js';
+import { attachNatives } from './natives.js';
 
 const env = process.env;
 const width = Number(env.WIDTH), height = Number(env.HEIGHT), dpr = Number(env.DPR);
@@ -16,6 +17,7 @@ emit({ type: 'hello', sessionId: env.SESSION_ID, token: env.TOKEN });
 ws.on('close', () => process.exit(0));
 
 const tabs = await Tabs.create(browser, { width, height, startUrl: env.START_URL, emit });
+const natives = attachNatives(tabs, emit);
 const stream = startStream({ width, height, dpr, host: env.JANUS_HOST, port: Number(env.RTP_PORT) });
 emit({ type: 'ready' });
 
@@ -28,6 +30,9 @@ const routes = {
   wheel: m => handleInput(tabs.activeCdp(), m, tabs),
   key: m => handleInput(tabs.activeCdp(), m, tabs),
   text: m => handleInput(tabs.activeCdp(), m, tabs),
+  'dialog-reply': m => natives.dialogReply(m),
+  'pick-reply': m => natives.pickReply(m),
+  'file-reply': m => natives.fileReply(m),
 };
 
 ws.on('message', async raw => {

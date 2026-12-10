@@ -67,7 +67,10 @@ wss.on('connection', ws => {
 httpsServer.listen(HTTPS_PORT, () => console.log(`https on ${HTTPS_PORT}`));
 
 // Browser containers connect here over the internal Docker network only (port not published).
-const agentServer = http.createServer((req, res) => { res.writeHead(404); res.end(); });
+const agentServer = http.createServer((req, res) => {
+  if (req.url !== '/fixture.html') { res.writeHead(404); return res.end(); }
+  fs.readFile('/app/fixture.html', (err, data) => { res.writeHead(err ? 404 : 200, { 'content-type': 'text/html; charset=utf-8' }); res.end(data); });
+});
 const agentWss = new WebSocketServer({ server: agentServer, path: '/agent', maxPayload: 8 * 1024 * 1024 });
 agentWss.on('connection', ws => {
   const conn = { send: s => ws.send(s), close: () => ws.close() };

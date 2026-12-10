@@ -30,7 +30,10 @@ export class Tabs {
     this.pageHandlers = [];
   }
 
-  onPageRegistered(fn) { this.hooks.push(fn); }
+  onPageRegistered(fn) {
+    this.hooks.push(fn);
+    for (const e of this.entries.values()) fn(e); // pages registered before the hook (the first tab)
+  }
   onPageMessage(fn) { this.pageHandlers.push(fn); }
 
   async newTab(url = this.startUrl) {

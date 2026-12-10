@@ -15,5 +15,12 @@
 <input id="pw" type="password" value="secret">
 <textarea id="ta"></textarea>
 <div id="ce" contenteditable="true" style="min-height: 24px; border: 1px solid #999"></div>
+<button id="alert" onclick="alert('hi'); window.r = 'alerted'">alert</button>
+<button id="confirm" onclick="window.r = confirm('sure?')">confirm</button>
+<button id="prompt" onclick="window.r = prompt('name?', 'def')">prompt</button>
+<select id="s" onchange="window.changed = true"><option value="a">A</option><option value="b">B</option><option value="c">C</option></select>
+<input id="d" type="date">
+<input id="file" type="file">
+<button id="geo" onclick="navigator.geolocation.getCurrentPosition(() => { window.geo = 0 }, e => { window.geo = e.code })">geo</button>
 <div id="long" style="height: 3000px">long</div>
 </body></html>

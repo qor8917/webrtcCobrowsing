@@ -40,7 +40,8 @@ export async function setup({ dpr = 1, width = 360, height = 640 } = {}) {
     base, startUrl, browser, tabs, emitted, viewport: { width, height },
     last: type => emitted.findLast(m => m.type === type),
     async centerOf(selector) {
-      const r = await tabs.activePage().$eval(selector, e => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
+      const r = await tabs.activePage().$eval(selector, e => {
+        if (e.getBoundingClientRect().bottom > innerHeight || e.getBoundingClientRect().top < 0) e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
       return { x: r.x / ctx.viewport.width, y: r.y / ctx.viewport.height };
     },
     async tap(selector) {

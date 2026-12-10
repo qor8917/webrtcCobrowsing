@@ -45,6 +45,39 @@ export const INJECT_SRC = `(() => {
   // focusout fires before the next element is focused; report the settled state
   document.addEventListener('focusout', () => setTimeout(() => emit(focusMsg()), 0), true);
 
+  // <select> and date/color inputs would open Chrome's own popup, which the clients can't use:
+  // cancel it and let the clients show their own picker instead
+  const PICK = new Set(['date', 'time', 'datetime-local', 'month', 'week', 'color']);
+  const pickable = el => !!el && !el.disabled && (el.tagName === 'SELECT' || (el.tagName === 'INPUT' && PICK.has(el.type)));
+  const pickTarget = e => e.target && e.target.closest ? e.target.closest('select, input') : null;
+  const pickEls = new Map();
+  let pseq = 0;
+  addEventListener('mousedown', e => {
+    const el = pickTarget(e);
+    if (!pickable(el)) return;
+    e.preventDefault();
+    const pid = 'e' + (++pseq);
+    pickEls.set(pid, el);
+    const m = { type: 'pick', pid, kind: el.tagName === 'SELECT' ? 'select' : el.type };
+    if (el.tagName === 'SELECT') {
+      m.multiple = el.multiple;
+      m.options = [...el.options].slice(0, 500).map(o => ({ value: o.value, label: o.label || o.text, selected: o.selected, disabled: o.disabled }));
+    } else m.value = el.value;
+    emit(m);
+  }, true);
+  addEventListener('click', e => { if (pickable(pickTarget(e))) e.preventDefault(); }, true);
+  window.__cbPick = (pid, v) => {
+    const el = pickEls.get(pid);
+    pickEls.delete(pid);
+    if (!el) return;
+    if (el.tagName === 'SELECT' && el.multiple) {
+      const vs = new Set([].concat(v));
+      for (const o of el.options) o.selected = vs.has(o.value);
+    } else el.value = Array.isArray(v) ? v[0] : v;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+
   window.__cbRescan = () => { last = ''; scan(); emit(focusMsg()); };
   window.__cbSetValue = (value, s, e) => {
     const el = document.activeElement;
