@@ -16,7 +16,7 @@ const JANUS_URL = process.env.JANUS_URL ?? 'ws://janus:8188';
 
 async function connectJanus() {
   for (let i = 0; ; i++) {
-    try { const j = new Janus(JANUS_URL); await j.connect(); return j; }
+    try { const j = new Janus(JANUS_URL, { apiSecret: process.env.JANUS_SECRET }); await j.connect(); return j; }
     catch (e) { if (i >= 29) throw e; await new Promise(r => setTimeout(r, 1000)); }
   }
 }

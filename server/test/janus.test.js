@@ -128,3 +128,13 @@ test('mountpointBody pins h264 settings', () => {
               fmtp: 'profile-level-id=42e028;packetization-mode=1' }],
   });
 });
+
+test('apiSecret is sent on every request so other containers on the network cannot drive Janus', async t => {
+  const start = fake.received.length;
+  const s = new Janus(url, { keepaliveMs: 20, apiSecret: 'sekret' });
+  t.after(() => s.close());
+  await s.connect();
+  await s.attach();
+  await waitFor(() => fake.received.slice(start).some(m => m.janus === 'keepalive' && m.apisecret === 'sekret'));
+  for (const m of fake.received.slice(start).filter(m => ['create', 'attach'].includes(m.janus))) assert.equal(m.apisecret, 'sekret');
+});

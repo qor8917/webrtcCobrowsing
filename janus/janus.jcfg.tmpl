@@ -5,6 +5,8 @@ general: {
 	events_folder = "/usr/lib/x86_64-linux-gnu/janus/events"
 	loggers_folder = "/usr/lib/x86_64-linux-gnu/janus/loggers"
 	debug_level = 4
+	# browser containers share this Docker network and run arbitrary web pages
+	api_secret = "${JANUS_SECRET}"
 }
 media: {
 	rtp_port_range = "20000-20100"

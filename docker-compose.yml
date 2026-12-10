@@ -4,6 +4,7 @@ services:
     build: ./janus
     environment:
       - HOST_IP=${HOST_IP:?set HOST_IP in .env}
+      - JANUS_SECRET=${JANUS_SECRET:?set JANUS_SECRET in .env}
     ports:
       - "20000-20100:20000-20100/udp"
     restart: unless-stopped
@@ -13,6 +14,7 @@ services:
       dockerfile: server/Dockerfile
     environment:
       - JANUS_URL=ws://janus:8188
+      - JANUS_SECRET=${JANUS_SECRET:?set JANUS_SECRET in .env}
       - AGENT_WS=ws://server:3001/agent
     ports:
       - "8443:8443"

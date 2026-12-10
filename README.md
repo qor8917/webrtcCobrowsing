@@ -5,7 +5,7 @@
 
 ## 실행 (Windows 11 + Docker Desktop)
 
-1. `.env.example`을 `.env`로 복사하고 `HOST_IP`에 이 PC의 LAN IP를 넣는다 (`ipconfig`의 Wi-Fi IPv4).
+1. `.env.example`을 `.env`로 복사하고 `HOST_IP`에 이 PC의 LAN IP를 넣는다 (`ipconfig`의 Wi-Fi IPv4). `JANUS_SECRET`에는 아무 랜덤 문자열(예: `openssl rand -hex 16` 출력)을 넣는다.
 2. 인증서: Git Bash에서 `bash scripts/gen-cert.sh`
 3. 방화벽 (관리자 PowerShell, 한 번만):
    ```powershell

@@ -3,8 +3,9 @@ import WebSocket from 'ws';
 
 // Minimal Janus WebSocket API client: one session, many handles.
 export class Janus {
-  constructor(url, { keepaliveMs = 25000 } = {}) {
+  constructor(url, { keepaliveMs = 25000, apiSecret } = {}) {
     this.url = url;
+    this.apiSecret = apiSecret;
     this.keepaliveMs = keepaliveMs;
     this.pending = new Map();
     this.sessionId = null;
@@ -53,7 +54,8 @@ export class Janus {
 
   #send(msg) {
     const transaction = randomUUID();
-    const full = { ...msg, transaction, ...(this.sessionId && { session_id: this.sessionId }) };
+    const full = { ...msg, transaction, ...(this.sessionId && { session_id: this.sessionId }),
+                   ...(this.apiSecret && { apisecret: this.apiSecret }) };
     return new Promise((resolve, reject) => {
       this.pending.set(transaction, { resolve, reject, kind: msg.janus });
       this.ws.send(JSON.stringify(full), err => {
