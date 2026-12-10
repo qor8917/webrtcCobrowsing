@@ -34,32 +34,18 @@ const httpsServer = https.createServer({
 const wss = new WebSocketServer({ server: httpsServer, path: '/ws', maxPayload: 8 * 1024 * 1024 });
 
 wss.on('connection', ws => {
-  const send = o => ws.send(JSON.stringify(o));
   // 4000 tells the client it was replaced by a newer tab and must not auto-reconnect
   const conn = { send: s => ws.send(s), close: () => ws.close(4000, 'replaced') };
-  // spike: temporary route to watch the static mountpoint 1, removed in Task 12
-  let spikeHandle = null;
-  async function spike(m) {
-    if (m.type === 'spike-watch') {
-      spikeHandle = await janus.attach();
-      const { jsep } = await janus.message(spikeHandle, { request: 'watch', id: 1 });
-      send({ type: 'share-offer', jsep });
-    } else if (m.type === 'share-answer') await janus.message(spikeHandle, { request: 'start' }, m.jsep);
-    else if (m.type === 'share-ice') await janus.trickle(spikeHandle, m.candidate);
-  }
   // handlers are async (Janus round-trips); keep each socket's messages in arrival order
   let chain = Promise.resolve();
   ws.on('message', raw => { chain = chain.then(() => onMessage(raw)); });
   async function onMessage(raw) {
     try {
-      let m = null; try { m = JSON.parse(raw); } catch {}
-      if (m?.type === 'spike-watch' || (spikeHandle && !conn.room)) return await spike(m);
       const msg = parseClientMessage(raw, conn.role ?? null);
       if (msg) await rooms.onClientMessage(conn, msg);
     } catch (e) { console.error('client message', e.message); }
   }
   ws.on('close', () => {
-    if (spikeHandle) janus.detach(spikeHandle).catch(() => {});
     rooms.onClientClose(conn).catch(e => console.error('client close', e.message));
   });
 });

@@ -61,6 +61,13 @@ test('activate switches the active tab', async () => {
   assert.equal(t.last('state').activeId, first);
 });
 
+test('setViewport applies to all tabs (rotation)', async () => {
+  await t.tabs.newTab();
+  await t.tabs.setViewport(640, 300);
+  for (const p of await t.browser.pages()) assert.equal(await p.evaluate('innerWidth'), 640);
+  await t.tabs.setViewport(360, 640);
+});
+
 test('closing last tab opens start tab', async () => {
   for (const { id } of [...titles()]) await t.tabs.close(id);
   await waitFor(() => titles().length === 1);

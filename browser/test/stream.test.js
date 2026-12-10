@@ -13,3 +13,51 @@ test('odd capture sizes rounded to even', () => {
   assert.ok(ffmpegArgs({ width: 391, height: 667, dpr: 1, host: 'h', port: 1 }).join(' ').includes('-video_size 392x668'));
   assert.ok(ffmpegArgs({ width: 393, height: 659, dpr: 1.75, host: 'h', port: 1 }).join(' ').includes('-video_size 688x1154'));
 });
+
+import { EventEmitter } from 'node:events';
+import { startStream } from '../stream.js';
+
+function fakeSpawn() {
+  const procs = [];
+  const fn = (cmd, args) => {
+    const p = new EventEmitter();
+    p.args = args;
+    p.kill = () => setImmediate(() => p.emit('exit', null, 'SIGTERM'));
+    procs.push(p);
+    return p;
+  };
+  return { fn, procs };
+}
+const tick = () => new Promise(r => setTimeout(r, 20));
+
+test('restart replaces ffmpeg with the new size', async () => {
+  const sp = fakeSpawn();
+  const s = startStream({ width: 390, height: 668, dpr: 1, host: 'h', port: 1 }, { spawnFn: sp.fn });
+  s.restart(668, 390);
+  await tick();
+  assert.equal(sp.procs.length, 2);
+  assert.ok(sp.procs[1].args.join(' ').includes('-video_size 668x390'));
+  s.stop();
+});
+
+test('two quick restarts start only one new ffmpeg, with the latest size', async () => {
+  const sp = fakeSpawn();
+  const s = startStream({ width: 390, height: 668, dpr: 1, host: 'h', port: 1 }, { spawnFn: sp.fn });
+  s.restart(668, 390);
+  s.restart(390, 668);
+  await tick();
+  assert.equal(sp.procs.length, 2);
+  assert.ok(sp.procs[1].args.join(' ').includes('-video_size 390x668'));
+  s.stop();
+});
+
+test('ffmpeg that dies on its own is restarted; stop() is final', async () => {
+  const sp = fakeSpawn();
+  const s = startStream({ width: 390, height: 668, dpr: 1, host: 'h', port: 1 }, { spawnFn: sp.fn, respawnMs: 1 });
+  sp.procs[0].emit('exit', 1, null);
+  await tick();
+  assert.equal(sp.procs.length, 2);
+  s.stop();
+  await tick();
+  assert.equal(sp.procs.length, 2);
+});

@@ -14,19 +14,23 @@ export function ffmpegArgs({ width, height, dpr, host, port }) {
   ];
 }
 
-export function startStream(opts) {
-  let current = opts, proc = null, stopped = false;
+export function startStream(opts, { spawnFn = spawn, respawnMs = 500 } = {}) {
+  let current = opts, proc = null, stopped = false, restarting = false;
   const run = () => {
-    proc = spawn('ffmpeg', ffmpegArgs(current), { stdio: ['ignore', 'ignore', 'inherit'] });
-    // ffmpeg dying mid-session (e.g. X hiccup) would freeze the share; restart it unless we stopped on purpose
-    proc.on('exit', () => { if (!stopped && proc.killedFor !== 'restart') setTimeout(run, 500); });
+    const p = spawnFn('ffmpeg', ffmpegArgs(current), { stdio: ['ignore', 'ignore', 'inherit'] });
+    proc = p;
+    p.on('exit', () => {
+      if (stopped) return;
+      if (restarting) { restarting = false; run(); return; } // the size changed: start again with the latest size
+      setTimeout(() => { if (!stopped && proc === p) run(); }, respawnMs); // died on its own (e.g. X hiccup)
+    });
   };
   run();
   return {
     restart(width, height) {
       current = { ...current, width, height };
-      proc.killedFor = 'restart';
-      proc.once('exit', run);
+      if (restarting) return; // a kill is already in flight; the new process will pick up `current`
+      restarting = true;
       proc.kill('SIGTERM');
     },
     stop() { stopped = true; proc.kill('SIGTERM'); },
