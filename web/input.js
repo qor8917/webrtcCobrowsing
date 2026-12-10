@@ -1,7 +1,7 @@
 // Captures input on the overlay above the shared-browser video and sends it as normalized coordinates.
 // Typing goes through a hidden local <input>: the phone's own keyboard and IME (Korean) work on it,
 // and its whole value is mirrored to the focused remote field.
-import { normalizePoint, hitEditable } from './lib.js';
+import { normalizePoint, hitEditable, shouldApplyRemoteValue, keyboardAction } from './lib.js';
 
 const KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const INPUT_MODE = { email: 'email', url: 'url', tel: 'tel', number: 'decimal', search: 'search' };
@@ -9,7 +9,7 @@ const INPUT_MODE = { email: 'email', url: 'url', tel: 'tel', number: 'decimal', 
 export function initInput({ send, overlay, role }) {
   const screen = overlay.parentElement;
   const rect = () => overlay.getBoundingClientRect();
-  let editables = [], composing = false, pendingEnter = false;
+  let editables = [], composing = false, pendingEnter = false, lastLocalInput = 0;
 
   const hidden = Object.assign(document.createElement('input'), { className: 'cb-ime', autocomplete: 'off', spellcheck: false });
   hidden.setAttribute('autocapitalize', 'off');
@@ -35,7 +35,7 @@ export function initInput({ send, overlay, role }) {
     type: 'text', value: hidden.value,
     selStart: hidden.selectionStart ?? hidden.value.length, selEnd: hidden.selectionEnd ?? hidden.value.length,
   });
-  hidden.addEventListener('input', sendText);
+  hidden.addEventListener('input', () => { lastLocalInput = Date.now(); sendText(); });
   hidden.addEventListener('compositionstart', () => { composing = true; });
   hidden.addEventListener('compositionend', () => {
     composing = false;
@@ -108,11 +108,10 @@ export function initInput({ send, overlay, role }) {
         return;
       }
       lastFocus = m;
-      if (document.activeElement !== hidden) {
-        // a desktop can focus programmatically; a phone needs a tap, so offer a button
-        if (role === 'agent') openKeyboard(m);
-        else kbdBtn.classList.remove('hidden');
-      } else if (!composing && m.value !== undefined && m.inputType !== 'password' && m.value !== hidden.value) {
+      const action = keyboardAction({ role, hiddenFocused: document.activeElement === hidden, valueOnly: m.valueOnly });
+      if (action === 'open') openKeyboard(m);
+      else if (action === 'button') kbdBtn.classList.remove('hidden');
+      else if (action === 'sync' && shouldApplyRemoteValue({ composing, lastLocalInput, now: Date.now(), remote: m.value, local: hidden.value, inputType: m.inputType })) {
         hidden.value = m.value;
       }
     },

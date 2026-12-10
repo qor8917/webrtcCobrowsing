@@ -42,6 +42,13 @@ export const INJECT_SRC = `(() => {
     return m;
   }
   document.addEventListener('focusin', () => emit(focusMsg()), true);
+  // tell both clients when the focused field changes, so neither overwrites the other's typing with a stale value
+  let valuePending = false;
+  addEventListener('input', e => {
+    if (e.target !== document.activeElement || valuePending) return;
+    valuePending = true;
+    setTimeout(() => { valuePending = false; emit({ ...focusMsg(), valueOnly: true }); }, 100);
+  }, true);
   // focusout fires before the next element is focused; report the settled state
   document.addEventListener('focusout', () => setTimeout(() => emit(focusMsg()), 0), true);
 

@@ -18,3 +18,16 @@ export function hitEditable(items, x, y) {
 export function shouldResendDevice(prev, next) {
   return prev == null || prev.w !== next.w;
 }
+
+// Mirror the remote field's value into the local hidden input unless this user is mid-typing
+// (an IME composition, or a keystroke in the last 500ms whose echo may still be in flight).
+export function shouldApplyRemoteValue({ composing, lastLocalInput, now, remote, local, inputType }) {
+  return !composing && remote !== undefined && inputType !== 'password' && remote !== local && now - lastLocalInput >= 500;
+}
+
+// What a focus message does to the local keyboard. A desktop can focus programmatically; a phone needs a tap.
+export function keyboardAction({ role, hiddenFocused, valueOnly }) {
+  if (hiddenFocused) return 'sync';
+  if (valueOnly) return 'none';
+  return role === 'agent' ? 'open' : 'button';
+}

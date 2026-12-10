@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice } from '../lib.js';
+import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction } from '../lib.js';
 
 test('deviceInfo subtracts toolbar', () => {
   assert.equal(TOOLBAR_H, 88);
@@ -24,4 +24,23 @@ test('keyboard (height-only change) does not resend device', () => {
   assert.equal(shouldResendDevice({ w: 390, h: 756 }, { w: 390, h: 400 }), false);
   assert.equal(shouldResendDevice({ w: 390, h: 756 }, { w: 756, h: 302 }), true);
   assert.equal(shouldResendDevice(null, { w: 390, h: 756 }), true);
+});
+
+test('remote value applies only when the local user is idle and not composing', () => {
+  const base = { composing: false, lastLocalInput: 0, now: 1000, remote: 'b', local: 'a', inputType: 'text' };
+  assert.equal(shouldApplyRemoteValue(base), true);
+  assert.equal(shouldApplyRemoteValue({ ...base, composing: true }), false);
+  assert.equal(shouldApplyRemoteValue({ ...base, lastLocalInput: 700 }), false);   // typed 300ms ago
+  assert.equal(shouldApplyRemoteValue({ ...base, lastLocalInput: 400 }), true);    // 600ms ago
+  assert.equal(shouldApplyRemoteValue({ ...base, remote: 'a' }), false);
+  assert.equal(shouldApplyRemoteValue({ ...base, inputType: 'password' }), false);
+  assert.equal(shouldApplyRemoteValue({ ...base, remote: undefined }), false);
+});
+
+test('a value-only update never grabs focus; a real focus opens (agent) or offers (customer) the keyboard', () => {
+  assert.equal(keyboardAction({ role: 'agent', hiddenFocused: false, valueOnly: true }), 'none');
+  assert.equal(keyboardAction({ role: 'customer', hiddenFocused: false, valueOnly: true }), 'none');
+  assert.equal(keyboardAction({ role: 'agent', hiddenFocused: false, valueOnly: false }), 'open');
+  assert.equal(keyboardAction({ role: 'customer', hiddenFocused: false, valueOnly: false }), 'button');
+  assert.equal(keyboardAction({ role: 'agent', hiddenFocused: true, valueOnly: true }), 'sync');
 });

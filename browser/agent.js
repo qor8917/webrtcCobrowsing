@@ -10,6 +10,8 @@ const width = Number(env.WIDTH), height = Number(env.HEIGHT), dpr = Number(env.D
 
 await startDisplay();
 const browser = await launchChrome({ dpr, ua: env.UA });
+// a crashed Chrome would leave a frozen share; exiting closes the WS and the server reports share-error
+browser.on('disconnected', () => process.exit(1));
 const ws = new WebSocket(env.AGENT_WS);
 await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
 const emit = m => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
