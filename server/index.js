@@ -1,4 +1,5 @@
 import https from 'node:https';
+import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
@@ -23,6 +24,7 @@ async function connectJanus() {
 const janus = await connectJanus();
 console.log('janus session', janus.sessionId);
 const docker = createDocker();
+await docker.removeAllBrowsers().catch(e => console.error('cleanup', e.message));
 const rooms = createRooms({ janus, ctrlHandle: await janus.attach(), docker, makeToken: () => randomBytes(16).toString('hex') });
 
 const httpsServer = https.createServer({
@@ -45,14 +47,17 @@ wss.on('connection', ws => {
     } else if (m.type === 'share-answer') await janus.message(spikeHandle, { request: 'start' }, m.jsep);
     else if (m.type === 'share-ice') await janus.trickle(spikeHandle, m.candidate);
   }
-  ws.on('message', async raw => {
+  // handlers are async (Janus round-trips); keep each socket's messages in arrival order
+  let chain = Promise.resolve();
+  ws.on('message', raw => { chain = chain.then(() => onMessage(raw)); });
+  async function onMessage(raw) {
     try {
       let m = null; try { m = JSON.parse(raw); } catch {}
       if (m?.type === 'spike-watch' || (spikeHandle && !conn.room)) return await spike(m);
       const msg = parseClientMessage(raw, conn.role ?? null);
       if (msg) await rooms.onClientMessage(conn, msg);
     } catch (e) { console.error('client message', e.message); }
-  });
+  }
   ws.on('close', () => {
     if (spikeHandle) janus.detach(spikeHandle).catch(() => {});
     rooms.onClientClose(conn).catch(e => console.error('client close', e.message));
@@ -60,3 +65,18 @@ wss.on('connection', ws => {
 });
 
 httpsServer.listen(HTTPS_PORT, () => console.log(`https on ${HTTPS_PORT}`));
+
+// Browser containers connect here over the internal Docker network only (port not published).
+const agentServer = http.createServer((req, res) => { res.writeHead(404); res.end(); });
+const agentWss = new WebSocketServer({ server: agentServer, path: '/agent', maxPayload: 8 * 1024 * 1024 });
+agentWss.on('connection', ws => {
+  const conn = { send: s => ws.send(s), close: () => ws.close() };
+  let chain = Promise.resolve();
+  ws.on('message', raw => {
+    let m; try { m = JSON.parse(raw); } catch { return; }
+    if (typeof m?.type !== 'string') return;
+    chain = chain.then(() => rooms.onAgentMessage(conn, m)).catch(e => console.error('agent message', e.message));
+  });
+  ws.on('close', () => { chain = chain.then(() => rooms.onAgentClose(conn)).catch(e => console.error('agent close', e.message)); });
+});
+agentServer.listen(3001, () => console.log('agent ws on 3001'));

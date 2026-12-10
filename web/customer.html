@@ -8,6 +8,7 @@
 <script type="module">
 import { connect, startCall } from './call.js';
 import { deviceInfo } from './lib.js';
+import { initCobrowse } from './cobrowse.js';
 const room = new URLSearchParams(location.search).get('room');
 const $ = id => document.getElementById(id);
 const handlers = [];
@@ -15,7 +16,12 @@ const sock = connect({ room, role: 'customer', onMessage: async m => {
   if (m.type === 'joined') sock.send({ type: 'device', ...deviceInfo(window) });
   for (const h of handlers) await h(m);
 } });
+const cb = initCobrowse({ send: sock.send, role: 'customer', root: $('stage'), onSharing: on => {
+  document.body.classList.toggle('sharing', on);
+  $('stage').classList.toggle('hidden', !on);
+} });
+handlers.push(cb.onMessage);
 const call = await startCall({ send: sock.send, role: 'customer', localVideo: $('local'), remoteVideo: $('remote') });
 handlers.push(call.onMessage);
-window.cobrowseCtx = { sock, handlers, $ };
+window.cobrowseCtx = { sock, handlers, $, cb };
 </script>

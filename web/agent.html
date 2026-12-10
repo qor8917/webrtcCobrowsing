@@ -12,6 +12,7 @@
 </main>
 <script type="module">
 import { connect, startCall } from './call.js';
+import { initCobrowse } from './cobrowse.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!room) location.href = './';
 const link = `${location.origin}/customer.html?room=${room}`;
@@ -19,12 +20,29 @@ const $ = id => document.getElementById(id);
 $('link').href = $('link').textContent = link;
 $('copy').onclick = () => navigator.clipboard.writeText(link);
 const handlers = [];
+let customerPresent = false, sharing = false, starting = false;
+const updateBtn = () => {
+  $('share').disabled = !customerPresent || starting;
+  $('share').textContent = sharing ? '공유 종료' : starting ? '시작 중…' : '화면 공유';
+};
 const sock = connect({ room, role: 'agent', onMessage: async m => {
-  if (m.type === 'peer-joined' || (m.type === 'joined' && m.peerPresent)) $('status').textContent = '고객 접속';
-  if (m.type === 'peer-left') $('status').textContent = '고객 나감';
+  if (m.type === 'peer-joined' || (m.type === 'joined' && m.peerPresent)) { customerPresent = true; $('status').textContent = '고객 접속'; }
+  if (m.type === 'peer-left') { customerPresent = false; $('status').textContent = '고객 나감'; }
+  updateBtn();
   for (const h of handlers) await h(m);
 } });
+const cb = initCobrowse({ send: sock.send, role: 'agent', root: $('phone'), onSharing: on => {
+  sharing = on; starting = false;
+  $('phone').classList.toggle('hidden', !on);
+  updateBtn();
+} });
+handlers.push(cb.onMessage);
+$('share').onclick = () => {
+  if (sharing) sock.send({ type: 'share-stop' });
+  else { starting = true; sock.send({ type: 'share-start' }); }
+  updateBtn();
+};
 const call = await startCall({ send: sock.send, role: 'agent', localVideo: $('local'), remoteVideo: $('remote') });
 handlers.push(call.onMessage);
-window.cobrowseCtx = { sock, handlers, $ };
+window.cobrowseCtx = { sock, handlers, $, cb };
 </script>
