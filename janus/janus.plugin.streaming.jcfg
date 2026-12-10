@@ -1,2 +1,18 @@
 general: {
 }
+# spike: removed in Task 12
+spike: {
+	type = "rtp"
+	id = 1
+	description = "spike"
+	media = (
+		{
+			type = "video"
+			mid = "v"
+			port = 5004
+			pt = 96
+			codec = "h264"
+			fmtp = "profile-level-id=42e028;packetization-mode=1"
+		}
+	)
+}

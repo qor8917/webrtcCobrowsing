@@ -1,0 +1,7 @@
+{
+  "name": "cobrowse-browser",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" },
+  "dependencies": { "puppeteer-core": "^23.11.1", "ws": "^8.18.0" }
+}
