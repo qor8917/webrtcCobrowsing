@@ -31,3 +31,6 @@ export function keyboardAction({ role, hiddenFocused, valueOnly }) {
   if (valueOnly) return 'none';
   return role === 'agent' ? 'open' : 'button';
 }
+
+// same rule as server/protocol.js join; the server silently drops a join that fails it
+export const isRoomId = r => /^[A-Za-z0-9-]{1,64}$/.test(r ?? '');

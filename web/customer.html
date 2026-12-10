@@ -7,10 +7,14 @@
 <video id="local" class="self" autoplay playsinline muted></video>
 <script type="module">
 import { connect, startCall } from './call.js';
-import { deviceInfo, shouldResendDevice } from './lib.js';
+import { deviceInfo, shouldResendDevice, isRoomId } from './lib.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
 const room = new URLSearchParams(location.search).get('room');
+if (!isRoomId(room)) {
+  document.body.textContent = '상담 링크가 잘못됐어요. 상담사가 보낸 링크를 그대로 한 번만 붙여넣어 주세요.';
+  throw new Error('bad room id');
+}
 const $ = id => document.getElementById(id);
 const handlers = [];
 let lastDev = null;

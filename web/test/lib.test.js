@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction } from '../lib.js';
+import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId } from '../lib.js';
 
 test('deviceInfo subtracts toolbar', () => {
   assert.equal(TOOLBAR_H, 88);
@@ -43,4 +43,11 @@ test('a value-only update never grabs focus; a real focus opens (agent) or offer
   assert.equal(keyboardAction({ role: 'agent', hiddenFocused: false, valueOnly: false }), 'open');
   assert.equal(keyboardAction({ role: 'customer', hiddenFocused: false, valueOnly: false }), 'button');
   assert.equal(keyboardAction({ role: 'agent', hiddenFocused: true, valueOnly: true }), 'sync');
+});
+
+test('isRoomId matches the server rule and rejects a link pasted twice', () => {
+  assert.equal(isRoomId('c5448f0a'), true);
+  assert.equal(isRoomId('c5448f0ahttps://192.168.0.85:8443/customer.html?room=c5448f0a'), false);
+  assert.equal(isRoomId(null), false);
+  assert.equal(isRoomId(''), false);
 });

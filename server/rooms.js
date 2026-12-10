@@ -111,7 +111,7 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
 
   return {
     async onClientMessage(conn, msg) {
-      if (msg.type === 'join') { if (!conn.room) await join(conn, msg); return; }
+      if (msg.type === 'join') { console.log('join', msg.room, msg.role, msg.resume ? 'resume' : ''); if (!conn.room) await join(conn, msg); return; }
       const room = conn.room;
       if (!room || room.conns[conn.role] !== conn) return;
       const share = room.share;

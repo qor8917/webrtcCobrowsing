@@ -29,7 +29,11 @@ const rooms = createRooms({ janus, ctrlHandle: await janus.attach(), docker, mak
 const httpsServer = https.createServer({
   key: fs.readFileSync(path.join(CERT_DIR, 'key.pem')),
   cert: fs.readFileSync(path.join(CERT_DIR, 'cert.pem')),
-}, serveStatic(WEB_DIR));
+}, (statik => (req, res) => {
+  // page loads only (not every asset): enough to see whether a phone reaches the server
+  if (/\.html|\/$/.test(req.url.split('?')[0])) console.log('page', req.url, req.headers['user-agent']?.slice(0, 80));
+  statik(req, res);
+})(serveStatic(WEB_DIR)));
 attachClientSockets(httpsServer, rooms);
 
 httpsServer.listen(HTTPS_PORT, () => console.log(`https on ${HTTPS_PORT}`));
