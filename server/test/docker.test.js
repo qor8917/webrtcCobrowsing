@@ -10,7 +10,7 @@ test('browserContainerSpec pins image, env, limits, network', () => {
   assert.deepEqual(s.Labels, { cobrowse: '1' });
   assert.deepEqual([...s.Env].sort(), ['AGENT_WS=ws://server:3001/agent', 'DPR=2', 'HEIGHT=668', 'JANUS_HOST=janus',
     'RTP_PORT=5000', 'SESSION_ID=s1', 'START_URL=https://www.google.com', 'TOKEN=t', 'UA=UA', 'WIDTH=390'].sort());
-  assert.deepEqual(s.HostConfig, { NetworkMode: 'cobrowse-net', Memory: 2147483648, NanoCpus: 2e9,
+  assert.deepEqual(s.HostConfig, { NetworkMode: 'cobrowse-net', Memory: 2147483648, NanoCpus: 4e9,
     ShmSize: 1073741824, AutoRemove: true });
 });
 test('createBrowser creates then starts', async () => {
