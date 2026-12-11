@@ -58,7 +58,7 @@ afterEach(() => mock.timers.reset());
 test('share-start creates mountpoint and container with customer size', async () => {
   await rooms.onClientMessage(a, { type: 'share-start' });
   assert.deepEqual(janus.calls[0], ['message', CTRL, mountpointBody(5000, 5000)]);
-  assert.deepEqual(docker.created[0], { sessionId: 'r1', token: 'tok', rtpPort: 5000, width: 390, height: 668, dpr: 2, ua: 'UA' });
+  assert.deepEqual(docker.created[0], { sessionId: 'r1', token: 'tok', rtpPort: 5000, width: 390, height: 668, dpr: 1, ua: 'UA' });
 });
 
 test('share-start without customer device -> share-error no-customer', async () => {
@@ -190,17 +190,9 @@ test('same-size device during share (reconnect) -> no resize', async () => {
   assert.equal(agent.sent.slice(before).some(m => m.type === 'resize'), false);
 });
 
-test('capture dpr is clamped so the scaled viewport fits the 2000px virtual screen in either orientation', async () => {
+test('the shared browser renders at 1x whatever the phone dpr (2x doubled Chrome and ffmpeg pixels)', async () => {
   await rooms.onClientMessage(c, { ...DEVICE, w: 600, h: 1100, dpr: 3 });
   await rooms.onClientMessage(a, { type: 'share-start' });
-  const { width, height, dpr } = docker.created[0];
-  assert.ok(Math.max(width, height) * dpr <= 2000, `${width}x${height}@${dpr}`);
-  assert.ok(dpr >= 1);
+  assert.equal(docker.created[0].dpr, 1);
 });
 
-test('device bigger than the screen at the share dpr during share -> no resize', async () => {
-  const agent = await startReady();           // 390x668 @2 -> 1336 fits
-  const before = agent.sent.length;
-  await rooms.onClientMessage(c, { ...DEVICE, w: 1200, h: 668 }); // 2400 at dpr 2: off screen
-  assert.equal(agent.sent.slice(before).some(m => m.type === 'resize'), false);
-});

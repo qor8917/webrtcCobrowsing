@@ -7,9 +7,9 @@ const other = role => (role === 'agent' ? 'customer' : 'agent');
 const ROLES = ['agent', 'customer'];
 const RTP_PORTS = Array.from({ length: 100 }, (_, i) => 5000 + i);
 
-// browser/chrome.js runs Xvfb at 2000x2000; the capture (w*dpr x h*dpr) must fit in either orientation
-const SCREEN_PX = 2000;
-export const captureDpr = d => Math.floor(Math.min(d.dpr, 2, SCREEN_PX / Math.max(d.w, d.h)) * 100) / 100;
+// The shared browser renders at 1x whatever the phone's dpr: 2x looked sharper but doubled the pixels Chrome
+// draws and ffmpeg encodes. At 1x any allowed device (max 2000px, protocol.js) fits browser/chrome.js's 2000x2000 Xvfb.
+const CAPTURE_DPR = 1;
 
 export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3 }) {
   const rooms = new Map();
@@ -59,7 +59,7 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
     const port = RTP_PORTS.find(p => !usedPorts.has(p));
     if (activeShares >= maxShares || port === undefined) return send(agentConn, { type: 'share-error', reason: 'busy' });
 
-    const share = { port, dpr: captureDpr(room.device), token: makeToken(), handles: {}, containerId: null, agentConn: null, ready: false, stopped: false };
+    const share = { port, dpr: CAPTURE_DPR, token: makeToken(), handles: {}, containerId: null, agentConn: null, ready: false, stopped: false };
     room.share = share;
     usedPorts.add(port);
     activeShares++;
@@ -121,8 +121,7 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
           // clients resend their device on every (re)join; only a real size change restarts the capture
           const changed = !room.device || room.device.w !== msg.w || room.device.h !== msg.h;
           room.device = { w: msg.w, h: msg.h, dpr: msg.dpr, ua: msg.ua };
-          const fits = Math.max(msg.w, msg.h) * (share?.dpr ?? 1) <= SCREEN_PX;
-          if (share?.ready && changed && fits) send(share.agentConn, { type: 'resize', w: msg.w, h: msg.h });
+          if (share?.ready && changed) send(share.agentConn, { type: 'resize', w: msg.w, h: msg.h });
           return;
         }
         case 'share-start': return startShare(room);
