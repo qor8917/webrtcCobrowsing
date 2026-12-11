@@ -7,7 +7,8 @@ export function ffmpegArgs({ width, height, dpr, host, port }) {
   return [
     '-loglevel', 'warning',
     '-f', 'x11grab', '-draw_mouse', '0', '-framerate', '15', '-video_size', `${w}x${h}`, '-i', ':99.0+0,0',
-    '-c:v', 'libx264', '-preset', 'superfast', '-tune', 'zerolatency', '-profile:v', 'baseline', '-level', '4.0',
+    // the container sees all host cores (16) and x264 would spawn threads for each: measured 35% → 12% of a core at 2
+    '-c:v', 'libx264', '-threads', '2', '-preset', 'superfast', '-tune', 'zerolatency', '-profile:v', 'baseline', '-level', '4.0',
     // superfast deblocks (ultrafast doesn't); 2s keyframes leave more bits for motion,
     // but a new viewer may wait up to 2s for the first picture
     '-pix_fmt', 'yuv420p', '-g', '30', '-keyint_min', '30', '-sc_threshold', '0',
