@@ -8,12 +8,12 @@ export function ffmpegArgs({ width, height, dpr, host, port }) {
     '-loglevel', 'warning',
     '-f', 'x11grab', '-draw_mouse', '0', '-framerate', '15', '-video_size', `${w}x${h}`, '-i', ':99.0+0,0',
     '-c:v', 'libx264', '-preset', 'superfast', '-tune', 'zerolatency', '-profile:v', 'baseline', '-level', '4.0',
-    // superfast + 2s keyframes: measured SSIM 0.993 vs 0.938 (ultrafast, 1s) on scrolling text at 900k;
-    // keyframes are the costliest frames, but a new viewer may wait up to 2s for the first picture
+    // superfast deblocks (ultrafast doesn't); 2s keyframes leave more bits for motion,
+    // but a new viewer may wait up to 2s for the first picture
     '-pix_fmt', 'yuv420p', '-g', '30', '-keyint_min', '30', '-sc_threshold', '0',
     // CRF: spend only what the picture needs (a still page measured ~300k vs ~690k with a 900k target, same SSIM);
-    // maxrate keeps motion under the 1Mbps budget with room for RTP/UDP headers
-    '-crf', '28', '-maxrate', '900k', '-bufsize', '900k', '-an',
+    // maxrate caps motion (scrolling) at 3Mbps; no congestion control on this path, every viewer gets the same rate
+    '-crf', '28', '-maxrate', '3000k', '-bufsize', '3000k', '-an',
     '-payload_type', '96', '-f', 'rtp', `rtp://${host}:${port}?pkt_size=1200`,
   ];
 }

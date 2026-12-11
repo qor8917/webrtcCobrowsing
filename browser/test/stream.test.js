@@ -6,7 +6,7 @@ test('ffmpegArgs pins capture and encoding', () => {
   const a = ffmpegArgs({ width: 390, height: 668, dpr: 2, host: 'janus', port: 5000 }).join(' ');
   for (const s of ['-f x11grab', '-framerate 15', '-video_size 780x1336', '-i :99.0+0,0', '-c:v libx264',
     '-preset superfast', '-tune zerolatency', '-profile:v baseline', '-level 4.0', '-pix_fmt yuv420p',
-    '-g 30', '-keyint_min 30', '-crf 28', '-maxrate 900k', '-bufsize 900k', '-an', '-payload_type 96', '-f rtp rtp://janus:5000?pkt_size=1200'])
+    '-g 30', '-keyint_min 30', '-crf 28', '-maxrate 3000k', '-bufsize 3000k', '-an', '-payload_type 96', '-f rtp rtp://janus:5000?pkt_size=1200'])
     assert.ok(a.includes(s), s);
   assert.ok(!a.includes('-b:v'), 'no bitrate target: CRF spends only what the picture needs');
 });

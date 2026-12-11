@@ -37,8 +37,8 @@ function askTapToUnmute(unmute) {
   document.body.append(btn);
 }
 
-// Each call video stays under 1Mbps (audio, ~32kbps Opus, fits in the remaining headroom).
-export const MAX_VIDEO_BPS = 900_000;
+// Each call video is capped at 1Mbps (a ceiling: WebRTC's congestion control still goes lower on a bad link).
+export const MAX_VIDEO_BPS = 1_000_000;
 export async function capVideoBitrate(pc) {
   for (const s of pc.getSenders()) {
     if (s.track?.kind !== 'video') continue;

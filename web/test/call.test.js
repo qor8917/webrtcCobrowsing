@@ -64,8 +64,8 @@ test('call video is capped under 1Mbps (audio untouched)', async () => {
     getParameters() { return structuredClone(this.params); }, async setParameters(p) { this.params = p; } });
   const v = sender('video'), a = sender('audio');
   await capVideoBitrate({ getSenders: () => [v, a] });
-  assert.equal(MAX_VIDEO_BPS, 900_000);
-  assert.deepEqual(v.params.encodings, [{ active: true, maxBitrate: 900_000 }]);
+  assert.equal(MAX_VIDEO_BPS, 1_000_000);
+  assert.deepEqual(v.params.encodings, [{ active: true, maxBitrate: 1_000_000 }]);
   assert.deepEqual(a.params.encodings, [{ active: true }]);
 });
 
