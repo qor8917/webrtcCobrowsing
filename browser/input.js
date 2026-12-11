@@ -28,17 +28,16 @@ async function paceTouch(msg) {
 
 export async function handleInput(cdp, msg, { width, height }) {
   if (msg.type === 'touch') {
-    // serialized: a paced event must not be overtaken by the next one
-    const run = touchChain.then(async () => {
-      const timestamp = await paceTouch(msg);
-      // for "end" the points are the fingers still down, as in TouchEvent.touches
-      return cdp.send('Input.dispatchTouchEvent', {
-        type: PHASE[msg.phase], ...(timestamp && { timestamp }),
-        touchPoints: msg.points.map(p => ({ x: p.x * width, y: p.y * height, id: p.id })),
-      });
+    // pacing is serialized so a paced event isn't overtaken; the send is not awaited in the chain:
+    // Chrome acks a touch only after its next frame (~17ms), so waiting for acks queues up a whole drag
+    const paced = touchChain.then(() => paceTouch(msg));
+    touchChain = paced.catch(() => {});
+    const timestamp = await paced;
+    // for "end" the points are the fingers still down, as in TouchEvent.touches
+    return cdp.send('Input.dispatchTouchEvent', {
+      type: PHASE[msg.phase], ...(timestamp && { timestamp }),
+      touchPoints: msg.points.map(p => ({ x: p.x * width, y: p.y * height, id: p.id })),
     });
-    touchChain = run.catch(() => {});
-    return run;
   }
   if (msg.type === 'wheel') {
     return cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: msg.x * width, y: msg.y * height, deltaX: 0, deltaY: msg.dy });
