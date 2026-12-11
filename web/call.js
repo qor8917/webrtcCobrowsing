@@ -49,6 +49,13 @@ export async function capVideoBitrate(pc) {
   }
 }
 
+// Mute = disable the track: the call keeps flowing (silence), no renegotiation. Returns true when the mic is on.
+export function toggleMic(stream) {
+  const [t] = stream.getAudioTracks();
+  t.enabled = !t.enabled;
+  return t.enabled;
+}
+
 export async function startCall({ send, role, localVideo, remoteVideo }) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: 'user' } });
   localVideo.srcObject = stream;
@@ -75,6 +82,7 @@ export async function startCall({ send, role, localVideo, remoteVideo }) {
   }
 
   return {
+    stream,
     async onMessage(m) {
       if (role === 'agent' && m.type === 'peer-joined') return offer();
       // after a socket-only reconnect the call is still up: don't restart it

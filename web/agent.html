@@ -7,11 +7,12 @@
   <aside>
     <video id="remote" autoplay playsinline></video>
     <video id="local" autoplay playsinline muted></video>
+    <button id="mic" disabled>🎤 마이크 끄기</button>
     <button id="share" disabled>화면 공유</button>
   </aside>
 </main>
 <script type="module">
-import { connect, startCall } from './call.js';
+import { connect, startCall, toggleMic } from './call.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
 const room = new URLSearchParams(location.search).get('room');
@@ -50,8 +51,13 @@ $('share').onclick = () => {
   else { starting = true; sock.send({ type: 'share-start' }); }
   updateBtn();
 };
+const micBtn = $('mic');
 const callReady = startCall({ send: sock.send, role: 'agent', localVideo: $('local'), remoteVideo: $('remote') })
-  .then(call => { handlers.push(call.onMessage); })
+  .then(call => {
+    handlers.push(call.onMessage);
+    micBtn.disabled = false;
+    micBtn.onclick = () => { const on = toggleMic(call.stream); micBtn.textContent = on ? '🎤 마이크 끄기' : '🔇 마이크 켜기'; micBtn.classList.toggle('off', !on); };
+  })
   .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); });
 sock.hold(callReady);
 window.cobrowseCtx = { sock, handlers, $, cb };

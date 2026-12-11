@@ -68,3 +68,14 @@ test('call video is capped under 1Mbps (audio untouched)', async () => {
   assert.deepEqual(v.params.encodings, [{ active: true, maxBitrate: 900_000 }]);
   assert.deepEqual(a.params.encodings, [{ active: true }]);
 });
+
+test('mic toggle mutes and unmutes the outgoing audio only', async () => {
+  const { toggleMic } = await import('../call.js');
+  const audio = { kind: 'audio', enabled: true }, video = { kind: 'video', enabled: true };
+  const stream = { getAudioTracks: () => [audio] };
+  assert.equal(toggleMic(stream), false);
+  assert.equal(audio.enabled, false);
+  assert.equal(video.enabled, true);
+  assert.equal(toggleMic(stream), true);
+  assert.equal(audio.enabled, true);
+});

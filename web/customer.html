@@ -5,8 +5,9 @@
 <section id="stage" class="hidden"></section>
 <video id="remote" class="face" autoplay playsinline></video>
 <video id="local" class="self" autoplay playsinline muted></video>
+<button id="mic" class="mic" disabled>🎤 마이크 끄기</button>
 <script type="module">
-import { connect, startCall } from './call.js';
+import { connect, startCall, toggleMic } from './call.js';
 import { deviceInfo, shouldResendDevice, isRoomId } from './lib.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
@@ -35,8 +36,13 @@ handlers.push(m => {
   if (m.type === 'editables') input.setEditables(m.items);
   if (m.type === 'focus') input.onFocus(m);
 });
+const micBtn = $('mic');
 const callReady = startCall({ send: sock.send, role: 'customer', localVideo: $('local'), remoteVideo: $('remote') })
-  .then(call => { handlers.push(call.onMessage); })
+  .then(call => {
+    handlers.push(call.onMessage);
+    micBtn.disabled = false;
+    micBtn.onclick = () => { const on = toggleMic(call.stream); micBtn.textContent = on ? '🎤 마이크 끄기' : '🔇 마이크 켜기'; micBtn.classList.toggle('off', !on); };
+  })
   .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); });
 sock.hold(callReady);
 window.cobrowseCtx = { sock, handlers, $, cb };

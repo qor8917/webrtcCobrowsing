@@ -73,3 +73,5 @@ button:disabled { background: #555; cursor: default; }
 .cb-filebtn input { display: none; }
 .cb-unmute { position: fixed; left: 50%; top: 40%; transform: translateX(-50%); z-index: 50; background: #2d6cdf; color: #fff;
   border: 0; border-radius: 24px; font-size: 16px; padding: 12px 20px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+button.off { background: #d93025; }
+.customer .mic { position: fixed; left: 10px; bottom: 10px; z-index: 30; }
