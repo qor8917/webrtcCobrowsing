@@ -65,3 +65,10 @@ test('tapping a non-editable emits focus editable:false', async () => {
   await t.tap('#long');
   await waitFor(() => t.last('focus')?.editable === false);
 });
+
+test('a new document reports no focused field (Enter submitted a search, the keyboard must close)', async () => {
+  await t.tap('#name');
+  await waitFor(() => t.last('focus')?.editable);
+  await page().reload({ waitUntil: 'load' });
+  await waitFor(() => t.last('focus')?.editable === false);
+});

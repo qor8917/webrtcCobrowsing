@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId } from '../lib.js';
+import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed } from '../lib.js';
 
 test('deviceInfo subtracts toolbar', () => {
   assert.equal(TOOLBAR_H, 88);
@@ -50,4 +50,10 @@ test('isRoomId matches the server rule and rejects a link pasted twice', () => {
   assert.equal(isRoomId('c5448f0ahttps://192.168.0.85:8443/customer.html?room=c5448f0a'), false);
   assert.equal(isRoomId(null), false);
   assert.equal(isRoomId(''), false);
+});
+
+test('keyboardClosed: the visual viewport grew back by a keyboard height', () => {
+  assert.equal(keyboardClosed(400, 740), true);   // keyboard went down
+  assert.equal(keyboardClosed(740, 400), false);  // keyboard came up
+  assert.equal(keyboardClosed(400, 440), false);  // URL bar / suggestion strip, not the keyboard
 });

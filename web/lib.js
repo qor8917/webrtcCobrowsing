@@ -32,5 +32,9 @@ export function keyboardAction({ role, hiddenFocused, valueOnly }) {
   return role === 'agent' ? 'open' : 'button';
 }
 
+// Android's back / hide-keyboard closes the keyboard without blurring the field: spot it as the visual viewport
+// growing back by roughly a keyboard height (the URL bar or suggestion strip changes it far less)
+export const keyboardClosed = (prevH, h) => h - prevH > 120;
+
 // same rule as server/protocol.js join; the server silently drops a join that fails it
 export const isRoomId = r => /^[A-Za-z0-9-]{1,64}$/.test(r ?? '');

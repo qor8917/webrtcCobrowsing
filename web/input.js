@@ -1,7 +1,7 @@
 // Captures input on the overlay above the shared-browser video and sends it as normalized coordinates.
 // Typing goes through a hidden local <input>: the phone's own keyboard and IME (Korean) work on it,
 // and its whole value is mirrored to the focused remote field.
-import { normalizePoint, hitEditable, shouldApplyRemoteValue, keyboardAction } from './lib.js';
+import { normalizePoint, hitEditable, shouldApplyRemoteValue, keyboardAction, keyboardClosed } from './lib.js';
 
 const KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const INPUT_MODE = { email: 'email', url: 'url', tel: 'tel', number: 'decimal', search: 'search' };
@@ -75,6 +75,15 @@ export function initInput({ send, overlay, role }) {
     overlay.addEventListener('touchmove', onTouch('move'), { passive: false });
     overlay.addEventListener('touchend', onTouch('end'), { passive: false });
     overlay.addEventListener('touchcancel', onTouch('cancel'), { passive: false });
+    // a field left focused after the keyboard was dismissed can raise it again on a later touch (scrolling)
+    const vv = window.visualViewport;
+    if (vv) {
+      let h = vv.height;
+      vv.addEventListener('resize', () => {
+        if (document.activeElement === hidden && keyboardClosed(h, vv.height)) hidden.blur();
+        h = vv.height;
+      });
+    }
   } else {
     // the agent's mouse drives the remote page as a single finger
     let down = false;

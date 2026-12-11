@@ -51,6 +51,8 @@ export const INJECT_SRC = `(() => {
   }, true);
   // focusout fires before the next element is focused; report the settled state
   document.addEventListener('focusout', () => setTimeout(() => emit(focusMsg()), 0), true);
+  // a new document (e.g. Enter submitted a search) starts unfocused, and the old one sends no focusout on unload
+  emit(focusMsg());
 
   // <select> and date/color inputs would open Chrome's own popup, which the clients can't use:
   // cancel it and let the clients show their own picker instead
