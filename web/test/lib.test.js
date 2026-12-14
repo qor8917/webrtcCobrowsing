@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed } from '../lib.js';
+import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed, mouseDrives } from '../lib.js';
 
 test('deviceInfo subtracts toolbar', () => {
   assert.equal(TOOLBAR_H, 88);
@@ -56,4 +56,11 @@ test('keyboardClosed: the visual viewport grew back by a keyboard height', () =>
   assert.equal(keyboardClosed(400, 740), true);   // keyboard went down
   assert.equal(keyboardClosed(740, 400), false);  // keyboard came up
   assert.equal(keyboardClosed(400, 440), false);  // URL bar / suggestion strip, not the keyboard
+});
+
+test('a mouse drives the page on both sides; a phone finger stays on the touch path', () => {
+  assert.equal(mouseDrives('customer', 'mouse'), true); // customer link opened on a PC
+  assert.equal(mouseDrives('customer', 'touch'), false); // handled by the touch listeners, not twice
+  assert.equal(mouseDrives('agent', 'mouse'), true);
+  assert.equal(mouseDrives('agent', 'touch'), true); // touchscreen laptop
 });

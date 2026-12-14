@@ -36,5 +36,9 @@ export function keyboardAction({ role, hiddenFocused, valueOnly }) {
 // growing back by roughly a keyboard height (the URL bar or suggestion strip changes it far less)
 export const keyboardClosed = (prevH, h) => h - prevH > 120;
 
+// The agent's pointer (mouse, or a touchscreen laptop) drives the page as one finger. On the customer side a
+// phone's fingers already come in as touch events, so only a mouse (the link opened on a PC) goes this way.
+export const mouseDrives = (role, pointerType) => role === 'agent' || pointerType === 'mouse';
+
 // same rule as server/protocol.js join; the server silently drops a join that fails it
 export const isRoomId = r => /^[A-Za-z0-9-]{1,64}$/.test(r ?? '');

@@ -1,7 +1,7 @@
 // Captures input on the overlay above the shared-browser video and sends it as normalized coordinates.
 // Typing goes through a hidden local <input>: the phone's own keyboard and IME (Korean) work on it,
 // and its whole value is mirrored to the focused remote field.
-import { normalizePoint, hitEditable, shouldApplyRemoteValue, keyboardAction, keyboardClosed } from './lib.js';
+import { normalizePoint, hitEditable, shouldApplyRemoteValue, keyboardAction, keyboardClosed, mouseDrives } from './lib.js';
 
 const KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const INPUT_MODE = { email: 'email', url: 'url', tel: 'tel', number: 'decimal', search: 'search' };
@@ -56,6 +56,39 @@ export function initInput({ send, overlay, role }) {
     return [...list].slice(0, 5).map(t => ({ ...normalizePoint(t.clientX, t.clientY, r), id: t.identifier % 10 }));
   };
 
+  // a mouse drives the remote page as a single finger (see mouseDrives)
+  let down = null;
+  const p = e => [{ ...normalizePoint(e.clientX, e.clientY, rect()), id: 0 }];
+  overlay.addEventListener('mousedown', e => e.preventDefault()); // keep focus (and typing) in the hidden input
+  overlay.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !mouseDrives(role, e.pointerType)) return;
+    down = { ...p(e)[0], t: Date.now() };
+    overlay.setPointerCapture(e.pointerId);
+    send({ type: 'touch', phase: 'start', points: p(e), t: e.timeStamp });
+  });
+  overlay.addEventListener('pointermove', e => {
+    if (!down) return;
+    const [pt] = p(e);
+    if (Math.hypot((pt.x - down.x) * rect().width, (pt.y - down.y) * rect().height) > 10) down.moved = true;
+    send({ type: 'touch', phase: 'move', points: [pt], t: e.timeStamp });
+  });
+  const up = e => {
+    if (!down) return;
+    const click = !down.moved && Date.now() - down.t < 500 ? down : null;
+    down = null;
+    send({ type: 'touch', phase: e.type === 'pointercancel' ? 'cancel' : 'end', points: [], t: e.timeStamp });
+    // a customer's click on a field opens typing right away, like a phone tap (the agent's opens on the focus reply)
+    const hit = click && role === 'customer' && e.type === 'pointerup' && hitEditable(editables, click.x, click.y);
+    if (hit) openKeyboard(hit);
+  };
+  overlay.addEventListener('pointerup', up);
+  overlay.addEventListener('pointercancel', up);
+  overlay.addEventListener('wheel', e => {
+    e.preventDefault();
+    const { x, y } = normalizePoint(e.clientX, e.clientY, rect());
+    send({ type: 'wheel', x, y, dy: Math.max(-5000, Math.min(5000, e.deltaY)) });
+  }, { passive: false });
+
   if (role === 'customer') {
     let tap = null;
     const onTouch = phase => e => {
@@ -84,26 +117,6 @@ export function initInput({ send, overlay, role }) {
         h = vv.height;
       });
     }
-  } else {
-    // the agent's mouse drives the remote page as a single finger
-    let down = false;
-    const p = e => [{ ...normalizePoint(e.clientX, e.clientY, rect()), id: 0 }];
-    overlay.addEventListener('mousedown', e => e.preventDefault()); // keep focus (and typing) in the hidden input
-    overlay.addEventListener('pointerdown', e => {
-      if (e.button !== 0) return;
-      down = true;
-      overlay.setPointerCapture(e.pointerId);
-      send({ type: 'touch', phase: 'start', points: p(e), t: e.timeStamp });
-    });
-    overlay.addEventListener('pointermove', e => { if (down) send({ type: 'touch', phase: 'move', points: p(e), t: e.timeStamp }); });
-    const up = e => { if (!down) return; down = false; send({ type: 'touch', phase: e.type === 'pointercancel' ? 'cancel' : 'end', points: [], t: e.timeStamp }); };
-    overlay.addEventListener('pointerup', up);
-    overlay.addEventListener('pointercancel', up);
-    overlay.addEventListener('wheel', e => {
-      e.preventDefault();
-      const { x, y } = normalizePoint(e.clientX, e.clientY, rect());
-      send({ type: 'wheel', x, y, dy: Math.max(-5000, Math.min(5000, e.deltaY)) });
-    }, { passive: false });
   }
 
   let lastFocus = null;
