@@ -119,6 +119,7 @@ sequenceDiagram
 | 수명 | 공유 종료 시 자동 삭제 (`AutoRemove`) | docker.js |
 | 가상 화면 | Xvfb 2000×2000, 크롬 kiosk 모드 | [browser/chrome.js](../browser/chrome.js) |
 | 크롬 옵션 | 자동화 표시 끔, 고객 폰 UA, 권한 요청 자동 거부, 한국어, 번역·미디어 라우터 끔 | chrome.js |
+| 렌더링 | GPU 없음: 화면 합성·그리기는 소프트웨어, **WebGL은 SwiftShader**(CPU)로 동작 (`--enable-unsafe-swiftshader`). 평소 페이지 CPU는 그대로(스크롤 20%) | chrome.js |
 | 시작 페이지 | `https://www.google.com` | docker.js `START_URL` |
 
 ### 입력
@@ -173,6 +174,7 @@ sequenceDiagram
 - **3Mbps 상한을 순간적으로 넘어요.** `bufsize 3000k`라 스크롤 중 1초 평균 최대 3.9Mbps가 측정됐어요.
 - **구글 CAPTCHA:** 공유할 때마다 쿠키 없는 새 프로필이라 자주 떠요. 봇 탐지 우회는 하지 않아요.
 - **1배 렌더링:** 폰에서 글자가 덜 선명해요.
+- **WebGL은 CPU로 그려요.** 지도·3D처럼 무거운 WebGL 페이지는 CPU를 많이 써요. 페이지가 보낸 셰이더 코드를 샌드박스 없이 실행하므로, `--no-sandbox`와 마찬가지로 컨테이너가 유일한 벽이에요.
 - **TURN 서버가 없어요.** 같은 Wi-Fi가 아닌 환경(LTE ↔ 회사망 등)에서는 통화가 연결되지 않을 수 있어요.
 - **보류한 작은 문제:** textarea 줄바꿈, Backspace 키, 아이폰 터치 ID 겹침, 공유 시작 중 종료하면 Janus 채널이 남을 수 있음, Janus 연결이 끊기면 서버 재시작 필요, 재접속 시 열려 있던 alert 다시 안 뜸, 안드로이드 키보드가 올라오면 공유 영상이 줄어듦.
 

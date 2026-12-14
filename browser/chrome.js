@@ -27,6 +27,9 @@ export function launchChrome({ dpr, ua }) {
       '--deny-permission-prompts', '--no-first-run', '--no-default-browser-check', '--password-store=basic',
       '--disable-dev-shm-usage', '--noerrdialogs', '--disable-session-crashed-bubble',
       '--lang=ko-KR', '--disable-features=Translate,MediaRouter',
+      // no GPU here: WebGL (maps, 3D, charts) runs on SwiftShader; page compositing stays plain software.
+      // shortcut: page shaders are JIT-compiled outside any sandbox; the container is the wall, as for --no-sandbox
+      '--enable-unsafe-swiftshader',
     ],
   });
 }
