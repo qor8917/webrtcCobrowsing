@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed, mouseDrives } from '../lib.js';
+import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed, pointerPath } from '../lib.js';
 
 test('deviceInfo subtracts toolbar', () => {
   assert.equal(TOOLBAR_H, 88);
@@ -58,9 +58,10 @@ test('keyboardClosed: the visual viewport grew back by a keyboard height', () =>
   assert.equal(keyboardClosed(400, 440), false);  // URL bar / suggestion strip, not the keyboard
 });
 
-test('a mouse drives the page on both sides; a phone finger stays on the touch path', () => {
-  assert.equal(mouseDrives('customer', 'mouse'), true); // customer link opened on a PC
-  assert.equal(mouseDrives('customer', 'touch'), false); // handled by the touch listeners, not twice
-  assert.equal(mouseDrives('agent', 'mouse'), true);
-  assert.equal(mouseDrives('agent', 'touch'), true); // touchscreen laptop
+test('a PC mouse is a real mouse on both sides (drag selects text); other pointers are a finger', () => {
+  assert.equal(pointerPath('customer', 'mouse'), 'mouse'); // customer link opened on a PC
+  assert.equal(pointerPath('agent', 'mouse'), 'mouse');
+  assert.equal(pointerPath('agent', 'touch'), 'finger'); // touchscreen laptop
+  assert.equal(pointerPath('agent', 'pen'), 'finger');
+  assert.equal(pointerPath('customer', 'touch'), null); // the phone's touch listeners send it, not twice
 });

@@ -1,7 +1,7 @@
 // Captures input on the overlay above the shared-browser video and sends it as normalized coordinates.
 // Typing goes through a hidden local <input>: the phone's own keyboard and IME (Korean) work on it,
 // and its whole value is mirrored to the focused remote field.
-import { normalizePoint, hitEditable, shouldApplyRemoteValue, keyboardAction, keyboardClosed, mouseDrives } from './lib.js';
+import { normalizePoint, hitEditable, shouldApplyRemoteValue, keyboardAction, keyboardClosed, pointerPath } from './lib.js';
 
 const KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const INPUT_MODE = { email: 'email', url: 'url', tel: 'tel', number: 'decimal', search: 'search' };
@@ -56,27 +56,34 @@ export function initInput({ send, overlay, role }) {
     return [...list].slice(0, 5).map(t => ({ ...normalizePoint(t.clientX, t.clientY, r), id: t.identifier % 10 }));
   };
 
-  // a mouse drives the remote page as a single finger (see mouseDrives)
-  let down = null;
-  const p = e => [{ ...normalizePoint(e.clientX, e.clientY, rect()), id: 0 }];
+  // a PC mouse is sent as a mouse, the agent's touchscreen/pen as one finger (see pointerPath)
+  let down = null, lastDown = { t: 0, x: 0, y: 0, n: 0 };
+  const at = e => normalizePoint(e.clientX, e.clientY, rect());
   overlay.addEventListener('mousedown', e => e.preventDefault()); // keep focus (and typing) in the hidden input
   overlay.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || !mouseDrives(role, e.pointerType)) return;
-    down = { ...p(e)[0], t: Date.now() };
+    const path = pointerPath(role, e.pointerType);
+    if (e.button !== 0 || !path) return;
+    down = { ...at(e), t: Date.now(), path };
     overlay.setPointerCapture(e.pointerId);
-    send({ type: 'touch', phase: 'start', points: p(e), t: e.timeStamp });
+    // e.detail is 0 on pointer events, so count double/triple clicks (word/line select) here
+    const clicks = Date.now() - lastDown.t < 500 && Math.hypot(e.clientX - lastDown.x, e.clientY - lastDown.y) < 5 ? Math.min(lastDown.n + 1, 3) : 1;
+    lastDown = { t: Date.now(), x: e.clientX, y: e.clientY, n: clicks };
+    if (path === 'mouse') send({ type: 'mouse', phase: 'down', ...at(e), clicks });
+    else send({ type: 'touch', phase: 'start', points: [{ ...at(e), id: 0 }], t: e.timeStamp });
   });
   overlay.addEventListener('pointermove', e => {
     if (!down) return;
-    const [pt] = p(e);
+    const pt = at(e);
     if (Math.hypot((pt.x - down.x) * rect().width, (pt.y - down.y) * rect().height) > 10) down.moved = true;
-    send({ type: 'touch', phase: 'move', points: [pt], t: e.timeStamp });
+    if (down.path === 'mouse') send({ type: 'mouse', phase: 'move', ...pt });
+    else send({ type: 'touch', phase: 'move', points: [{ ...pt, id: 0 }], t: e.timeStamp });
   });
   const up = e => {
     if (!down) return;
     const click = !down.moved && Date.now() - down.t < 500 ? down : null;
+    if (down.path === 'mouse') send({ type: 'mouse', phase: 'up', ...at(e), clicks: lastDown.n });
+    else send({ type: 'touch', phase: e.type === 'pointercancel' ? 'cancel' : 'end', points: [], t: e.timeStamp });
     down = null;
-    send({ type: 'touch', phase: e.type === 'pointercancel' ? 'cancel' : 'end', points: [], t: e.timeStamp });
     // a customer's click on a field opens typing right away, like a phone tap (the agent's opens on the focus reply)
     const hit = click && role === 'customer' && e.type === 'pointerup' && hitEditable(editables, click.x, click.y);
     if (hit) openKeyboard(hit);

@@ -1,5 +1,6 @@
 // Client input (normalized 0–1 coordinates) → CDP Input events on the active tab.
 const PHASE = { start: 'touchStart', move: 'touchMove', end: 'touchEnd', cancel: 'touchCancel' };
+const MOUSE = { down: 'mousePressed', move: 'mouseMoved', up: 'mouseReleased' };
 const KEYS = {
   Enter: { code: 'Enter', vk: 13, text: '\r' },
   Tab: { code: 'Tab', vk: 9 },
@@ -37,6 +38,13 @@ export async function handleInput(cdp, msg, { width, height }) {
     return cdp.send('Input.dispatchTouchEvent', {
       type: PHASE[msg.phase], ...(timestamp && { timestamp }),
       touchPoints: msg.points.map(p => ({ x: p.x * width, y: p.y * height, id: p.id })),
+    });
+  }
+  if (msg.type === 'mouse') {
+    // a PC mouse stays a mouse (a left-button drag selects text); the page still sees a touch-capable phone
+    const pressed = msg.phase !== 'up';
+    return cdp.send('Input.dispatchMouseEvent', {
+      type: MOUSE[msg.phase], x: msg.x * width, y: msg.y * height, button: 'left', buttons: pressed ? 1 : 0, clickCount: msg.clicks ?? 1,
     });
   }
   if (msg.type === 'wheel') {

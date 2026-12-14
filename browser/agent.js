@@ -30,6 +30,7 @@ const routes = {
   resync: () => tabs.resync(),
   touch: m => handleInput(tabs.activeCdp(), m, tabs),
   wheel: m => handleInput(tabs.activeCdp(), m, tabs),
+  mouse: m => handleInput(tabs.activeCdp(), m, tabs),
   key: m => handleInput(tabs.activeCdp(), m, tabs),
   text: m => handleInput(tabs.activeCdp(), m, tabs),
   'dialog-reply': m => natives.dialogReply(m),

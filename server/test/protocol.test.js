@@ -73,5 +73,14 @@ test('unknown types and garbage rejected', () => {
 });
 test('FORWARD_TYPES', () => {
   assert.deepEqual([...FORWARD_TYPES].sort(),
-    ['dialog-reply', 'file-reply', 'key', 'nav', 'pick-reply', 'tab', 'text', 'touch', 'wheel']);
+    ['dialog-reply', 'file-reply', 'key', 'mouse', 'nav', 'pick-reply', 'tab', 'text', 'touch', 'wheel']);
+});
+
+test('mouse: a PC pointer as a real mouse (selects text), normalized point, 1-3 clicks', () => {
+  assert.equal(validateClient({ type: 'mouse', phase: 'down', x: 0.2, y: 0.3, clicks: 2 }, 'agent'), true);
+  assert.equal(validateClient({ type: 'mouse', phase: 'move', x: 0.5, y: 0.5 }, 'customer'), true);
+  assert.equal(validateClient({ type: 'mouse', phase: 'up', x: 1, y: 0 }, 'agent'), true);
+  assert.equal(validateClient({ type: 'mouse', phase: 'drag', x: 0.5, y: 0.5 }, 'agent'), false);
+  assert.equal(validateClient({ type: 'mouse', phase: 'down', x: 1.2, y: 0.5 }, 'agent'), false);
+  assert.equal(validateClient({ type: 'mouse', phase: 'down', x: 0.5, y: 0.5, clicks: 9 }, 'agent'), false);
 });

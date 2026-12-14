@@ -37,7 +37,7 @@
 
 | 구성 요소 | 실행 위치 | 역할 | 주요 파일 |
 |---|---|---|---|
-| 상담사 페이지 | 상담사 PC 크롬 | 통화, 공유 시작/종료, 폰 모양 프레임 안에 공유화면, 마우스를 터치로 변환 | `web/agent.html`, `web/cobrowse.js`, `web/input.js`, `web/call.js` |
+| 상담사 페이지 | 상담사 PC 크롬 | 통화, 공유 시작/종료, 폰 모양 프레임 안에 공유화면, 마우스 입력 전달 | `web/agent.html`, `web/cobrowse.js`, `web/input.js`, `web/call.js` |
 | 고객 페이지 | 고객 폰 크롬 | 통화, 공유화면 전체 화면 표시, 터치 전달, 숨은 입력칸으로 키보드·한글 입력 | `web/customer.html` (나머지는 상담사와 공유) |
 | server | Docker (`cobrowse-server`) | HTTPS 정적 파일, 시그널링 웹소켓, 방·공유 상태, Janus 클라이언트, 공유 컨테이너 생성 | `server/index.js`, `server/rooms.js`, `server/sockets.js`, `server/janus.js`, `server/docker.js`, `server/protocol.js` |
 | janus | Docker (`cobrowse-janus`) | ffmpeg가 보낸 RTP를 받아 시청자마다 WebRTC로 전달 (Streaming 플러그인) | `janus/janus.jcfg.tmpl`, `janus/entrypoint.sh` |
@@ -126,6 +126,7 @@ sequenceDiagram
 
 | 항목 | 값 | 위치 | 이유 |
 |---|---|---|---|
+| PC 마우스 | 양쪽 페이지 모두 **진짜 마우스**로 전달: 왼쪽 버튼 드래그 = 글자 선택, 더블·트리플 클릭 = 단어·줄 선택, 휠 = 스크롤. 상담사의 터치스크린·펜은 손가락으로 전달 | [web/lib.js](../web/lib.js) `pointerPath`, [browser/input.js](../browser/input.js) | 고객 링크를 PC에서 열면 마우스가 안 먹던 문제, 드래그로 글자를 선택하고 싶다는 요청 |
 | 터치 재생 | 손가락이 움직인 시각(`t`)대로 간격을 다시 맞춰 재생, 최대 0.1초 대기 | [browser/input.js](../browser/input.js) `MAX_WAIT_MS` | 몰려서 도착한 터치를 크롬이 빠른 튕기기로 읽어 스크롤이 튀던 문제 |
 | 터치 전송 | 크롬 응답을 기다리지 않고 순서대로 전송 | input.js | 크롬은 다음 프레임(약 17ms) 뒤에 응답해서, 기다리면 터치가 밀려요 |
 | 키보드 열기 | 고객이 입력칸을 탭할 때만 (아이폰은 탭 안에서만 키보드를 열 수 있어요) | [web/input.js](../web/input.js) | |

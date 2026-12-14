@@ -71,3 +71,22 @@ test('Enter submits focused form', async () => {
   await handleInput(t.tabs.activeCdp(), { type: 'key', key: 'Enter' }, t.viewport);
   await waitFor(async () => (await t.tabs.activePage().evaluate('window.submitted')) === true);
 });
+
+test('mouse drag selects text (a PC mouse acts as a mouse, not a finger)', async () => {
+  const r = await t.tabs.activePage().$eval('#sel', e => { e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, y: b.top + b.height / 2 }; });
+  const at = x => ({ x: x / t.viewport.width, y: r.y / t.viewport.height });
+  const mouse = (phase, p, clicks) => handleInput(t.tabs.activeCdp(), { type: 'mouse', phase, ...p, ...(clicks && { clicks }) }, t.viewport);
+  await mouse('down', at(r.l + 2), 1);
+  for (let x = r.l + 20; x < r.r - 2; x += 20) await mouse('move', at(x));
+  await mouse('up', at(r.r - 2));
+  await waitFor(async () => (await t.tabs.activePage().evaluate('getSelection().toString()')).includes('these'));
+  await t.tabs.activePage().evaluate('getSelection().removeAllRanges(); scrollTo(0, 0)');
+});
+
+test('mouse click clicks a button', async () => {
+  const p = await t.centerOf('#btn');
+  const before = await t.tabs.activePage().evaluate('window.clicks || 0');
+  await handleInput(t.tabs.activeCdp(), { type: 'mouse', phase: 'down', ...p, clicks: 1 }, t.viewport);
+  await handleInput(t.tabs.activeCdp(), { type: 'mouse', phase: 'up', ...p, clicks: 1 }, t.viewport);
+  await waitFor(async () => (await t.tabs.activePage().evaluate('window.clicks')) === before + 1);
+});

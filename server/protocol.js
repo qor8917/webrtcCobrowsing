@@ -23,6 +23,7 @@ const RULES = {
     && m.points.every(p => isObj(p) && isUnit(p.x) && isUnit(p.y) && isInt(p.id, 0, 9))
     && (m.t === undefined || isNum(m.t, 0, 1e12))],
   wheel: [ANY, m => isUnit(m.x) && isUnit(m.y) && isNum(m.dy, -5000, 5000)],
+  mouse: [ANY, m => ['down', 'move', 'up'].includes(m.phase) && isUnit(m.x) && isUnit(m.y) && (m.clicks === undefined || isInt(m.clicks, 1, 3))],
   key: [ANY, m => KEYS.has(m.key)],
   text: [ANY, m => isStr(m.value, 10000) && isInt(m.selStart, 0, 10000) && isInt(m.selEnd, 0, 10000)],
   tab: [ANY, m => ['new', 'close', 'activate'].includes(m.action) && optStr(m.id, 16)],
@@ -35,7 +36,7 @@ const RULES = {
     && m.files.reduce((n, f) => n + f.data.length, 0) <= MAX_FILE_B64],
 };
 
-export const FORWARD_TYPES = new Set(['touch', 'wheel', 'key', 'text', 'tab', 'nav', 'dialog-reply', 'pick-reply', 'file-reply']);
+export const FORWARD_TYPES = new Set(['touch', 'wheel', 'mouse', 'key', 'text', 'tab', 'nav', 'dialog-reply', 'pick-reply', 'file-reply']);
 
 export function validateClient(msg, role) {
   if (!isObj(msg) || !Object.hasOwn(RULES, msg.type)) return false;
