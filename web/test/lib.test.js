@@ -11,6 +11,9 @@ test('deviceInfo subtracts toolbar and carries the browser identity', () => {
   assert.deepEqual(deviceInfo({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3, navigator: nav }, { mobile: true }),
     { w: 390, h: 756, dpr: 3, ua: 'UA', platform: 'iPhone', langs: ['ko-KR', 'en-US'], tz, uaData: { mobile: true } });
 });
+test('deviceInfo with no toolbar (android share) keeps the whole height', () => {
+  assert.equal(deviceInfo({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3, navigator: { userAgent: 'UA' } }, undefined, 0).h, 844);
+});
 test('uaMeta keeps only the client-hint fields, with strings filled in', () => {
   assert.equal(uaMeta(undefined), undefined);
   assert.deepEqual(uaMeta({ brands: [], mobile: true, platform: 'Android', model: 'Pixel', formFactors: ['Mobile'] }),

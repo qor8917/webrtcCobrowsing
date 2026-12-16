@@ -51,6 +51,9 @@ button:disabled { background: #555; cursor: default; }
 .agent .cb { height: 100%; width: fit-content; border: 10px solid #2a2a2a; border-radius: 22px; overflow: hidden; }
 .agent .cb-toolbar { width: 0; min-width: 100%; }
 .agent .cb-screen { flex: none; height: calc(100% - 88px); aspect-ratio: var(--ar, 9 / 16); }
+/* an android share shows the system's own bars inside the video: no browser toolbar */
+.cb-android .cb-toolbar { display: none; }
+.agent .cb-android .cb-screen { height: 100%; }
 .cb-ime { position: absolute; left: 0; top: 40%; width: 80%; height: 40px; opacity: 0; font-size: 16px; caret-color: transparent;
   pointer-events: none; border: 0; padding: 0; z-index: 1; }
 .cb .cb-kbd { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 5; background: #2d6cdf; color: #fff;
@@ -92,6 +95,7 @@ button.off { background: #d93025; }
   .agent .cb { height: auto; border: 0; border-radius: 0; }
   /* keep the customer's aspect: as wide as the phone allows, or as tall as what's left under the bars (88 = toolbar) */
   .agent .cb-screen { height: auto; width: min(100vw, calc((100dvh - 48px - 88px) * var(--arn, 0.5625))); }
+  .agent .cb-android .cb-screen { height: auto; width: min(100vw, calc((100dvh - 48px) * var(--arn, 0.5625))); }
   .agent.sharing #remote { inset: auto 10px 10px auto; width: 28vw; height: auto; border-radius: 8px; z-index: 20; }
   .agent.sharing #local { display: none; }
 }

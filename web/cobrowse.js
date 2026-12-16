@@ -194,6 +194,7 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
     video, overlay, box, showToast,
     async onMessage(m) {
       switch (m.type) {
+        case 'joined': return box.classList.toggle('cb-android', m.target === 'android'); // no tab/URL bars
         case 'share-offer': return onOffer(m.jsep);
         case 'share-stopped': return stop();
         case 'share-error': stop(); return showToast(ERRORS[m.reason] ?? '공유 오류');
