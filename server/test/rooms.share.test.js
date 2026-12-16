@@ -19,6 +19,8 @@ function fakeJanus() {
     },
     async trickle(handle, c) { this.calls.push(['trickle', handle, c]); },
     async detach(handle) { this.calls.push(['detach', handle]); },
+    listeners: new Map(),
+    on(handle, fn) { this.listeners.set(handle, fn); },
   };
 }
 function fakeDocker() {
@@ -72,6 +74,16 @@ test('share-start creates mountpoint and claims a pooled container with the cust
   await rooms.onClientMessage(a, { type: 'share-start' });
   assert.deepEqual(janus.calls[0], ['message', CTRL, mountpointBody(5000, 5000)]);
   assert.deepEqual(pool.boxes[0].conn.sent, [{ type: 'claim', w: 390, h: 668, ua: 'UA', rtpPort: 5000, audioPort: 5002 }]);
+});
+
+test('a viewer whose media just came up asks the container for a keyframe (a still android screen sends none)', async () => {
+  const agent = await startReady();
+  const watchers = janus.calls.filter(x => x[0] === 'message' && x[2].request === 'watch').map(x => x[1]);
+  assert.equal(watchers.length, 2);
+  agent.sent.length = 0;
+  janus.listeners.get(watchers[0])({ janus: 'webrtcup' });
+  janus.listeners.get(watchers[1])({ janus: 'hangup' });
+  assert.deepEqual(agent.sent, [{ type: 'keyframe' }]);
 });
 
 test('the claim carries the customer browser identity', async () => {

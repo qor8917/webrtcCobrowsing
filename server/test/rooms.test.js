@@ -22,6 +22,13 @@ test('join notifies peers', () => {
   assert.deepEqual(a.sent.at(-1), { type: 'peer-joined' });
 });
 
+test('joined tells the client what a share shows', async () => {
+  const r = createRooms({ janus: {}, ctrlHandle: 1, docker: {}, pool: {}, target: 'android' });
+  const x = fakeConn();
+  await r.onClientMessage(x, { type: 'join', room: 'r9', role: 'customer' });
+  assert.equal(x.sent[0].target, 'android');
+});
+
 test('rooms are isolated', async () => {
   const other = fakeConn();
   await rooms.onClientMessage(other, { type: 'join', room: 'r2', role: 'agent' });

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { TARGETS } from './targets.js';
 
 const AGENT_WS = process.env.AGENT_WS ?? 'ws://server:3001/agent';
 const GiB = 1024 * 1024 * 1024;
@@ -24,16 +25,23 @@ export function dockerApi(method, path, body) {
 }
 
 // A pool container knows no customer yet: size, UA and RTP port arrive later in the `claim` message.
-export function browserContainerSpec({ token }) {
+// Each target is its own image (browser/ or android/); the shared label lets one cleanup remove either.
+export function containerSpec({ token, target }) {
+  const t = TARGETS[target];
   return {
-    Image: 'cobrowse-browser',
+    Image: t.image,
     Labels: { cobrowse: '1' },
     Env: [`TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus', 'START_URL=https://www.google.com'],
-    HostConfig: { NetworkMode: 'cobrowse-net', Memory: 2 * GiB, NanoCpus: 8e9, ShmSize: GiB, AutoRemove: true },
+    HostConfig: {
+      NetworkMode: 'cobrowse-net', Memory: t.memoryGiB * GiB, NanoCpus: t.cpus * 1e9, AutoRemove: true,
+      ...(t.shmGiB && { ShmSize: t.shmGiB * GiB }),
+      // the emulator is unusably slow without hardware virtualization
+      ...(t.kvm && { Devices: [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }] }),
+    },
   };
 }
 
-export function createDocker({ api = dockerApi } = {}) {
+export function createDocker({ api = dockerApi, target } = {}) {
   const ok = (r, what) => {
     if (r.status >= 300) throw new Error(`docker ${what} failed (${r.status}): ${r.json?.message ?? ''}`);
     return r;
@@ -44,7 +52,7 @@ export function createDocker({ api = dockerApi } = {}) {
   };
   return {
     async createBrowser(opts) {
-      const { json } = ok(await api('POST', '/containers/create', browserContainerSpec(opts)), 'create');
+      const { json } = ok(await api('POST', '/containers/create', containerSpec({ ...opts, target })), 'create');
       ok(await api('POST', `/containers/${json.Id}/start`), 'start');
       return json.Id;
     },

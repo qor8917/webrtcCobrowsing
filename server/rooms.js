@@ -11,7 +11,7 @@ const VIDEOROOM = 'janus.plugin.videoroom';
 const CALL_BITRATE = 1_000_000;
 let nextCallId = 1, nextFeed = 1;
 
-export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3 }) {
+export function createRooms({ janus, ctrlHandle, docker, pool, target, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3 }) {
   const rooms = new Map();
   const usedPorts = new Set();
   let activeShares = 0;
@@ -41,7 +41,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     const resumed = resume && (wasGrace || old);
     // a socket-only reconnect keeps the call's media (browser <-> Janus) alive; a reloaded page publishes again
     if (!resumed) await callOp(room, () => dropFeed(room, role));
-    send(conn, { type: 'joined', role, peerPresent: present(room, other(role)), published: Boolean(room.call?.pub[role]) });
+    send(conn, { type: 'joined', role, target, peerPresent: present(room, other(role)), published: Boolean(room.call?.pub[role]) });
     if (!resumed) send(room.conns[other(role)], { type: 'peer-joined' });
     // the other side may have (re)published while this one was away
     await callOp(room, () => subscribe(room, role));
@@ -169,6 +169,9 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       if (share.handles[role]) await safe('detach', () => janus.detach(share.handles[role]));
       const h = await janus.attach();
       share.handles[role] = h;
+      // the stream only carries a keyframe when the source makes one; an android screen that isn't changing makes
+      // none, so a viewer whose media just came up asks for one (the chrome agent ignores it: it sends one every 1s)
+      janus.on(h, m => { if (m.janus === 'webrtcup') send(share.agentConn, { type: 'keyframe' }); });
       const { jsep } = await janus.message(h, { request: 'watch', id: share.port });
       send(room.conns[role], { type: 'share-offer', jsep });
     } catch (e) {
