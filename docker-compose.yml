@@ -17,6 +17,8 @@ services:
       - JANUS_URL=ws://janus:8188
       - JANUS_SECRET=${JANUS_SECRET:?set JANUS_SECRET in .env}
       - AGENT_WS=ws://server:3001/agent
+      # what a share shows: android (emulator, default) or chrome; restart the server to switch
+      - SHARE_TARGET=${SHARE_TARGET:-android}
     ports:
       - "8443:8443"
     volumes:
@@ -28,6 +30,10 @@ services:
   browser-image:
     build: ./browser
     image: cobrowse-browser
+    profiles: ["image"]
+  android-image:
+    build: ./android
+    image: cobrowse-android
     profiles: ["image"]
 networks:
   default:

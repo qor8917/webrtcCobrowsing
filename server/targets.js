@@ -3,8 +3,8 @@
 const MIN = 60 * 1000;
 export const TARGETS = {
   android: {
-    image: 'cobrowse-android', memoryGiB: 3, cpus: 4, kvm: true,
-    // 1 warm + 2 shares = 3 emulators x 3GB: leaves room for Janus and the server in a 15GB WSL2 VM
+    image: 'cobrowse-android', memoryGiB: 4, cpus: 4, kvm: true,
+    // 1 warm + 2 shares = 3 emulators x 4GB (measured ~3.1GB in use): leaves room for Janus and the server in a 15GB WSL2 VM
     poolSize: 1, maxShares: 2,
     // ~33s boot; with no warm one left, share-start waits for a fresh boot instead of failing
     startTimeoutMs: 3 * MIN, shareTimeoutMs: 2 * MIN,

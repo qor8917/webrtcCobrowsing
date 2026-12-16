@@ -15,12 +15,12 @@ test('chrome containerSpec pins image, env, limits, network', () => {
   assert.deepEqual(s.HostConfig, { NetworkMode: 'cobrowse-net', Memory: 2147483648, NanoCpus: 8e9,
     ShmSize: 1073741824, AutoRemove: true });
 });
-test('android containerSpec: its own image, /dev/kvm, 3GB, 4 cores, same label', () => {
+test('android containerSpec: its own image, /dev/kvm, 4GB, 4 cores, same label', () => {
   const s = containerSpec({ token: 't', target: 'android' });
   assert.equal(s.Image, 'cobrowse-android');
   assert.deepEqual(s.Labels, { cobrowse: '1' });
   assert.ok(s.Env.includes('TOKEN=t') && s.Env.includes('JANUS_HOST=janus'));
-  assert.deepEqual(s.HostConfig, { NetworkMode: 'cobrowse-net', Memory: 3 * 1073741824, NanoCpus: 4e9, AutoRemove: true,
+  assert.deepEqual(s.HostConfig, { NetworkMode: 'cobrowse-net', Memory: 4 * 1073741824, NanoCpus: 4e9, AutoRemove: true,
     Devices: [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }] });
 });
 test('createBrowser uses the target it was made for', async () => {
