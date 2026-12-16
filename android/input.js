@@ -44,16 +44,23 @@ const KEYCODES = { Enter: 66, Backspace: 67, Delete: 112, Tab: 61, Escape: 111, 
 const META = [[1, 0x12], [2, 0x3000], [4, 0x30000], [8, 0x41]];
 const SHORTCUT = 1 | 2 | 4;
 
+const held = new Map(); // physical key -> keycode sent DOWN: its UP must follow even if the modifiers changed meanwhile
+
 export function keyMessages(m) {
-  const mods = m.mods ?? 0;
+  const mods = m.mods ?? 0, id = m.code ?? m.key;
+  const metastate = META.reduce((s, [bit, v]) => (mods & bit ? s | v : s), 0);
+  if (m.phase === 'up' && held.has(id)) {
+    const keycode = held.get(id);
+    held.delete(id);
+    return [msg.key({ action: ACTION.UP, keycode, metastate })];
+  }
   // a character is typed as text (no keyboard layout to match); Korean comes later (spec 9)
   if ([...m.key].length === 1 && !(mods & SHORTCUT)) return m.phase === 'up' ? [] : [msg.text(m.key)];
   let keycode = KEYCODES[m.key];
   if (keycode === undefined && /^[a-z]$/i.test(m.key)) keycode = 29 + m.key.toLowerCase().charCodeAt(0) - 97; // KEYCODE_A..Z
-  if (keycode === undefined) return [];
-  const metastate = META.reduce((s, [bit, v]) => (mods & bit ? s | v : s), 0);
-  const actions = m.phase === 'down' ? [ACTION.DOWN] : m.phase === 'up' ? [ACTION.UP] : [ACTION.DOWN, ACTION.UP];
-  return actions.map(action => msg.key({ action, keycode, metastate }));
+  if (keycode === undefined || m.phase === 'up') return []; // an up whose down never went out as a keycode
+  if (m.phase === 'down') { held.set(id, keycode); return [msg.key({ action: ACTION.DOWN, keycode, metastate })]; }
+  return [ACTION.DOWN, ACTION.UP].map(action => msg.key({ action, keycode, metastate }));
 }
 
 // one wheel notch (~100px in browsers) = one Android scroll step; positive vscroll scrolls up

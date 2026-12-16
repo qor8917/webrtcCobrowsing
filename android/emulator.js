@@ -38,6 +38,7 @@ export async function applySize({ width, height, density }) {
 export async function startScrcpy(port, options) {
   const server = net.createServer();
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+  await adb('reverse', 'localabstract:scrcpy', `tcp:${port}`);
   const sockets = [];
   const connected = new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error('scrcpy did not connect')), 15000);
@@ -46,7 +47,6 @@ export async function startScrcpy(port, options) {
       if (sockets.length === 3) { clearTimeout(t); server.close(); resolve(sockets); }
     });
   });
-  await adb('reverse', 'localabstract:scrcpy', `tcp:${port}`);
   const proc = spawn('adb', ['shell', `CLASSPATH=${JAR}`, 'app_process', '/', 'com.genymobile.scrcpy.Server', '3.1', ...options],
     { stdio: ['ignore', 'inherit', 'inherit'] });
   const [video, audio, control] = await connected;

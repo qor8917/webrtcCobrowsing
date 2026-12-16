@@ -19,6 +19,8 @@ const SCRCPY_OPTIONS = [
   // Janus can't pass a viewer's keyframe request on: a keyframe every second while the screen changes
   'video_codec_options=i-frame-interval:int=1',
   'send_device_meta=false', 'send_dummy_byte=false', 'clipboard_autosync=false',
+  // a smaller video than the screen we set would make the device drop every touch (sizes must match): fail instead
+  'downsize_on_error=false',
 ];
 
 const emu = await boot();
@@ -47,28 +49,32 @@ const routes = {
   health: async () => { await adb('shell', 'echo', 'ok'); emit({ type: 'health-ok' }); },
   claim: async m => {
     delete routes.claim;
-    size = screenSize(m.w, m.h);
-    await applySize(size);
-    const janus = (await dns.lookup(env.JANUS_HOST)).address;
-    const udp = dgram.createSocket('udp4');
-    const out = port => b => udp.send(b, port, janus);
-    const video = createRtp({ pt: 96, clock: 90000, send: out(m.rtpPort) });
-    const audio = createRtp({ pt: 111, clock: 48000, send: out(m.audioPort) });
-    const s = await startScrcpy(SCRCPY_PORT, SCRCPY_OPTIONS);
-    s.proc.on('exit', () => process.exit(1));
-    s.video.on('data', createReader({ headerBytes: 12, onPacket: p => video.h264(p),
-      onHeader: h => console.log('video', h.subarray(0, 4).toString(), `${h.readUInt32BE(4)}x${h.readUInt32BE(8)}`) }));
-    // codec id 0: Android could not capture audio, video goes on alone
-    s.audio.on('data', createReader({ headerBytes: 4, onPacket: p => audio.opus(p),
-      onHeader: h => console.log('audio', h.readUInt32BE(0) > 1 ? h.toString() : 'off') }));
-    control = s.control;
-    control.setNoDelay(true);
-    control.resume(); // device -> client messages (clipboard) are not used
-    for (const sock of [s.video, control]) sock.on('close', () => process.exit(1));
-    Object.assign(routes, shareRoutes);
-    emit({ type: 'ready' });
+    // a share that can't start must fail now (the socket closes), not wait out the server's 2-minute timeout
+    await startShare(m).catch(e => { console.error('claim', e.message); process.exit(1); });
   },
 };
+async function startShare(m) {
+  size = screenSize(m.w, m.h);
+  await applySize(size);
+  const janus = (await dns.lookup(env.JANUS_HOST)).address;
+  const udp = dgram.createSocket('udp4');
+  const out = port => b => udp.send(b, port, janus);
+  const video = createRtp({ pt: 96, clock: 90000, send: out(m.rtpPort) });
+  const audio = createRtp({ pt: 111, clock: 48000, send: out(m.audioPort) });
+  const s = await startScrcpy(SCRCPY_PORT, SCRCPY_OPTIONS);
+  s.proc.on('exit', () => process.exit(1));
+  s.video.on('data', createReader({ headerBytes: 12, onPacket: p => video.h264(p),
+    onHeader: h => console.log('video', h.subarray(0, 4).toString(), `${h.readUInt32BE(4)}x${h.readUInt32BE(8)}`) }));
+  // codec id 0: Android could not capture audio, video goes on alone
+  s.audio.on('data', createReader({ headerBytes: 4, onPacket: p => audio.opus(p),
+    onHeader: h => console.log('audio', h.readUInt32BE(0) > 1 ? h.toString() : 'off') }));
+  control = s.control;
+  control.setNoDelay(true);
+  control.resume(); // device -> client messages (clipboard) are not used
+  for (const sock of [s.video, control]) sock.on('close', () => process.exit(1));
+  Object.assign(routes, shareRoutes);
+  emit({ type: 'ready' });
+}
 const shareRoutes = {
   resize: async m => { size = screenSize(m.w, m.h); await applySize(size); }, // scrcpy restarts its capture on its own
   keyframe,

@@ -27,7 +27,7 @@ export function createReader({ headerBytes, onHeader, onPacket }) {
 }
 
 // float in [-1, 1] -> signed 16-bit fixed point, as Binary.i16FixedPointToFloat reads it (0x7fff means exactly 1)
-const i16fp = v => (v >= 1 ? 0x7fff : Math.max(-0x8000, Math.round(v * 0x8000)));
+const i16fp = v => Math.max(-0x8000, Math.min(0x7fff, Math.round(v * 0x8000))); // 0.99999 rounds to 0x8000
 const position = (b, at, { x, y, w, h }) => {
   b.writeInt32BE(x, at); b.writeInt32BE(y, at + 4); b.writeUInt16BE(w, at + 8); b.writeUInt16BE(h, at + 10);
 };

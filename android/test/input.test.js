@@ -62,8 +62,20 @@ test('keys: characters are typed as text, special keys and Ctrl+letter as keycod
   assert.deepEqual(k({ key: 'Process' }), []);
 });
 
+test('every key that went down as a keycode comes up, whatever the modifiers are by then', () => {
+  const k = m => keyMessages(m).map(b => [b[0], b[1], b[0] === 0 ? b.readInt32BE(2) : null]);
+  // Ctrl let go before A: the A up arrives without Ctrl but must still lift KEYCODE_A
+  assert.deepEqual(k({ key: 'a', code: 'KeyA', mods: 2, phase: 'down' }), [[0, 0, 29]]);
+  assert.deepEqual(k({ key: 'a', code: 'KeyA', mods: 0, phase: 'up' }), [[0, 1, 29]]);
+  // A typed as text, Ctrl pressed before A is let go: no stray keycode up
+  assert.deepEqual(k({ key: 'b', code: 'KeyB', phase: 'down' }), [[1, 0, null]]);
+  assert.deepEqual(k({ key: 'b', code: 'KeyB', mods: 2, phase: 'up' }), []);
+});
+
 test('wheel: down (dy>0) scrolls content up (negative vscroll), clamped to one step', () => {
   const b = wheelMessage({ x: 0.5, y: 0.5, dy: 300 }, SIZE);
   assert.deepEqual([b.readInt32BE(1), b.readInt32BE(5), b.readInt16BE(15)], [292, 632, -32768]);
   assert.equal(wheelMessage({ x: 0, y: 0, dy: -50 }, SIZE).readInt16BE(15), 16384);
+  // fractional deltas (Windows display scaling) just under one notch must not overflow the 16-bit field
+  assert.equal(wheelMessage({ x: 0, y: 0, dy: -99.99999237060547 }, SIZE).readInt16BE(15), 32767);
 });
