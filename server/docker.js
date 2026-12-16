@@ -23,16 +23,13 @@ export function dockerApi(method, path, body) {
   });
 }
 
-export function browserContainerSpec({ sessionId, token, rtpPort, width, height, dpr, ua }) {
+// A pool container knows no customer yet: size, UA and RTP port arrive later in the `claim` message.
+export function browserContainerSpec({ token }) {
   return {
     Image: 'cobrowse-browser',
     Labels: { cobrowse: '1' },
-    Env: [
-      `SESSION_ID=${sessionId}`, `TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus',
-      `RTP_PORT=${rtpPort}`, `WIDTH=${width}`, `HEIGHT=${height}`, `DPR=${dpr}`, `UA=${ua}`,
-      'START_URL=https://www.google.com',
-    ],
-    HostConfig: { NetworkMode: 'cobrowse-net', Memory: 2 * GiB, NanoCpus: 4e9, ShmSize: GiB, AutoRemove: true },
+    Env: [`TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus', 'START_URL=https://www.google.com'],
+    HostConfig: { NetworkMode: 'cobrowse-net', Memory: 2 * GiB, NanoCpus: 8e9, ShmSize: GiB, AutoRemove: true },
   };
 }
 

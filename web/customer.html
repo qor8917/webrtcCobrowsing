@@ -8,7 +8,7 @@
 <button id="mic" class="mic" disabled>🎤 마이크 끄기</button>
 <script type="module">
 import { connect, startCall, toggleMic } from './call.js';
-import { deviceInfo, shouldResendDevice, isRoomId } from './lib.js';
+import { deviceInfo, shouldResendDevice, isRoomId, UA_HINTS, uaMeta } from './lib.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
 const room = new URLSearchParams(location.search).get('room');
@@ -17,18 +17,22 @@ if (!isRoomId(room)) {
   throw new Error('bad room id');
 }
 const $ = id => document.getElementById(id);
+// Chromium only (Safari has none): the client hints the shared browser should send as this device
+const uaData = uaMeta(await navigator.userAgentData?.getHighEntropyValues(UA_HINTS).catch(() => null));
+const device = () => deviceInfo(window, uaData);
 const handlers = [];
 let lastDev = null;
 const sendDevice = d => { lastDev = d; sock.send({ type: 'device', ...d }); };
 // the server ignores a same-size device, so resending on every (re)join is harmless
-addEventListener('resize', () => { const d = deviceInfo(window); if (shouldResendDevice(lastDev, d)) sendDevice(d); });
+addEventListener('resize', () => { const d = device(); if (shouldResendDevice(lastDev, d)) sendDevice(d); });
 const sock = connect({ room, role: 'customer', onMessage: async m => {
-  if (m.type === 'joined') sendDevice(lastDev ?? deviceInfo(window));
+  if (m.type === 'joined') sendDevice(lastDev ?? device());
   for (const h of handlers) await h(m);
 } });
 const cb = initCobrowse({ send: sock.send, role: 'customer', root: $('stage'), onSharing: on => {
   document.body.classList.toggle('sharing', on);
   $('stage').classList.toggle('hidden', !on);
+  if (!on) { faceOff = { x: 0, y: 0 }; $('remote').style.translate = ''; } // back to full screen
 } });
 handlers.push(cb.onMessage);
 const input = initInput({ send: sock.send, overlay: cb.overlay, role: 'customer' });
@@ -37,7 +41,7 @@ handlers.push(m => {
   if (m.type === 'focus') input.onFocus(m);
 });
 const micBtn = $('mic');
-const callReady = startCall({ send: sock.send, role: 'customer', localVideo: $('local'), remoteVideo: $('remote') })
+const callReady = startCall({ send: sock.send, localVideo: $('local'), remoteVideo: $('remote') })
   .then(call => {
     handlers.push(call.onMessage);
     micBtn.disabled = false;
@@ -45,5 +49,22 @@ const callReady = startCall({ send: sock.send, role: 'customer', localVideo: $('
   })
   .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); });
 sock.hold(callReady);
+// During a share the agent's face floats over the page: drag it out of the way (kept inside the screen).
+let faceOff = { x: 0, y: 0 }, faceDrag = null;
+$('remote').addEventListener('pointerdown', e => {
+  if (!document.body.classList.contains('sharing')) return;
+  const r = $('remote').getBoundingClientRect();
+  faceDrag = { x: e.clientX - faceOff.x, y: e.clientY - faceOff.y, l: r.left - faceOff.x, t: r.top - faceOff.y, w: r.width, h: r.height };
+  $('remote').setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+$('remote').addEventListener('pointermove', e => {
+  if (!faceDrag) return;
+  const d = faceDrag, clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+  const m = 10; // same gap as its resting spot (style.css), so it never touches the screen edge
+  faceOff = { x: clamp(e.clientX - d.x, m - d.l, innerWidth - m - d.l - d.w), y: clamp(e.clientY - d.y, m - d.t, innerHeight - m - d.t - d.h) };
+  $('remote').style.translate = `${faceOff.x}px ${faceOff.y}px`;
+});
+for (const t of ['pointerup', 'pointercancel']) $('remote').addEventListener(t, () => { faceDrag = null; });
 window.cobrowseCtx = { sock, handlers, $, cb };
 </script>

@@ -29,13 +29,14 @@ function fixtureServer() {
 }
 
 // One display + chrome + Tabs per test file (node --test runs files one at a time, see package.json).
-export async function setup({ dpr = 1, width = 360, height = 640 } = {}) {
+// opts: the customer's identity for Tabs (ua, platform, langs, tz, uaData)
+export async function setup({ dpr = 1, width = 360, height = 640, ...opts } = {}) {
   const { server, base } = await fixtureServer();
   const display = await startDisplay();
   const browser = await launchChrome({ dpr, ua: MOBILE_UA });
   const emitted = [];
   const startUrl = `${base}/page.html`;
-  const tabs = await Tabs.create(browser, { width, height, startUrl, emit: m => emitted.push(m) });
+  const tabs = await Tabs.create(browser, { width, height, ...opts, startUrl, emit: m => emitted.push(m) });
   const ctx = {
     base, startUrl, browser, tabs, emitted, viewport: { width, height },
     last: type => emitted.findLast(m => m.type === type),

@@ -15,7 +15,7 @@ button:disabled { background: #555; cursor: default; }
 .customer { height: 100vh; overflow: hidden; }
 .customer .face { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
 .customer .self { position: fixed; right: 10px; bottom: 10px; width: 28vw; border-radius: 8px; background: #000; }
-.customer.sharing .face { inset: auto 10px 10px auto; width: 28vw; height: auto; border-radius: 8px; z-index: 20; }
+.customer.sharing .face { inset: auto 10px 10px auto; width: 28vw; height: auto; border-radius: 8px; z-index: 20; touch-action: none; cursor: grab; }
 .customer.sharing .self { display: none; }
 
 /* shared browser */
@@ -75,3 +75,23 @@ button:disabled { background: #555; cursor: default; }
   border: 0; border-radius: 24px; font-size: 16px; padding: 12px 20px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
 button.off { background: #d93025; }
 .customer .mic { position: fixed; left: 10px; bottom: 10px; z-index: 30; }
+
+/* agent page on a phone: the customer page's layout (full-screen face, small self view, floating mic)
+   plus a thin top bar for the agent's own controls; the PC layout above is unchanged */
+@media (max-width: 700px) {
+  .agent { height: 100dvh; overflow: hidden; }
+  .agent header { position: fixed; inset: 0 0 auto 0; height: 48px; z-index: 25; padding: 6px 112px 6px 10px; gap: 8px;
+    font-size: 13px; white-space: nowrap; }
+  .agent header a { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; }
+  .agent main, .agent aside { display: contents; }
+  .agent #remote { position: fixed; inset: 48px 0 0 0; width: 100%; height: calc(100dvh - 48px); object-fit: cover; border-radius: 0; }
+  .agent #local { position: fixed; right: 10px; bottom: 10px; width: 28vw; z-index: 5; }
+  .agent #mic { position: fixed; left: 10px; bottom: 10px; z-index: 30; }
+  .agent #share { position: fixed; top: 6px; right: 8px; z-index: 26; padding: 6px 12px; }
+  .agent .phone { position: fixed; inset: 48px 0 0 0; z-index: 10; background: #000; }
+  .agent .cb { height: auto; border: 0; border-radius: 0; }
+  /* keep the customer's aspect: as wide as the phone allows, or as tall as what's left under the bars (88 = toolbar) */
+  .agent .cb-screen { height: auto; width: min(100vw, calc((100dvh - 48px - 88px) * var(--arn, 0.5625))); }
+  .agent.sharing #remote { inset: auto 10px 10px auto; width: 28vw; height: auto; border-radius: 8px; z-index: 20; }
+  .agent.sharing #local { display: none; }
+}

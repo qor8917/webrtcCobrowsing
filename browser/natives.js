@@ -1,13 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-// Browser-native UI that the video can't carry: JS dialogs, <select>/date pickers, file chooser.
+// Browser-native UI that the video can't carry: JS dialogs, <select>/date pickers, file chooser, location permission.
 // Each is turned into a message the clients render themselves; the first reply wins.
-export function attachNatives(tabs, emit, { uploadDir = '/tmp/uploads' } = {}) {
+export function attachNatives(tabs, emit, { uploadDir = '/tmp/uploads', geoTimeoutMs = 60000 } = {}) {
   let seq = 0;
   const dialogs = new Map(); // id -> puppeteer Dialog
   const picks = new Map(); // id -> { page, pid }
   const choosers = new Map(); // id -> { cdp, backendNodeId }
+  const geos = new Map(); // id -> { page, pid, origin, timer }
 
   tabs.onPageRegistered(async e => {
     e.page.on('dialog', async d => {
@@ -26,6 +27,13 @@ export function attachNatives(tabs, emit, { uploadDir = '/tmp/uploads' } = {}) {
   });
 
   tabs.onPageMessage((tabId, m) => {
+    if (m.type === 'geo') {
+      // the customer decides and their device supplies the position (server sends geo-request only to them)
+      const id = `g${++seq}`;
+      const timer = setTimeout(() => api.geoReply({ id, ok: false }), geoTimeoutMs); // nobody answered: deny
+      geos.set(id, { page: tabs.entryOf(tabId)?.page, pid: m.pid, origin: String(m.origin).slice(0, 300), timer });
+      return emit({ type: 'geo-request', id, origin: String(m.origin).slice(0, 300) });
+    }
     if (m.type !== 'pick') return;
     const id = `p${++seq}`;
     picks.set(id, { page: tabs.entryOf(tabId)?.page, pid: m.pid });
@@ -33,7 +41,19 @@ export function attachNatives(tabs, emit, { uploadDir = '/tmp/uploads' } = {}) {
     emit({ ...rest, id });
   });
 
-  return {
+  const api = {
+    async geoReply({ id, ok, lat, lng, acc }) {
+      const g = geos.get(id);
+      if (!g) return;
+      geos.delete(id);
+      clearTimeout(g.timer);
+      if (ok) await tabs.setGeo({ latitude: lat, longitude: lng, accuracy: acc });
+      // an empty list denies: a site the customer refused can't keep an earlier grant
+      await tabs.browser.defaultBrowserContext().overridePermissions(g.origin, ok ? ['geolocation'] : [])
+        .catch(err => console.error('geo permission', err.message));
+      // the page's real call runs now: it reads the override, or is refused (--deny-permission-prompts) when not allowed
+      await g.page?.evaluate(pid => window.__cbGeo && window.__cbGeo(pid), g.pid).catch(err => console.error('geo', err.message));
+    },
     async dialogReply({ id, accept, text }) {
       const d = dialogs.get(id);
       if (!d) return; // already answered by the other side
@@ -65,4 +85,5 @@ export function attachNatives(tabs, emit, { uploadDir = '/tmp/uploads' } = {}) {
       await c.cdp.send('DOM.setFileInputFiles', { files: paths, backendNodeId: c.backendNodeId });
     },
   };
+  return api;
 }

@@ -1,29 +1,44 @@
 import WebSocket from 'ws';
-import { startDisplay, launchChrome } from './chrome.js';
+import { startDisplay, startAudio, launchChrome } from './chrome.js';
 import { Tabs } from './tabs.js';
-import { startStream } from './stream.js';
+import { startStream, audioArgs } from './stream.js';
 import { handleInput } from './input.js';
 import { attachNatives } from './natives.js';
 
+// A warm-pool container: boot Chrome on a blank page, report in, answer health checks, and wait for a share to
+// `claim` it with the customer's size, UA and RTP port. One claim per container; the server removes it afterwards.
 const env = process.env;
-const width = Number(env.WIDTH), height = Number(env.HEIGHT), dpr = Number(env.DPR);
+// 1x whatever the phone's dpr: 2x looked sharper but doubled the pixels Chrome draws and ffmpeg encodes.
+// At 1x any allowed device (max 2000px, server/protocol.js) fits chrome.js's 2000x2000 Xvfb.
+const DPR = 1;
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
 
 await startDisplay();
-const browser = await launchChrome({ dpr, ua: env.UA });
-// a crashed Chrome would leave a frozen share; exiting closes the WS and the server reports share-error
+await startAudio();
+const browser = await launchChrome({ dpr: DPR });
+// a crashed Chrome would leave a frozen share; exiting closes the WS and the server drops or fails this container
 browser.on('disconnected', () => process.exit(1));
+const [blank] = await browser.pages();
 const ws = new WebSocket(env.AGENT_WS);
 await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
 const emit = m => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
-emit({ type: 'hello', sessionId: env.SESSION_ID, token: env.TOKEN });
 ws.on('close', () => process.exit(0));
 
-const tabs = await Tabs.create(browser, { width, height, startUrl: env.START_URL, emit });
-const natives = attachNatives(tabs, emit);
-const stream = startStream({ width, height, dpr, host: env.JANUS_HOST, port: Number(env.RTP_PORT) });
-emit({ type: 'ready' });
-
+let tabs, natives, stream;
 const routes = {
+  // the renderer must still run JS, not just the process be alive: a hung Chrome misses the reply
+  health: async () => { await withTimeout(blank.evaluate('1'), 2000); emit({ type: 'health-ok' }); },
+  claim: async m => {
+    delete routes.claim;
+    tabs = await Tabs.create(browser, { width: m.w, height: m.h, ua: m.ua, platform: m.platform, langs: m.langs, tz: m.tz, uaData: m.uaData, startUrl: env.START_URL, emit });
+    natives = attachNatives(tabs, emit);
+    stream = startStream({ width: m.w, height: m.h, dpr: DPR, host: env.JANUS_HOST, port: m.rtpPort });
+    startStream({ host: env.JANUS_HOST, port: m.audioPort }, { args: audioArgs }); // lives as long as the container
+    Object.assign(routes, shareRoutes);
+    emit({ type: 'ready' });
+  },
+};
+const shareRoutes = {
   tab: m => (m.action === 'new' ? tabs.newTab() : m.action === 'close' ? tabs.close(m.id) : tabs.activate(m.id)),
   nav: m => (m.action === 'go' ? tabs.go(m.url ?? '') : tabs[m.action]()),
   resize: async m => { await tabs.setViewport(m.w, m.h); stream.restart(m.w, m.h); },
@@ -36,9 +51,12 @@ const routes = {
   'dialog-reply': m => natives.dialogReply(m),
   'pick-reply': m => natives.pickReply(m),
   'file-reply': m => natives.fileReply(m),
+  'geo-reply': m => natives.geoReply(m),
 };
 
 ws.on('message', async raw => {
   let m; try { m = JSON.parse(raw); } catch { return; }
+  if (m.type === 'touch') console.log('touch', m.from, m.phase, JSON.stringify(m.points.map(p => p.id)), m.t); // shortcut: temporary iPad touch debug, remove after
   try { await routes[m.type]?.(m); } catch (e) { console.error(m.type, e.message); }
 });
+emit({ type: 'pool-ready', token: env.TOKEN });

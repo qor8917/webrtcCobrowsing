@@ -1,5 +1,6 @@
 // Shared-browser viewer: Janus stream (its own RTCPeerConnection, never the call's), tab bar and URL bar.
 import { TOOLBAR_H } from './lib.js';
+import { playRemote, askTapToUnmute } from './call.js';
 
 const h = (tag, props = {}, ...kids) => {
   const el = Object.assign(document.createElement(tag), props);
@@ -10,7 +11,7 @@ const h = (tag, props = {}, ...kids) => {
 export function initCobrowse({ send, role, root, onSharing = () => {} }) {
   let pc = null, state = { tabs: [], activeId: null };
 
-  const video = h('video', { autoplay: true, playsInline: true, muted: true });
+  const video = h('video', { autoplay: true, playsInline: true }); // not muted: the shared Chrome's sound plays here
   const overlay = h('div', { className: 'cb-overlay' });
   const screen = h('div', { className: 'cb-screen' }, video, overlay);
   const tabsRow = h('div', { className: 'cb-tabs' });
@@ -33,7 +34,10 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
     urlInput.blur();
   };
   urlInput.onfocus = () => urlInput.select();
-  video.addEventListener('resize', () => screen.style.setProperty('--ar', `${video.videoWidth} / ${video.videoHeight}`));
+  video.addEventListener('resize', () => {
+    screen.style.setProperty('--ar', `${video.videoWidth} / ${video.videoHeight}`);
+    screen.style.setProperty('--arn', video.videoWidth / video.videoHeight); // a number, for calc() (agent page on a phone)
+  });
 
   const favicon = url => {
     const img = h('img', { className: 'cb-fav', alt: '' });
@@ -105,6 +109,23 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
               btn(m.kind === 'beforeunload' ? '나가기' : '확인', () => reply(true, m.kind === 'prompt' ? input.value : undefined), true)));
   }
 
+  // A shared site asks for the location (customer only, see server rooms.js): the customer decides once per site
+  // per share, then this device's own position is sent. The device may ask its own permission too.
+  const geoAllowed = new Map(); // origin -> Promise<boolean>
+  async function showGeo(m) {
+    let host = m.origin;
+    try { host = new URL(m.origin).host; } catch {}
+    if (!geoAllowed.has(m.origin)) geoAllowed.set(m.origin, new Promise(res => {
+      const answer = ok => { res(ok); closeSheet(m.id); };
+      openSheet(m.id, '위치 권한', h('p', { className: 'cb-sheet-msg', textContent: `${host} 사이트가 현재 위치를 요청해요. 이 기기의 위치를 보낼까요?` }),
+        row(btn('차단', () => answer(false)), btn('허용', () => answer(true), true)));
+    }));
+    const coords = await geoAllowed.get(m.origin) && await new Promise(res => navigator.geolocation
+      ? navigator.geolocation.getCurrentPosition(p => res(p.coords), () => res(null), { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 })
+      : res(null));
+    send(coords ? { type: 'geo-reply', id: m.id, ok: true, lat: coords.latitude, lng: coords.longitude, acc: coords.accuracy } : { type: 'geo-reply', id: m.id, ok: false });
+  }
+
   function showPick(m) {
     const reply = value => { send({ type: 'pick-reply', id: m.id, value }); closeSheet(m.id); };
     const cancel = btn('취소', () => closeSheet(m.id));
@@ -143,6 +164,7 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
 
   function stop() {
     closeSheet();
+    geoAllowed.clear(); // a new share is a new browser: ask again
     pc?.close();
     pc = null;
     video.srcObject = null;
@@ -153,7 +175,13 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
     pc?.close();
     pc = new RTCPeerConnection();
     pc.onicecandidate = e => send({ type: 'share-ice', candidate: e.candidate });
-    pc.ontrack = e => { video.srcObject = e.streams[0] ?? new MediaStream([e.track]); };
+    const remote = new MediaStream(); // video + audio tracks, however Janus groups them
+    pc.ontrack = e => {
+      remote.addTrack(e.track);
+      if (video.srcObject === remote) return;
+      video.srcObject = remote;
+      playRemote(video, askTapToUnmute);
+    };
     await pc.setRemoteDescription(jsep);
     await pc.setLocalDescription(await pc.createAnswer());
     send({ type: 'share-answer', jsep: { type: 'answer', sdp: pc.localDescription.sdp } });
@@ -171,9 +199,11 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
         case 'share-error': stop(); return showToast(ERRORS[m.reason] ?? '공유 오류');
         case 'state': state = m; return renderTabs();
         case 'notice': return showToast(m.text);
+        case 'clipboard': return navigator.clipboard?.writeText(m.text).catch(() => {});
         case 'dialog': return showDialog(m);
         case 'pick': return showPick(m);
         case 'filechooser': return showFileChooser(m);
+        case 'geo-request': return showGeo(m);
         case 'dialog-close': case 'pick-close': return closeSheet(m.id);
       }
     },

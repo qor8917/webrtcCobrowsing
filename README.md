@@ -1,11 +1,11 @@
 # WebRTC 코브라우징 데모
 
-상담사(PC)와 고객(모바일)이 1:1 통화 중에, 서버 Docker 컨테이너의 크롬 화면을 Janus로 같이 보고 같이 조작하는 데모.
+상담사(PC)와 고객(모바일)이 1:1 통화 중에, 코브라우징 인스턴스(서버의 Docker 컨테이너)에 뜬 크롬 화면을 Janus로 같이 보고 같이 조작하는 데모.
 설계: `docs/superpowers/specs/2026-12-10-webrtc-cobrowsing-design.md` · 시스템 구성과 현재 설정: `docs/architecture.md`
 
 ## 실행 (Windows 11 + Docker Desktop)
 
-1. `.env.example`을 `.env`로 복사하고 `HOST_IP`에 이 PC의 LAN IP를 넣는다 (`ipconfig`의 Wi-Fi IPv4). `JANUS_SECRET`에는 아무 랜덤 문자열(예: `openssl rand -hex 16` 출력)을 넣는다.
+1. `.env.example`을 `.env`로 복사하고 `HOST_IP`에 이 PC의 LAN IP를 넣는다 (`ipconfig`의 Wi-Fi IPv4). `JANUS_SECRET`에는 아무 랜덤 문자열(예: `openssl rand -hex 16` 출력)을 넣는다. 같은 Wi-Fi 밖(Tailscale)에서도 쓰려면 `TAILSCALE_IP`에 이 PC의 Tailscale IP(`tailscale ip -4`)를 넣는다. 없으면 밖에서는 입력은 되지만 공유화면이 까맣게 나온다.
 2. 인증서: Git Bash에서 `bash scripts/gen-cert.sh`
 3. 방화벽 (관리자 PowerShell, 한 번만):
    ```powershell

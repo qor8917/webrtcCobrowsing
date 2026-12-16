@@ -72,3 +72,40 @@ test('a new document reports no focused field (Enter submitted a search, the key
   await page().reload({ waitUntil: 'load' });
   await waitFor(() => t.last('focus')?.editable === false);
 });
+
+const key = (k, code, mods = 0) => handleInput(t.tabs.activeCdp(), { type: 'key', key: k, code, mods }, t.viewport);
+
+test('Ctrl+A then Backspace clears the field (shortcuts reach the page)', async () => {
+  await t.tap('#name');
+  await waitFor(() => t.last('focus')?.editable);
+  await handleInput(t.tabs.activeCdp(), { type: 'text', value: '지울 글자', selStart: 5, selEnd: 5 }, t.viewport);
+  await key('a', 'KeyA', 2);
+  await key('Backspace', 'Backspace');
+  assert.equal(await page().$eval('#name', e => e.value), '');
+});
+
+test('a selection made in the field is reported, so the client deletes the same range', async () => {
+  await t.tap('#name');
+  await handleInput(t.tabs.activeCdp(), { type: 'text', value: 'abcdef', selStart: 6, selEnd: 6 }, t.viewport);
+  await page().$eval('#name', e => e.setSelectionRange(1, 3));
+  await waitFor(() => { const m = t.last('focus'); return m?.selStart === 1 && m.selEnd === 3; });
+});
+
+test('a selection-only text message selects without a fake input event', async () => {
+  await t.tap('#name');
+  await handleInput(t.tabs.activeCdp(), { type: 'text', value: 'abcdef', selStart: 6, selEnd: 6 }, t.viewport);
+  const before = await page().evaluate('window.inputEvents');
+  await handleInput(t.tabs.activeCdp(), { type: 'text', value: 'abcdef', selStart: 0, selEnd: 6 }, t.viewport);
+  assert.equal(await page().evaluate('window.inputEvents'), before);
+  assert.deepEqual(await page().$eval('#name', e => [e.selectionStart, e.selectionEnd]), [0, 6]);
+});
+
+test('Ctrl+C on page text hands it to the client', async () => {
+  await t.tap('#long');
+  await waitFor(() => t.last('focus')?.editable === false);
+  await page().evaluate("getSelection().selectAllChildren(document.getElementById('sel'))");
+  await key('c', 'KeyC', 2);
+  const m = await waitFor(() => t.last('clipboard'));
+  assert.equal(m.text, 'select these words');
+  await page().evaluate('getSelection().removeAllRanges()');
+});

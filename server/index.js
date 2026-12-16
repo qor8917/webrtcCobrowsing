@@ -7,6 +7,7 @@ import { Janus } from './janus.js';
 import { createDocker } from './docker.js';
 import { attachClientSockets, attachAgentSockets } from './sockets.js';
 import { createRooms } from './rooms.js';
+import { createPool } from './pool.js';
 import { randomBytes } from 'node:crypto';
 
 const CERT_DIR = process.env.CERT_DIR ?? '/app/certs';
@@ -24,7 +25,8 @@ const janus = await connectJanus();
 console.log('janus session', janus.sessionId);
 const docker = createDocker();
 await docker.removeAllBrowsers().catch(e => console.error('cleanup', e.message));
-const rooms = createRooms({ janus, ctrlHandle: await janus.attach(), docker, makeToken: () => randomBytes(16).toString('hex') });
+const pool = createPool({ docker, makeToken: () => randomBytes(16).toString('hex'), size: Number(process.env.POOL_SIZE ?? 2) });
+const rooms = createRooms({ janus, ctrlHandle: await janus.attach(), docker, pool });
 
 const httpsServer = https.createServer({
   key: fs.readFileSync(path.join(CERT_DIR, 'key.pem')),
@@ -43,4 +45,4 @@ const agentServer = http.createServer((req, res) => {
   fs.readFile('/app/fixture.html', (err, data) => { res.writeHead(err ? 404 : 200, { 'content-type': 'text/html; charset=utf-8' }); res.end(data); });
 });
 attachAgentSockets(agentServer, rooms);
-agentServer.listen(3001, () => console.log('agent ws on 3001'));
+agentServer.listen(3001, () => { console.log('agent ws on 3001'); pool.fill(); });

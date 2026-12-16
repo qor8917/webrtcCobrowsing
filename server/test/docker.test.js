@@ -2,15 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { browserContainerSpec, createDocker } from '../docker.js';
 
-const opts = { sessionId: 's1', token: 't', rtpPort: 5000, width: 390, height: 668, dpr: 2, ua: 'UA' };
+// pool containers start before any customer exists: only the token they report in with
+const opts = { token: 't' };
 
 test('browserContainerSpec pins image, env, limits, network', () => {
   const s = browserContainerSpec(opts);
   assert.equal(s.Image, 'cobrowse-browser');
   assert.deepEqual(s.Labels, { cobrowse: '1' });
-  assert.deepEqual([...s.Env].sort(), ['AGENT_WS=ws://server:3001/agent', 'DPR=2', 'HEIGHT=668', 'JANUS_HOST=janus',
-    'RTP_PORT=5000', 'SESSION_ID=s1', 'START_URL=https://www.google.com', 'TOKEN=t', 'UA=UA', 'WIDTH=390'].sort());
-  assert.deepEqual(s.HostConfig, { NetworkMode: 'cobrowse-net', Memory: 2147483648, NanoCpus: 4e9,
+  assert.deepEqual([...s.Env].sort(), ['AGENT_WS=ws://server:3001/agent', 'JANUS_HOST=janus',
+    'START_URL=https://www.google.com', 'TOKEN=t'].sort());
+  assert.deepEqual(s.HostConfig, { NetworkMode: 'cobrowse-net', Memory: 2147483648, NanoCpus: 8e9,
     ShmSize: 1073741824, AutoRemove: true });
 });
 test('createBrowser creates then starts', async () => {

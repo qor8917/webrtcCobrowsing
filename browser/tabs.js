@@ -19,8 +19,10 @@ export class Tabs {
     return t;
   }
 
-  constructor(browser, { width, height, startUrl, maxTabs = 5, emit }) {
-    Object.assign(this, { browser, width, height, startUrl, maxTabs, emit });
+  // ua, platform, langs, tz, uaData: the customer's device, so every tab looks like their browser (deviceInfo in web/lib.js)
+  constructor(browser, { width, height, ua, platform, langs, tz, uaData, startUrl, maxTabs = 5, emit }) {
+    Object.assign(this, { browser, width, height, ua, platform, langs, tz, uaData, startUrl, maxTabs, emit });
+    this.geo = null; // the customer's position, once they allowed a site to read it (natives.js)
     this.entries = new Map(); // id -> { id, page, cdp, title }
     this.registering = new Map(); // page -> Promise<entry>
     this.reserved = 0;
@@ -93,10 +95,10 @@ export class Tabs {
 
   #rescan(e) { e.page.evaluate('window.__cbRescan && window.__cbRescan()').catch(() => {}); }
 
-  // editables/focus only matter for the visible tab; other page messages go to registered handlers
+  // editables/focus/clipboard only matter for the visible tab; other page messages go to registered handlers
   #onPageEvent(id, json) {
     let m; try { m = JSON.parse(json); } catch { return; }
-    if (m.type === 'editables' || m.type === 'focus') { if (id === this.activeId) this.emit(m); return; }
+    if (['editables', 'focus', 'clipboard'].includes(m.type)) { if (id === this.activeId) this.emit(m); return; }
     for (const h of this.pageHandlers) h(id, m);
   }
 
@@ -122,6 +124,8 @@ export class Tabs {
     const e = { id: `t${++this.seq}`, page, title: '' };
     e.cdp = await page.createCDPSession();
     await this.#emulate(e.cdp);
+    // a Safari customer has no navigator.userAgentData; an overridden UA leaves an empty one behind, so drop it
+    if (this.ua && !this.uaData) await page.evaluateOnNewDocument('delete Navigator.prototype.userAgentData');
     await page.exposeFunction('__cbEmit', json => this.#onPageEvent(e.id, json));
     await page.evaluateOnNewDocument(INJECT_SRC);
     page.evaluate(INJECT_SRC).catch(() => {}); // the document already loading (window.open) missed evaluateOnNewDocument
@@ -149,7 +153,21 @@ export class Tabs {
     return Promise.all([
       cdp.send('Emulation.setDeviceMetricsOverride', { width: this.width, height: this.height, deviceScaleFactor: 0, mobile: true }),
       cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }),
+      // Chrome was launched before the customer was known (warm pool), so their identity goes on every tab here.
+      // Without uaData (Safari) Chrome sends no Sec-CH-UA headers, as Safari doesn't.
+      this.ua && cdp.send('Emulation.setUserAgentOverride', { userAgent: this.ua,
+        ...(this.platform && { platform: this.platform }),
+        ...(this.langs?.length && { acceptLanguage: this.langs.join(',') }),
+        ...(this.uaData && { userAgentMetadata: this.uaData }) }).catch(e => console.error('ua override', e.message)),
+      this.tz && cdp.send('Emulation.setTimezoneOverride', { timezoneId: this.tz }).catch(e => console.error('tz', e.message)),
+      this.langs?.length && cdp.send('Emulation.setLocaleOverride', { locale: this.langs[0] }).catch(e => console.error('locale', e.message)),
+      this.geo && cdp.send('Emulation.setGeolocationOverride', this.geo).catch(() => {}),
     ]);
+  }
+
+  async setGeo(geo) {
+    this.geo = geo;
+    await Promise.all([...this.entries.values()].map(e => e.cdp.send('Emulation.setGeolocationOverride', geo).catch(() => {})));
   }
 
   async #goto(page, url) {

@@ -1,11 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed, pointerPath } from '../lib.js';
+import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed, pointerPath, keyMods, ownsKeys, touchId, uaMeta } from '../lib.js';
 
-test('deviceInfo subtracts toolbar', () => {
+test('deviceInfo subtracts toolbar and carries the browser identity', () => {
   assert.equal(TOOLBAR_H, 88);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   assert.deepEqual(deviceInfo({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3, navigator: { userAgent: 'UA' } }),
-    { w: 390, h: 756, dpr: 3, ua: 'UA' });
+    { w: 390, h: 756, dpr: 3, ua: 'UA', tz });
+  const nav = { userAgent: 'UA', platform: 'iPhone', languages: ['ko-KR', 'en-US'] };
+  assert.deepEqual(deviceInfo({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3, navigator: nav }, { mobile: true }),
+    { w: 390, h: 756, dpr: 3, ua: 'UA', platform: 'iPhone', langs: ['ko-KR', 'en-US'], tz, uaData: { mobile: true } });
+});
+test('uaMeta keeps only the client-hint fields, with strings filled in', () => {
+  assert.equal(uaMeta(undefined), undefined);
+  assert.deepEqual(uaMeta({ brands: [], mobile: true, platform: 'Android', model: 'Pixel', formFactors: ['Mobile'] }),
+    { brands: [], mobile: true, wow64: false, platform: 'Android', platformVersion: '', architecture: '', model: 'Pixel', bitness: '' });
 });
 
 test('normalizePoint clamps to 0..1', () => {
@@ -64,4 +73,23 @@ test('a PC mouse is a real mouse on both sides (drag selects text); other pointe
   assert.equal(pointerPath('agent', 'touch'), 'finger'); // touchscreen laptop
   assert.equal(pointerPath('agent', 'pen'), 'finger');
   assert.equal(pointerPath('customer', 'touch'), null); // the phone's touch listeners send it, not twice
+});
+
+test('keyMods: CDP modifier bits', () => {
+  assert.equal(keyMods({}), 0);
+  assert.equal(keyMods({ ctrlKey: true }), 2);
+  assert.equal(keyMods({ altKey: true, ctrlKey: true, metaKey: true, shiftKey: true }), 15);
+});
+
+test('ownsKeys: local fields and buttons keep their keys, anything else goes to the shared page', () => {
+  assert.equal(ownsKeys(null), false);
+  assert.equal(ownsKeys({ closest: () => null }), false); // body
+  assert.equal(ownsKeys({ closest: () => ({}) }), true); // inside an input/button
+});
+
+test('touchId: always 0-9, also for Safari\'s negative identifiers', () => {
+  assert.equal(touchId(0), 0);
+  assert.equal(touchId(1234567), 7);
+  assert.equal(touchId(-3), 7);
+  assert.equal(touchId(-1394766431), 9);
 });

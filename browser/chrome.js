@@ -2,19 +2,33 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import puppeteer from 'puppeteer-core';
 
-export async function startDisplay() {
-  const proc = spawn('Xvfb', [':99', '-screen', '0', '2000x2000x24', '-nolisten', 'tcp'], { stdio: 'ignore' });
+async function started(proc, file) {
   const end = Date.now() + 5000;
-  while (!fs.existsSync('/tmp/.X11-unix/X99')) {
-    if (Date.now() > end || proc.exitCode !== null) throw new Error('Xvfb did not start');
+  while (!fs.existsSync(file)) {
+    if (Date.now() > end || proc.exitCode !== null) throw new Error(`${proc.spawnfile} did not start`);
     await new Promise(r => setTimeout(r, 50));
   }
   return proc;
 }
 
-export function launchChrome({ dpr, ua }) {
+export function startDisplay() {
+  return started(spawn('Xvfb', [':99', '-screen', '0', '2000x2000x24', '-nolisten', 'tcp'], { stdio: 'ignore' }), '/tmp/.X11-unix/X99');
+}
+
+// A virtual sound card: Chrome plays into the null sink `out`, ffmpeg records `out.monitor` (stream.js audioArgs).
+// Only this container reaches the socket, so no auth; the socket path is PULSE_SERVER in the Dockerfile.
+export function startAudio() {
+  return started(spawn('pulseaudio', ['--daemonize=no', '--exit-idle-time=-1', '--use-pid-file=no', '--disable-shm=yes', '--realtime=no', '--high-priority=no', '--log-level=error', '-n',
+    '--load=module-native-protocol-unix socket=/tmp/pulse.sock auth-anonymous=1', '--load=module-null-sink sink_name=out'],
+  { stdio: ['ignore', 'ignore', 'inherit'] }), '/tmp/pulse.sock');
+}
+
+// Launch-time UA: what a site's popup sees on its very first request, before Tabs puts the customer's UA on it.
+const FALLBACK_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+export function launchChrome({ dpr = 1, ua = FALLBACK_UA } = {}) {
   return puppeteer.launch({
-    executablePath: '/usr/bin/chromium',
+    executablePath: '/usr/bin/google-chrome',
     headless: false,
     defaultViewport: null,
     ignoreDefaultArgs: ['--enable-automation'],

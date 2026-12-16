@@ -18,6 +18,7 @@ export function attachClientSockets(server, rooms, path = '/ws') {
       try {
         const msg = parseClientMessage(raw, conn.role ?? null);
         if (msg) await rooms.onClientMessage(conn, msg);
+        else console.log('rejected', String(raw).slice(0, 300)); // shortcut: temporary iPad touch debug, remove after
       } catch (e) { console.error('client message', e.message); }
     }
     ws.on('close', () => { rooms.onClientClose(conn).catch(e => console.error('client close', e.message)); });

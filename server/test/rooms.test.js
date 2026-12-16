@@ -9,7 +9,7 @@ export function fakeConn() {
 let rooms, a, c;
 beforeEach(async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
-  rooms = createRooms({ janus: {}, ctrlHandle: 1, docker: {}, makeToken: () => 'tok' });
+  rooms = createRooms({ janus: {}, ctrlHandle: 1, docker: {}, pool: {} });
   a = fakeConn(); c = fakeConn();
   await rooms.onClientMessage(a, { type: 'join', room: 'r1', role: 'agent' });
   await rooms.onClientMessage(c, { type: 'join', room: 'r1', role: 'customer' });
@@ -17,28 +17,21 @@ beforeEach(async () => {
 afterEach(() => mock.timers.reset());
 
 test('join notifies peers', () => {
-  assert.deepEqual(a.sent[0], { type: 'joined', role: 'agent', peerPresent: false });
-  assert.deepEqual(c.sent.at(-1), { type: 'joined', role: 'customer', peerPresent: true });
+  assert.deepEqual(a.sent[0], { type: 'joined', role: 'agent', peerPresent: false, published: false });
+  assert.deepEqual(c.sent.at(-1), { type: 'joined', role: 'customer', peerPresent: true, published: false });
   assert.deepEqual(a.sent.at(-1), { type: 'peer-joined' });
 });
 
 test('rooms are isolated', async () => {
   const other = fakeConn();
   await rooms.onClientMessage(other, { type: 'join', room: 'r2', role: 'agent' });
-  assert.deepEqual(other.sent.at(-1), { type: 'joined', role: 'agent', peerPresent: false });
-  await rooms.onClientMessage(other, { type: 'p2p', data: { x: 1 } });
-  assert.equal(c.sent.some(m => m.type === 'p2p'), false);
-});
-
-test('p2p relayed to the other peer only', async () => {
-  await rooms.onClientMessage(a, { type: 'p2p', data: { sdp: 'x' } });
-  assert.deepEqual(c.sent.at(-1), { type: 'p2p', data: { sdp: 'x' } });
-  assert.equal(a.sent.filter(m => m.type === 'p2p').length, 0);
+  assert.deepEqual(other.sent.at(-1), { type: 'joined', role: 'agent', peerPresent: false, published: false });
+  assert.equal(c.sent.some(m => m.type === 'peer-joined'), false);
 });
 
 test('messages before join are ignored', async () => {
   const x = fakeConn();
-  await rooms.onClientMessage(x, { type: 'p2p', data: {} });
+  await rooms.onClientMessage(x, { type: 'share-start' });
   assert.deepEqual(x.sent, []);
 });
 
@@ -50,8 +43,6 @@ test('rejoin within 30s grace: no peer-left, resume does not restart the call', 
   await rooms.onClientMessage(c2, { type: 'join', room: 'r1', role: 'customer', resume: true });
   mock.timers.tick(5_000);
   assert.equal(a.sent.slice(before).some(m => m.type === 'peer-left' || m.type === 'peer-joined'), false);
-  await rooms.onClientMessage(a, { type: 'p2p', data: { n: 1 } });
-  assert.deepEqual(c2.sent.at(-1), { type: 'p2p', data: { n: 1 } });
 });
 
 test('fresh rejoin (page reload) tells the peer to restart the call', async () => {

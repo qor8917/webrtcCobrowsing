@@ -24,12 +24,26 @@ function fakeJanus() {
 function fakeDocker() {
   return {
     created: [], removed: [],
-    async createBrowser(o) { this.created.push(o); return 'c' + this.created.length; },
     async removeContainer(id) { this.removed.push(id); },
   };
 }
+// the pool hands out live containers c1, c2, ... each with its own agent socket
+function fakePool() {
+  return {
+    boxes: [], hold: false, pending: [],
+    take() {
+      const box = { id: 'c' + (this.boxes.length + 1), conn: fakeConn() };
+      this.boxes.push(box);
+      if (!this.hold) return Promise.resolve(box);
+      return new Promise(r => this.pending.push(() => r(box)));
+    },
+    msgs: [], closes: [],
+    onMessage(conn, m) { this.msgs.push(m); },
+    onClose(conn) { this.closes.push(conn); },
+  };
+}
 
-let rooms, janus, docker, a, c;
+let rooms, janus, docker, pool, a, c;
 const DEVICE = { type: 'device', w: 390, h: 668, dpr: 3, ua: 'UA' };
 
 async function joinRoom(id, withDevice = true) {
@@ -39,40 +53,72 @@ async function joinRoom(id, withDevice = true) {
   if (withDevice) await rooms.onClientMessage(cu, DEVICE);
   return [ag, cu];
 }
-async function startReady(id = 'r1', [ag, cu] = [a, c]) {
+async function startReady(ag = a) {
   await rooms.onClientMessage(ag, { type: 'share-start' });
-  const agent = fakeConn();
-  await rooms.onAgentMessage(agent, { type: 'hello', sessionId: id, token: 'tok' });
+  const agent = pool.boxes.at(-1).conn;
   await rooms.onAgentMessage(agent, { type: 'ready' });
   return agent;
 }
 
 beforeEach(async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
-  janus = fakeJanus(); docker = fakeDocker();
-  rooms = createRooms({ janus, ctrlHandle: CTRL, docker, makeToken: () => 'tok' });
+  janus = fakeJanus(); docker = fakeDocker(); pool = fakePool();
+  rooms = createRooms({ janus, ctrlHandle: CTRL, docker, pool });
   [a, c] = await joinRoom('r1');
 });
 afterEach(() => mock.timers.reset());
 
-test('share-start creates mountpoint and container with customer size', async () => {
+test('share-start creates mountpoint and claims a pooled container with the customer size and UA', async () => {
   await rooms.onClientMessage(a, { type: 'share-start' });
   assert.deepEqual(janus.calls[0], ['message', CTRL, mountpointBody(5000, 5000)]);
-  assert.deepEqual(docker.created[0], { sessionId: 'r1', token: 'tok', rtpPort: 5000, width: 390, height: 668, dpr: 1, ua: 'UA' });
+  assert.deepEqual(pool.boxes[0].conn.sent, [{ type: 'claim', w: 390, h: 668, ua: 'UA', rtpPort: 5000, audioPort: 5002 }]);
+});
+
+test('the claim carries the customer browser identity', async () => {
+  await rooms.onClientMessage(c, { ...DEVICE, platform: 'iPhone', langs: ['ko-KR'], tz: 'Asia/Seoul' });
+  await rooms.onClientMessage(a, { type: 'share-start' });
+  const claim = pool.boxes[0].conn.sent[0];
+  assert.deepEqual([claim.platform, claim.langs, claim.tz], ['iPhone', ['ko-KR'], 'Asia/Seoul']);
+});
+
+test('a location request goes to the customer only; their reply goes to the container', async () => {
+  const agent = await startReady();
+  await rooms.onAgentMessage(agent, { type: 'geo-request', id: 'g1', origin: 'https://map.example' });
+  assert.equal(c.sent.at(-1).type, 'geo-request');
+  assert.notEqual(a.sent.at(-1).type, 'geo-request');
+  await rooms.onClientMessage(c, { type: 'geo-reply', id: 'g1', ok: true, lat: 37.5, lng: 127, acc: 20 });
+  assert.deepEqual(agent.sent.at(-1), { type: 'geo-reply', id: 'g1', ok: true, lat: 37.5, lng: 127, acc: 20 });
 });
 
 test('share-start without customer device -> share-error no-customer', async () => {
   const [ag] = await joinRoom('r2', false);
   await rooms.onClientMessage(ag, { type: 'share-start' });
   assert.deepEqual(ag.sent.at(-1), { type: 'share-error', reason: 'no-customer' });
-  assert.equal(docker.created.length, 0);
+  assert.equal(pool.boxes.length, 0);
 });
 
-test('hello with wrong token closes agent conn', async () => {
-  await rooms.onClientMessage(a, { type: 'share-start' });
-  const agent = fakeConn();
-  await rooms.onAgentMessage(agent, { type: 'hello', sessionId: 'r1', token: 'nope' });
-  assert.equal(agent.closed, true);
+test('a container socket no share owns is the pool\'s: messages and close go there', async () => {
+  const idle = fakeConn();
+  await rooms.onAgentMessage(idle, { type: 'pool-ready', token: 't' });
+  await rooms.onAgentClose(idle);
+  assert.deepEqual(pool.msgs, [{ type: 'pool-ready', token: 't' }]);
+  assert.deepEqual(pool.closes, [idle]);
+});
+
+test('share stopped while waiting for a container -> that container is removed, never claimed', async () => {
+  pool.hold = true;
+  const starting = rooms.onClientMessage(a, { type: 'share-start' }); await flush();
+  await rooms.onClientMessage(a, { type: 'share-stop' });
+  pool.pending[0](); await starting;
+  assert.deepEqual(docker.removed, ['c1']);
+  assert.deepEqual(pool.boxes[0].conn.sent, []);
+});
+
+test('health-ok from a claimed container is not broadcast to clients', async () => {
+  const agent = await startReady();
+  const before = a.sent.length;
+  await rooms.onAgentMessage(agent, { type: 'health-ok' });
+  assert.equal(a.sent.length, before);
 });
 
 test('ready -> watch for both clients and share-offer to each', async () => {
@@ -102,15 +148,14 @@ test('no ready within 15s -> cleanup and share-error timeout', async () => {
   assert.deepEqual(c.sent.at(-1), { type: 'share-error', reason: 'timeout' });
 });
 
-test('container creation failure -> share-error failed and mountpoint destroyed', async () => {
-  docker.createBrowser = async () => { throw new Error('No such image'); };
+test('mountpoint creation failure -> share-error failed and the port is free again', async () => {
+  const message = janus.message;
+  janus.message = async () => { throw new Error('janus down'); };
   await rooms.onClientMessage(a, { type: 'share-start' });
   assert.deepEqual(a.sent.at(-1), { type: 'share-error', reason: 'failed' });
-  assert.ok(janus.calls.some(([, , b]) => b?.request === 'destroy' && b.id === 5000));
-  // port is free again
-  docker.createBrowser = fakeDocker().createBrowser.bind(docker);
+  janus.message = message;
   await rooms.onClientMessage(a, { type: 'share-start' });
-  assert.equal(docker.created.at(-1).rtpPort, 5000);
+  assert.equal(pool.boxes.at(-1).conn.sent[0].rtpPort, 5000);
 });
 
 test('4th concurrent share -> busy', async () => {
@@ -119,7 +164,7 @@ test('4th concurrent share -> busy', async () => {
   const [ag4] = await joinRoom('r4');
   await rooms.onClientMessage(ag4, { type: 'share-start' });
   assert.deepEqual(ag4.sent.at(-1), { type: 'share-error', reason: 'busy' });
-  assert.deepEqual(docker.created.map(o => o.rtpPort), [5000, 5001, 5002]);
+  assert.deepEqual(pool.boxes.map(b => b.conn.sent[0].rtpPort), [5000, 5004, 5008]);
 });
 
 test('share-stop cleans up and frees the port', async () => {
@@ -131,7 +176,7 @@ test('share-stop cleans up and frees the port', async () => {
   assert.ok(janus.calls.some(([, , b]) => b?.request === 'destroy' && b.id === 5000));
   assert.deepEqual(docker.removed, ['c1']);
   await rooms.onClientMessage(a, { type: 'share-start' });
-  assert.equal(docker.created.at(-1).rtpPort, 5000);
+  assert.equal(pool.boxes.at(-1).conn.sent[0].rtpPort, 5000);
 });
 
 test('forwarded input reaches agent with from; filechooser only to last sender', async () => {
@@ -141,6 +186,9 @@ test('forwarded input reaches agent with from; filechooser only to last sender',
   await rooms.onAgentMessage(agent, { type: 'filechooser', id: 'f1', multiple: false });
   assert.equal(c.sent.at(-1).type, 'filechooser');
   assert.notEqual(a.sent.at(-1).type, 'filechooser');
+  await rooms.onAgentMessage(agent, { type: 'clipboard', text: 'copied' }); // goes to whoever pressed Ctrl+C
+  assert.equal(c.sent.at(-1).type, 'clipboard');
+  assert.notEqual(a.sent.at(-1).type, 'clipboard');
 });
 
 test('browser events are broadcast to both clients', async () => {
@@ -189,10 +237,3 @@ test('same-size device during share (reconnect) -> no resize', async () => {
   await rooms.onClientMessage(c, DEVICE);
   assert.equal(agent.sent.slice(before).some(m => m.type === 'resize'), false);
 });
-
-test('the shared browser renders at 1x whatever the phone dpr (2x doubled Chrome and ffmpeg pixels)', async () => {
-  await rooms.onClientMessage(c, { ...DEVICE, w: 600, h: 1100, dpr: 3 });
-  await rooms.onClientMessage(a, { type: 'share-start' });
-  assert.equal(docker.created[0].dpr, 1);
-});
-

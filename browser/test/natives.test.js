@@ -16,6 +16,29 @@ const page = () => t.tabs.activePage();
 const tapDialog = sel => { t.tap(sel).catch(() => {}); };
 const fresh = type => { const n = t.emitted.length; return () => t.emitted.slice(n).findLast(m => m.type === type); };
 
+const getPos = () => page().evaluate(() => new Promise(r => navigator.geolocation.getCurrentPosition(
+  p => r([p.coords.latitude, p.coords.longitude]), e => r('error ' + e.code))));
+
+test('location: page asks -> geo-request; the customer refuses -> PERMISSION_DENIED', async () => {
+  const next = fresh('geo-request');
+  const pos = getPos();
+  const g = await waitFor(next);
+  assert.equal(g.origin, t.base);
+  await natives.geoReply({ id: g.id, ok: false });
+  assert.equal(await pos, 'error 1');
+});
+
+test('location: the customer allows -> the page reads their position; a later refusal takes it back', async () => {
+  let next = fresh('geo-request');
+  let pos = getPos();
+  await natives.geoReply({ id: (await waitFor(next)).id, ok: true, lat: 37.5665, lng: 126.978, acc: 30 });
+  assert.deepEqual(await pos, [37.5665, 126.978]);
+  next = fresh('geo-request');
+  pos = getPos();
+  await natives.geoReply({ id: (await waitFor(next)).id, ok: false });
+  assert.equal(await pos, 'error 1');
+});
+
 test('alert -> dialog, reply -> dialog-close; duplicate reply ignored', async () => {
   const next = fresh('dialog');
   tapDialog('#alert');
@@ -87,7 +110,3 @@ test('file input -> filechooser; file-reply sets the file with a safe name', asy
   assert.deepEqual(await page().$eval('#file', e => [e.files[0].name, e.files[0].size]), ['a.txt', 5]);
 });
 
-test('geolocation denied without prompt', async () => {
-  await t.tap('#geo');
-  await waitFor(async () => (await page().evaluate('window.geo')) === 1, 3000);
-});

@@ -1,4 +1,4 @@
-// Signaling socket + the 1:1 P2P call (kept separate from the screen-share connection).
+// Signaling socket + the 1:1 call through the Janus VideoRoom (kept separate from the screen-share connection).
 export function connect({ room, role, onMessage }) {
   let ws, resume = false, chain = Promise.resolve();
   const queue = [];
@@ -30,10 +30,13 @@ export async function playRemote(video, askTap) {
   askTap(async () => { video.muted = false; await video.play().catch(() => {}); });
 }
 
-function askTapToUnmute(unmute) {
+// One button for every blocked player (the call and the shared browser): one tap unmutes them all.
+const waitingUnmutes = [];
+export function askTapToUnmute(unmute) {
+  waitingUnmutes.push(unmute);
   if (document.querySelector('.cb-unmute')) return;
   const btn = Object.assign(document.createElement('button'), { type: 'button', className: 'cb-unmute', textContent: '🔊 탭해서 소리 켜기' });
-  btn.onclick = () => { btn.remove(); unmute(); };
+  btn.onclick = () => { btn.remove(); waitingUnmutes.splice(0).forEach(f => f()); };
   document.body.append(btn);
 }
 
@@ -56,47 +59,50 @@ export function toggleMic(stream) {
   return t.enabled;
 }
 
-export async function startCall({ send, role, localVideo, remoteVideo }) {
+// No direct browser-to-browser link: each side sends its camera to Janus ("pub", send-only) and receives the
+// other side's feed from Janus ("sub", receive-only). The server drives both through the VideoRoom plugin.
+export async function startCall({ send, localVideo, remoteVideo }) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: 'user' } });
   localVideo.srcObject = stream;
-  let pc = null;
-  const live = () => pc && !['failed', 'closed'].includes(pc.connectionState);
+  let pub = null, sub = null;
+  const newPc = target => {
+    const pc = new RTCPeerConnection(); // Janus announces its own reachable address (nat_1_1_mapping): no STUN
+    pc.onicecandidate = e => send({ type: 'call-ice', target, candidate: e.candidate });
+    return pc;
+  };
 
-  function newPc() {
-    pc?.close();
-    pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    stream.getTracks().forEach(t => pc.addTrack(t, stream));
-    pc.onicecandidate = e => send({ type: 'p2p', data: { candidate: e.candidate } });
-    pc.ontrack = e => {
-      if (remoteVideo.srcObject === e.streams[0]) return; // fires once per track
-      remoteVideo.srcObject = e.streams[0];
+  async function publish() {
+    pub?.close();
+    pub = newPc('pub');
+    stream.getTracks().forEach(t => pub.addTransceiver(t, { direction: 'sendonly', streams: [stream] }));
+    await pub.setLocalDescription(await pub.createOffer());
+    await capVideoBitrate(pub); // encodings exist only after setLocalDescription
+    send({ type: 'call-publish', jsep: { type: 'offer', sdp: pub.localDescription.sdp } });
+  }
+
+  async function watch(offer) {
+    sub?.close();
+    sub = newPc('sub');
+    const remote = new MediaStream();
+    sub.ontrack = e => {
+      remote.addTrack(e.track);
+      if (remoteVideo.srcObject === remote) return; // fires once per track
+      remoteVideo.srcObject = remote;
       playRemote(remoteVideo, askTapToUnmute);
     };
-    return pc;
-  }
-  async function offer() {
-    const p = newPc();
-    await p.setLocalDescription(await p.createOffer());
-    await capVideoBitrate(p); // encodings exist only after setLocalDescription
-    send({ type: 'p2p', data: { sdp: p.localDescription } });
+    await sub.setRemoteDescription(offer);
+    await sub.setLocalDescription(await sub.createAnswer());
+    send({ type: 'call-answer', jsep: { type: 'answer', sdp: sub.localDescription.sdp } });
   }
 
   return {
     stream,
     async onMessage(m) {
-      if (role === 'agent' && m.type === 'peer-joined') return offer();
-      // after a socket-only reconnect the call is still up: don't restart it
-      if (role === 'agent' && m.type === 'joined' && m.peerPresent && !live()) return offer();
-      if (m.type !== 'p2p') return;
-      const { sdp, candidate } = m.data;
-      if (sdp?.type === 'offer') {
-        const p = newPc();
-        await p.setRemoteDescription(sdp);
-        await p.setLocalDescription(await p.createAnswer());
-        await capVideoBitrate(p);
-        send({ type: 'p2p', data: { sdp: p.localDescription } });
-      } else if (sdp?.type === 'answer') await pc?.setRemoteDescription(sdp);
-      else if (candidate !== undefined && pc) await pc.addIceCandidate(candidate ?? undefined).catch(() => {});
+      // a socket-only reconnect keeps the media flowing: the server says we're still published
+      if (m.type === 'joined' && !m.published) return publish();
+      if (m.type === 'call-pub-answer') return pub?.setRemoteDescription(m.jsep);
+      if (m.type === 'call-offer') return watch(m.jsep);
+      if (m.type === 'peer-left') { sub?.close(); sub = null; remoteVideo.srcObject = null; }
     },
   };
 }

@@ -37,6 +37,7 @@ const sock = connect({ room, role: 'agent', onMessage: async m => {
 } });
 const cb = initCobrowse({ send: sock.send, role: 'agent', root: $('phone'), onSharing: on => {
   sharing = on; starting = false;
+  document.body.classList.toggle('sharing', on);
   $('phone').classList.toggle('hidden', !on);
   updateBtn();
 } });
@@ -52,7 +53,7 @@ $('share').onclick = () => {
   updateBtn();
 };
 const micBtn = $('mic');
-const callReady = startCall({ send: sock.send, role: 'agent', localVideo: $('local'), remoteVideo: $('remote') })
+const callReady = startCall({ send: sock.send, localVideo: $('local'), remoteVideo: $('remote') })
   .then(call => {
     handlers.push(call.onMessage);
     micBtn.disabled = false;

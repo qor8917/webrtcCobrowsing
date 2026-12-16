@@ -11,7 +11,7 @@ class FakeWS {
 }
 globalThis.WebSocket = FakeWS;
 globalThis.location = { host: 'h:8443' };
-const { connect, playRemote, capVideoBitrate, MAX_VIDEO_BPS } = await import('../call.js');
+const { connect, playRemote, askTapToUnmute, capVideoBitrate, MAX_VIDEO_BPS, startCall } = await import('../call.js');
 const flush = () => new Promise(r => setTimeout(r, 10));
 
 test('messages that arrive before the call is ready wait for it (camera permission prompt)', async () => {
@@ -21,12 +21,12 @@ test('messages that arrive before the call is ready wait for it (camera permissi
   sock.hold(new Promise(r => { ready = r; }));
   FakeWS.last.open();
   FakeWS.last.deliver({ type: 'joined' });
-  FakeWS.last.deliver({ type: 'p2p', data: { sdp: { type: 'offer' } } });
+  FakeWS.last.deliver({ type: 'call-offer', jsep: { type: 'offer', sdp: 'o' } });
   await flush();
   assert.deepEqual(got, []);
   ready();
   await flush();
-  assert.deepEqual(got, ['joined', 'p2p']);
+  assert.deepEqual(got, ['joined', 'call-offer']);
 });
 
 test('join is sent on open, with resume on reconnect', async () => {
@@ -78,4 +78,79 @@ test('mic toggle mutes and unmutes the outgoing audio only', async () => {
   assert.equal(video.enabled, true);
   assert.equal(toggleMic(stream), true);
   assert.equal(audio.enabled, true);
+});
+
+// ---- the call through Janus: a send-only "pub" connection and a receive-only "sub" connection ----
+class FakePC {
+  static all = [];
+  constructor() { this.transceivers = []; this.closed = false; this.remote = null; FakePC.all.push(this); }
+  addTransceiver(track, init) { this.transceivers.push({ kind: track.kind, direction: init.direction }); }
+  getSenders() { return []; }
+  async createOffer() { return { type: 'offer', sdp: 'local-offer' }; }
+  async createAnswer() { return { type: 'answer', sdp: 'local-answer' }; }
+  async setLocalDescription(d) { this.localDescription = d; }
+  async setRemoteDescription(d) { this.remote = d; }
+  close() { this.closed = true; }
+}
+globalThis.RTCPeerConnection = FakePC;
+globalThis.MediaStream = class { constructor() { this.tracks = []; } addTrack(t) { this.tracks.push(t); } };
+const tracks = [{ kind: 'audio' }, { kind: 'video' }];
+globalThis.navigator = { mediaDevices: { getUserMedia: async () => ({ getTracks: () => tracks }) } };
+
+async function call() {
+  FakePC.all = [];
+  const sent = [];
+  const remoteVideo = { srcObject: null, play: async () => {} };
+  const c = await startCall({ send: m => sent.push(m), localVideo: {}, remoteVideo });
+  return { c, sent, remoteVideo };
+}
+
+test('a fresh join publishes the camera send-only to Janus', async () => {
+  const { c, sent } = await call();
+  await c.onMessage({ type: 'joined', published: false });
+  assert.deepEqual(FakePC.all[0].transceivers, [{ kind: 'audio', direction: 'sendonly' }, { kind: 'video', direction: 'sendonly' }]);
+  assert.deepEqual(sent, [{ type: 'call-publish', jsep: { type: 'offer', sdp: 'local-offer' } }]);
+  await c.onMessage({ type: 'call-pub-answer', jsep: { type: 'answer', sdp: 'janus' } });
+  assert.deepEqual(FakePC.all[0].remote, { type: 'answer', sdp: 'janus' });
+});
+
+test('a socket-only reconnect (already published) does not publish again', async () => {
+  const { c, sent } = await call();
+  await c.onMessage({ type: 'joined', published: true });
+  assert.deepEqual(sent, []);
+});
+
+test('the other side\'s feed: answer Janus\'s offer; a newer offer replaces the old connection', async () => {
+  const { c, sent } = await call();
+  await c.onMessage({ type: 'call-offer', jsep: { type: 'offer', sdp: 'feed1' } });
+  const [sub1] = FakePC.all;
+  assert.deepEqual(sub1.remote, { type: 'offer', sdp: 'feed1' });
+  assert.deepEqual(sent.at(-1), { type: 'call-answer', jsep: { type: 'answer', sdp: 'local-answer' } });
+  sub1.onicecandidate({ candidate: null });
+  assert.deepEqual(sent.at(-1), { type: 'call-ice', target: 'sub', candidate: null });
+  await c.onMessage({ type: 'call-offer', jsep: { type: 'offer', sdp: 'feed2' } });
+  assert.equal(sub1.closed, true);
+});
+
+test('the remote face shows once a track arrives and clears when the peer leaves', async () => {
+  const { c, remoteVideo } = await call();
+  await c.onMessage({ type: 'call-offer', jsep: { type: 'offer', sdp: 'feed1' } });
+  FakePC.all[0].ontrack({ track: { kind: 'video' } });
+  assert.ok(remoteVideo.srcObject);
+  await c.onMessage({ type: 'peer-left' });
+  assert.equal(FakePC.all[0].closed, true);
+  assert.equal(remoteVideo.srcObject, null);
+});
+
+test('one tap unmutes every blocked player (call + shared browser), behind a single button', () => {
+  const body = [];
+  globalThis.document = { querySelector: () => body[0] ?? null, createElement: () => ({ remove() { body.splice(0); } }),
+    body: { append: el => body.push(el) } };
+  const done = [];
+  askTapToUnmute(() => done.push('call'));
+  askTapToUnmute(() => done.push('share'));
+  assert.equal(body.length, 1);
+  body[0].onclick();
+  assert.deepEqual([done, body.length], [['call', 'share'], 0]);
+  delete globalThis.document;
 });

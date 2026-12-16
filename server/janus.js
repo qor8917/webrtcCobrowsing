@@ -8,6 +8,7 @@ export class Janus {
     this.apiSecret = apiSecret;
     this.keepaliveMs = keepaliveMs;
     this.pending = new Map();
+    this.listeners = new Map(); // handle id -> fn for events Janus sends on its own (webrtcup, hangup, ...)
     this.sessionId = null;
   }
 
@@ -43,7 +44,10 @@ export class Janus {
     await this.#send({ janus: 'trickle', handle_id: handleId, candidate: candidate ?? { completed: true } });
   }
 
+  on(handleId, fn) { this.listeners.set(handleId, fn); }
+
   async detach(handleId) {
+    this.listeners.delete(handleId);
     await this.#send({ janus: 'detach', handle_id: handleId });
   }
 
@@ -66,7 +70,7 @@ export class Janus {
 
   #onMessage(m) {
     const p = this.pending.get(m.transaction);
-    if (!p) return;
+    if (!p) return this.listeners.get(m.sender)?.(m);
     // plugin messages answer "ack" first and the real result later as "event"; keepalive/trickle end at "ack"
     if (m.janus === 'ack' && p.kind === 'message') return;
     this.pending.delete(m.transaction);
@@ -75,10 +79,15 @@ export class Janus {
   }
 }
 
+// A share owns 4 ports from its (video) port p: video p, its RTCP p+1, audio p+2, its RTCP p+3.
+// ffmpeg always sends RTCP to RTP+1, so it lands in the share's own block, never on another share's RTP port.
+export const audioPort = port => port + 2;
+
 export function mountpointBody(id, port) {
   return {
     request: 'create', type: 'rtp', id, description: `cobrowse-${id}`, permanent: false,
     media: [{ type: 'video', mid: 'v', port, pt: 96, codec: 'h264',
-              fmtp: 'profile-level-id=42e028;packetization-mode=1' }],
+              fmtp: 'profile-level-id=42e028;packetization-mode=1' },
+            { type: 'audio', mid: 'a', port: audioPort(port), pt: 111, codec: 'opus', fmtp: 'stereo=1;sprop-stereo=1' }],
   };
 }

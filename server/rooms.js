@@ -1,22 +1,24 @@
-import { mountpointBody } from './janus.js';
+import { mountpointBody, audioPort } from './janus.js';
 import { FORWARD_TYPES } from './protocol.js';
 
 // Rooms: one agent + one customer, P2P relay, reconnect grace, and the screen-share lifecycle
-// (Janus mountpoint + per-session browser container + one Janus watcher per client).
+// (Janus mountpoint + a browser container taken from the warm pool (pool.js) + one Janus watcher per client).
 const other = role => (role === 'agent' ? 'customer' : 'agent');
 const ROLES = ['agent', 'customer'];
-const RTP_PORTS = Array.from({ length: 100 }, (_, i) => 5000 + i);
+const RTP_PORTS = Array.from({ length: 25 }, (_, i) => 5000 + 4 * i); // 4 ports a share (janus.js audioPort): 5000-5099
+const VIDEOROOM = 'janus.plugin.videoroom';
+// each call video is capped at 1Mbps, as the clients' own sender cap (web/call.js MAX_VIDEO_BPS)
+const CALL_BITRATE = 1_000_000;
+let nextCallId = 1, nextFeed = 1;
 
-// The shared browser renders at 1x whatever the phone's dpr: 2x looked sharper but doubled the pixels Chrome
-// draws and ffmpeg encodes. At 1x any allowed device (max 2000px, protocol.js) fits browser/chrome.js's 2000x2000 Xvfb.
-const CAPTURE_DPR = 1;
-
-export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3 }) {
+export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3 }) {
   const rooms = new Map();
   const usedPorts = new Set();
   let activeShares = 0;
   const send = (conn, msg) => { if (conn) conn.send(JSON.stringify(msg)); };
   const safe = async (what, fn) => { try { await fn(); } catch (e) { console.error(what, e.message); } };
+  let videoCtrl = null; // one handle for VideoRoom create/destroy, attached on first use
+  const ctrl = () => (videoCtrl ??= janus.attach(VIDEOROOM).catch(e => { videoCtrl = null; throw e; }));
 
   function getRoom(id) {
     if (!rooms.has(id)) {
@@ -36,9 +38,13 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
     conn.room = room;
     conn.role = role;
     room.conns[role] = conn;
-    send(conn, { type: 'joined', role, peerPresent: present(room, other(role)) });
-    // a socket-only reconnect keeps the P2P call alive; anything else means the peer must renegotiate
-    if (!(resume && (wasGrace || old))) send(room.conns[other(role)], { type: 'peer-joined' });
+    const resumed = resume && (wasGrace || old);
+    // a socket-only reconnect keeps the call's media (browser <-> Janus) alive; a reloaded page publishes again
+    if (!resumed) await callOp(room, () => dropFeed(room, role));
+    send(conn, { type: 'joined', role, peerPresent: present(room, other(role)), published: Boolean(room.call?.pub[role]) });
+    if (!resumed) send(room.conns[other(role)], { type: 'peer-joined' });
+    // the other side may have (re)published while this one was away
+    await callOp(room, () => subscribe(room, role));
     if (room.share?.ready) {
       await watch(room, role);
       send(room.share?.agentConn, { type: 'resync' });
@@ -49,7 +55,66 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
     room.grace[role] = null;
     if (room.share) await stopShare(room, room.share);
     send(room.conns[other(role)], { type: 'peer-left' });
-    if (!present(room, 'agent') && !present(room, 'customer')) rooms.delete(room.id);
+    const empty = !present(room, 'agent') && !present(room, 'customer');
+    if (empty) rooms.delete(room.id);
+    await callOp(room, () => dropFeed(room, role));
+    const call = room.call;
+    if (empty && call?.created) await safe('destroy videoroom', async () => janus.message(await ctrl(), { request: 'destroy', room: call.id }));
+  }
+
+  // ---- the call: Janus VideoRoom, one publisher per side, each side subscribed to the other's feed ----
+  // call steps of both sides touch the same handles: run them one at a time per room
+  function callOp(room, fn) {
+    room.callOps = (room.callOps ?? Promise.resolve()).then(fn).catch(e => console.error('call', e.message));
+    return room.callOps;
+  }
+
+  async function publish(room, role, offer) {
+    room.call ??= { id: nextCallId++, created: false, feed: {}, pub: {}, sub: {} };
+    const call = room.call;
+    if (!call.created) {
+      const create = async () => janus.message(await ctrl(), { request: 'create', room: call.id, permanent: false, is_private: true, publishers: 2, bitrate: CALL_BITRATE });
+      // ids restart at 1 with this process while Janus keeps running: a room with this id is an earlier process's leftover
+      await create().catch(async e => {
+        if (!/error 427/.test(e.message)) throw e;
+        await janus.message(await ctrl(), { request: 'destroy', room: call.id });
+        await create();
+      });
+      call.created = true;
+    }
+    await dropFeed(room, role, { keepSub: true });
+    const h = await janus.attach(VIDEOROOM);
+    call.pub[role] = h;
+    const feed = nextFeed++;
+    // Janus lets others subscribe to a feed only once its WebRTC media is up ("No such feed" before that)
+    janus.on(h, m => {
+      if (m.janus === 'webrtcup' && call.pub[role] === h) callOp(room, () => { call.feed[role] = feed; return subscribe(room, other(role)); });
+    });
+    await janus.message(h, { request: 'join', ptype: 'publisher', room: call.id, id: feed });
+    const { jsep } = await janus.message(h, { request: 'publish', audio: true, video: true }, offer);
+    send(room.conns[role], { type: 'call-pub-answer', jsep });
+    await subscribe(room, role); // this side watches the other, if the other's media is already up
+  }
+
+  async function subscribe(room, viewer) {
+    const call = room.call, conn = room.conns[viewer];
+    const feed = call?.feed[other(viewer)];
+    if (!feed || !conn || call.sub[viewer]?.feed === feed) return;
+    if (call.sub[viewer]) await safe('detach', () => janus.detach(call.sub[viewer].h));
+    const h = await janus.attach(VIDEOROOM);
+    call.sub[viewer] = { h, feed };
+    const { jsep } = await janus.message(h, { request: 'join', ptype: 'subscriber', room: call.id, streams: [{ feed }] });
+    send(conn, { type: 'call-offer', jsep });
+  }
+
+  // drop a side's publisher and the other side's subscription to it (and, unless kept, this side's own subscription)
+  async function dropFeed(room, role, { keepSub = false } = {}) {
+    const call = room.call;
+    if (!call) return;
+    const handles = [call.pub[role], call.sub[other(role)]?.h, keepSub ? null : call.sub[role]?.h];
+    call.pub[role] = null; call.feed[role] = null; call.sub[other(role)] = null;
+    if (!keepSub) call.sub[role] = null;
+    for (const h of handles) if (h) await safe('detach', () => janus.detach(h));
   }
 
   async function startShare(room) {
@@ -59,19 +124,22 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
     const port = RTP_PORTS.find(p => !usedPorts.has(p));
     if (activeShares >= maxShares || port === undefined) return send(agentConn, { type: 'share-error', reason: 'busy' });
 
-    const share = { port, dpr: CAPTURE_DPR, token: makeToken(), handles: {}, containerId: null, agentConn: null, ready: false, stopped: false };
+    const share = { port, handles: {}, containerId: null, agentConn: null, ready: false, stopped: false };
     room.share = share;
     usedPorts.add(port);
     activeShares++;
     share.timer = setTimeout(() => stopShare(room, share, 'timeout'), shareTimeoutMs);
     try {
       await janus.message(ctrlHandle, mountpointBody(port, port));
+      const box = await pool.take();
+      share.containerId = box.id;
+      // stopped while we waited for a container: stopShare could not remove it yet
+      if (share.stopped) return await safe('remove late container', () => docker.removeContainer(box.id));
+      share.agentConn = box.conn;
+      box.conn.share = share;
+      box.conn.room = room;
       const d = room.device;
-      share.containerId = await docker.createBrowser({
-        sessionId: room.id, token: share.token, rtpPort: port, width: d.w, height: d.h, dpr: share.dpr, ua: d.ua,
-      });
-      // stopped while the container was being created: stopShare could not remove it yet
-      if (share.stopped) await safe('remove late container', () => docker.removeContainer(share.containerId));
+      send(box.conn, { type: 'claim', w: d.w, h: d.h, ua: d.ua, platform: d.platform, langs: d.langs, tz: d.tz, uaData: d.uaData, rtpPort: port, audioPort: audioPort(port) });
     } catch (e) {
       console.error('share start', e.message);
       await stopShare(room, share, 'failed');
@@ -116,11 +184,21 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
       if (!room || room.conns[conn.role] !== conn) return;
       const share = room.share;
       switch (msg.type) {
-        case 'p2p': return send(room.conns[other(conn.role)], msg);
+        case 'call-publish': return callOp(room, () => publish(room, conn.role, msg.jsep));
+        case 'call-answer': {
+          const h = room.call?.sub[conn.role]?.h;
+          if (h) await janus.message(h, { request: 'start' }, msg.jsep);
+          return;
+        }
+        case 'call-ice': {
+          const h = msg.target === 'pub' ? room.call?.pub[conn.role] : room.call?.sub[conn.role]?.h;
+          if (h) await janus.trickle(h, msg.candidate);
+          return;
+        }
         case 'device': {
           // clients resend their device on every (re)join; only a real size change restarts the capture
           const changed = !room.device || room.device.w !== msg.w || room.device.h !== msg.h;
-          room.device = { w: msg.w, h: msg.h, dpr: msg.dpr, ua: msg.ua };
+          room.device = { w: msg.w, h: msg.h, dpr: msg.dpr, ua: msg.ua, platform: msg.platform, langs: msg.langs, tz: msg.tz, uaData: msg.uaData };
           if (share?.ready && changed) send(share.agentConn, { type: 'resize', w: msg.w, h: msg.h });
           return;
         }
@@ -131,6 +209,9 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
           return;
         case 'share-ice':
           if (share?.handles[conn.role]) await janus.trickle(share.handles[conn.role], msg.candidate);
+          return;
+        case 'geo-reply': // an answer, not input: lastInputFrom stays
+          if (share?.ready) send(share.agentConn, msg);
           return;
       }
       if (FORWARD_TYPES.has(msg.type) && share?.ready) {
@@ -146,24 +227,19 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
       room.grace[conn.role] = setTimeout(() => leave(room, conn.role), graceMs);
     },
 
+    // a container socket belongs to the pool until a share claims it
     async onAgentMessage(conn, msg) {
-      if (msg.type === 'hello') {
-        const room = rooms.get(msg.sessionId);
-        const share = room?.share;
-        if (!share || share.token !== msg.token || share.agentConn) return conn.close();
-        share.agentConn = conn;
-        conn.share = share;
-        conn.room = room;
-        return;
-      }
       const share = conn.share;
-      if (!share) return conn.close();
+      if (!share) return pool.onMessage(conn, msg);
       const room = conn.room;
+      if (msg.type === 'health-ok') return; // a pool health check answered after the claim
       if (msg.type === 'ready') {
         clearTimeout(share.timer);
         share.ready = true;
         await Promise.all(ROLES.map(role => watch(room, role)));
-      } else if (msg.type === 'filechooser') {
+      } else if (msg.type === 'geo-request') {
+        send(room.conns.customer, msg); // the customer's location: theirs to allow
+      } else if (msg.type === 'filechooser' || msg.type === 'clipboard') {
         send(room.conns[room.lastInputFrom ?? 'agent'], msg);
       } else {
         for (const role of ROLES) send(room.conns[role], msg);
@@ -171,7 +247,8 @@ export function createRooms({ janus, ctrlHandle, docker, makeToken, graceMs = 30
     },
 
     async onAgentClose(conn) {
-      if (conn.share && !conn.share.stopped) await stopShare(conn.room, conn.share, 'failed');
+      if (!conn.share) return pool.onClose(conn);
+      if (!conn.share.stopped) await stopShare(conn.room, conn.share, 'failed');
     },
   };
 }

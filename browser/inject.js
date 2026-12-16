@@ -43,12 +43,19 @@ export const INJECT_SRC = `(() => {
   }
   document.addEventListener('focusin', () => emit(focusMsg()), true);
   // tell both clients when the focused field changes, so neither overwrites the other's typing with a stale value
+  // the selection too: a mouse-selected range must be what the client's Backspace deletes
   let valuePending = false;
-  addEventListener('input', e => {
-    if (e.target !== document.activeElement || valuePending) return;
+  const reportValue = () => {
+    if (valuePending) return;
     valuePending = true;
     setTimeout(() => { valuePending = false; emit({ ...focusMsg(), valueOnly: true }); }, 100);
-  }, true);
+  };
+  addEventListener('input', e => { if (e.target === document.activeElement) reportValue(); }, true);
+  document.addEventListener('selectionchange', () => { if (isEditable(document.activeElement)) reportValue(); }, true);
+  // Ctrl+C / Ctrl+X on the page: hand the text to the client that pressed it (this Chrome's clipboard is its own)
+  const onCopy = () => { const text = String(getSelection()).slice(0, 100000); if (text) emit({ type: 'clipboard', text }); };
+  document.addEventListener('copy', onCopy, true);
+  document.addEventListener('cut', onCopy, true);
   // focusout fires before the next element is focused; report the settled state
   document.addEventListener('focusout', () => setTimeout(() => emit(focusMsg()), 0), true);
   // a new document (e.g. Enter submitted a search) starts unfocused, and the old one sends no focusout on unload
@@ -87,21 +94,44 @@ export const INJECT_SRC = `(() => {
     el.dispatchEvent(new Event('change', { bubbles: true }));
   };
 
+  // Location: the customer allows it on their device and supplies the position (natives.js geoReply sets the
+  // override and the permission), then the page's real call runs.
+  // shortcut: a watch gets the position as of the customer's answer, no live updates; stream positions if tracking is needed
+  const geo = navigator.geolocation;
+  if (geo) {
+    const realGet = geo.getCurrentPosition.bind(geo), realWatch = geo.watchPosition.bind(geo), realClear = geo.clearWatch.bind(geo);
+    const waiting = new Map(), watches = new Map();
+    let gseq = 0, wseq = 0;
+    const ask = run => { const pid = 'g' + (++gseq); waiting.set(pid, run); emit({ type: 'geo', pid, origin: location.origin }); };
+    geo.getCurrentPosition = (ok, err, o) => { ask(() => realGet(ok, err, o)); };
+    geo.watchPosition = (ok, err, o) => {
+      const id = ++wseq;
+      watches.set(id, null);
+      ask(() => { if (watches.has(id)) watches.set(id, realWatch(ok, err, o)); });
+      return id;
+    };
+    geo.clearWatch = id => { const real = watches.get(id); watches.delete(id); if (real != null) realClear(real); };
+    window.__cbGeo = pid => { const run = waiting.get(pid); waiting.delete(pid); if (run) run(); };
+  }
+
   window.__cbRescan = () => { last = ''; scan(); emit(focusMsg()); };
   window.__cbSetValue = (value, s, e) => {
     const el = document.activeElement;
     if (!isEditable(el)) return false;
+    // a selection-only change (Ctrl+A, Shift+arrows on the client) must not fire a fake input event
+    const changed = (el.isContentEditable ? el.textContent : el.value) !== value;
     if (el.isContentEditable) {
+      if (!changed) return true;
       el.textContent = value;
       getSelection().selectAllChildren(el);
       getSelection().collapseToEnd();
     } else {
       // native setter so frameworks (React etc.) see the change
       const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
-      try { el.setSelectionRange(s, e); } catch (err) {}
+      if (changed) Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+      try { if (el.selectionStart !== s || el.selectionEnd !== e) el.setSelectionRange(s, e); } catch (err) {}
     }
-    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+    if (changed) el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
     return true;
   };
 })();`;

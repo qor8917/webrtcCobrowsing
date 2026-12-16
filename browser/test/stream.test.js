@@ -1,14 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ffmpegArgs } from '../stream.js';
+import { ffmpegArgs, audioArgs } from '../stream.js';
 
 test('ffmpegArgs pins capture and encoding', () => {
   const a = ffmpegArgs({ width: 390, height: 668, dpr: 2, host: 'janus', port: 5000 }).join(' ');
-  for (const s of ['-f x11grab', '-framerate 15', '-video_size 780x1336', '-i :99.0+0,0', '-c:v libx264', '-threads 2',
+  for (const s of ['-f x11grab', '-framerate 24', '-video_size 780x1336', '-i :99.0+0,0', '-c:v libx264', '-threads 2',
     '-preset superfast', '-tune zerolatency', '-profile:v baseline', '-level 4.0', '-pix_fmt yuv420p',
-    '-g 30', '-keyint_min 30', '-crf 28', '-maxrate 3000k', '-bufsize 3000k', '-an', '-payload_type 96', '-f rtp rtp://janus:5000?pkt_size=1200'])
+    '-g 24', '-keyint_min 24', '-crf 28', '-maxrate 1500k', '-bufsize 500k', '-an', '-payload_type 96', '-f rtp rtp://janus:5000?pkt_size=1200'])
     assert.ok(a.includes(s), s);
   assert.ok(!a.includes('-b:v'), 'no bitrate target: CRF spends only what the picture needs');
+});
+test('audioArgs records the null sink and sends Opus RTP to the audio port', () => {
+  const a = audioArgs({ host: 'janus', port: 5100 }).join(' ');
+  for (const s of ['-fragment_size 3840 -f pulse -i out.monitor', '-af asetpts=N/SR/TB', '-c:a libopus', '-ar 48000', '-ac 2', '-payload_type 111', '-f rtp rtp://janus:5100?pkt_size=1200'])
+    assert.ok(a.includes(s), s);
 });
 test('odd capture sizes rounded to even', () => {
   assert.ok(ffmpegArgs({ width: 391, height: 667, dpr: 1, host: 'h', port: 1 }).join(' ').includes('-video_size 392x668'));
@@ -61,4 +66,11 @@ test('ffmpeg that dies on its own is restarted; stop() is final', async () => {
   s.stop();
   await tick();
   assert.equal(sp.procs.length, 2);
+});
+
+test('startStream runs the args builder it is given (audio)', () => {
+  const sp = fakeSpawn();
+  const s = startStream({ host: 'h', port: 5100 }, { spawnFn: sp.fn, args: audioArgs });
+  assert.ok(sp.procs[0].args.join(' ').includes('rtp://h:5100'));
+  s.stop();
 });

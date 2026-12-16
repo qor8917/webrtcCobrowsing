@@ -4,6 +4,7 @@ services:
     build: ./janus
     environment:
       - HOST_IP=${HOST_IP:?set HOST_IP in .env}
+      - TAILSCALE_IP=${TAILSCALE_IP:-}
       - JANUS_SECRET=${JANUS_SECRET:?set JANUS_SECRET in .env}
     ports:
       - "20000-20100:20000-20100/udp"

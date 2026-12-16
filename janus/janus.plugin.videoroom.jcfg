@@ -1,0 +1,2 @@
+# no preset rooms: the server creates one private room per call and destroys it when both sides leave
+general: {}

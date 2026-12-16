@@ -1,11 +1,30 @@
 // Pure helpers shared by the client pages (unit-tested with node:test).
 export const TOOLBAR_H = 88; // tab row 40 + url row 48
 
-export function deviceInfo(win) {
-  return { w: win.innerWidth, h: win.innerHeight - TOOLBAR_H, dpr: win.devicePixelRatio, ua: win.navigator.userAgent };
+// The customer's browser identity too: the shared Chrome takes their UA, platform, languages, time zone and,
+// for a Chromium customer, their client hints (uaData), so sites see one consistent browser (browser/tabs.js)
+export function deviceInfo(win, uaData) {
+  const n = win.navigator;
+  let tz;
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch {}
+  return { w: win.innerWidth, h: win.innerHeight - TOOLBAR_H, dpr: win.devicePixelRatio, ua: n.userAgent,
+    ...(n.platform && { platform: n.platform.slice(0, 64) }),
+    ...(n.languages?.length && { langs: n.languages.slice(0, 10) }),
+    ...(tz && { tz }),
+    ...(uaData && { uaData }) };
 }
 
+// navigator.userAgentData high-entropy values -> CDP UserAgentMetadata (only the fields server/protocol.js allows)
+export const UA_HINTS = ['architecture', 'bitness', 'fullVersionList', 'model', 'platformVersion', 'wow64'];
+export const uaMeta = v => v && {
+  brands: v.brands, ...(v.fullVersionList && { fullVersionList: v.fullVersionList }), mobile: !!v.mobile, wow64: !!v.wow64,
+  platform: v.platform ?? '', platformVersion: v.platformVersion ?? '', architecture: v.architecture ?? '', model: v.model ?? '', bitness: v.bitness ?? '',
+};
+
 const clamp01 = v => Math.min(1, Math.max(0, v));
+// Touch.identifier -> CDP touch id 0-9 (protocol.js). Safari's identifiers can be negative, and JS % keeps the sign
+export const touchId = identifier => ((identifier % 10) + 10) % 10;
+
 export function normalizePoint(clientX, clientY, rect) {
   return { x: clamp01((clientX - rect.left) / rect.width), y: clamp01((clientY - rect.top) / rect.height) };
 }
@@ -42,3 +61,10 @@ export const pointerPath = (role, pointerType) => (pointerType === 'mouse' ? 'mo
 
 // same rule as server/protocol.js join; the server silently drops a join that fails it
 export const isRoomId = r => /^[A-Za-z0-9-]{1,64}$/.test(r ?? '');
+
+// CDP modifier bits (Alt 1, Ctrl 2, Meta 4, Shift 8) of a keyboard/mouse/wheel event
+export const keyMods = e => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
+
+// Page keys go to the shared browser unless the local page itself has focus somewhere that takes keys
+// (the hidden typing input, the address bar, a button)
+export const ownsKeys = el => !!el?.closest?.('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])');

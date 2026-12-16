@@ -20,6 +20,25 @@ test('device ranges', () => {
   assert.equal(validateClient({ type: 'device', w: NaN, h: 756, dpr: 3, ua: 'x' }, 'customer'), false);
   assert.equal(validateClient({ type: 'device', w: 390, h: 756, dpr: 0, ua: 'x' }, 'customer'), false);
 });
+test('device identity: platform, languages, time zone, client hints', () => {
+  const d = { type: 'device', w: 390, h: 756, dpr: 3, ua: 'x' };
+  const uaData = { brands: [{ brand: 'Chromium', version: '131' }], fullVersionList: [{ brand: 'Chromium', version: '131.0.1' }], mobile: true, wow64: false,
+    platform: 'Android', platformVersion: '14.0.0', architecture: '', model: 'Pixel 8', bitness: '' };
+  assert.equal(validateClient({ ...d, platform: 'iPhone', langs: ['ko-KR', 'en'], tz: 'Asia/Seoul', uaData }, 'customer'), true);
+  assert.equal(validateClient({ ...d, tz: 'Etc/GMT+9' }, 'customer'), true);
+  assert.equal(validateClient({ ...d, tz: 'Asia/Seoul; x' }, 'customer'), false);
+  assert.equal(validateClient({ ...d, langs: ['ko KR'] }, 'customer'), false);
+  assert.equal(validateClient({ ...d, langs: 'ko' }, 'customer'), false);
+  assert.equal(validateClient({ ...d, uaData: { ...uaData, mobile: 'yes' } }, 'customer'), false);
+  assert.equal(validateClient({ ...d, uaData: { ...uaData, brands: [{ brand: 1 }] } }, 'customer'), false);
+});
+test('geo-reply: customer only, a real position or a refusal', () => {
+  assert.equal(validateClient({ type: 'geo-reply', id: 'g1', ok: true, lat: 37.5, lng: 127, acc: 20 }, 'customer'), true);
+  assert.equal(validateClient({ type: 'geo-reply', id: 'g1', ok: false }, 'customer'), true);
+  assert.equal(validateClient({ type: 'geo-reply', id: 'g1', ok: true, lat: 37.5, lng: 127, acc: 20 }, 'agent'), false);
+  assert.equal(validateClient({ type: 'geo-reply', id: 'g1', ok: true, lat: 91, lng: 127, acc: 20 }, 'customer'), false);
+  assert.equal(validateClient({ type: 'geo-reply', id: 'g1', ok: true }, 'customer'), false);
+});
 test('touch points normalized and limited', () => {
   const p = (x, y, id = 0) => ({ x, y, id });
   assert.equal(validateClient({ type: 'touch', phase: 'start', points: [p(0.5, 0.5)] }, 'customer'), true);
@@ -31,9 +50,16 @@ test('touch points normalized and limited', () => {
   assert.equal(validateClient({ type: 'touch', phase: 'move', points: Array.from({ length: 6 }, (_, i) => p(0.1, 0.1, i)) }, 'customer'), false);
   assert.equal(validateClient({ type: 'touch', phase: 'pinch', points: [] }, 'customer'), false);
 });
-test('key whitelist and text cap', () => {
+test('key shapes and text cap', () => {
   assert.equal(validateClient({ type: 'key', key: 'Enter' }, 'agent'), true);
-  assert.equal(validateClient({ type: 'key', key: 'F5' }, 'agent'), false);
+  assert.equal(validateClient({ type: 'key', key: 'a', code: 'KeyA', mods: 2, phase: 'down' }, 'agent'), true);
+  assert.equal(validateClient({ type: 'key', key: 'Control', code: 'ControlLeft', mods: 2, phase: 'up' }, 'customer'), true);
+  assert.equal(validateClient({ type: 'key', key: '' }, 'agent'), false);
+  assert.equal(validateClient({ type: 'key', key: 'x'.repeat(33) }, 'agent'), false);
+  assert.equal(validateClient({ type: 'key', key: 'a', mods: 16 }, 'agent'), false);
+  assert.equal(validateClient({ type: 'key', key: 'a', phase: 'press' }, 'agent'), false);
+  assert.equal(validateClient({ type: 'mouse', phase: 'down', x: 0.5, y: 0.5, mods: 2 }, 'agent'), true);
+  assert.equal(validateClient({ type: 'wheel', x: 0.5, y: 0.5, dy: 100, mods: 1.5 }, 'agent'), false);
   assert.equal(validateClient({ type: 'text', value: '보험', selStart: 2, selEnd: 2 }, 'customer'), true);
   assert.equal(validateClient({ type: 'text', value: 'x'.repeat(10001), selStart: 0, selEnd: 0 }, 'customer'), false);
 });
@@ -42,8 +68,14 @@ test('share signaling shapes', () => {
   assert.equal(validateClient({ type: 'share-answer', jsep: { type: 'offer', sdp: 'v=0' } }, 'customer'), false);
   assert.equal(validateClient({ type: 'share-ice', candidate: null }, 'agent'), true);
   assert.equal(validateClient({ type: 'share-ice', candidate: { candidate: 'c' } }, 'agent'), true);
-  assert.equal(validateClient({ type: 'p2p', data: { sdp: 'x' } }, 'agent'), true);
-  assert.equal(validateClient({ type: 'p2p', data: 'x' }, 'agent'), false);
+  assert.equal(validateClient({ type: 'p2p', data: { sdp: 'x' } }, 'agent'), false); // the call goes through Janus now
+  assert.equal(validateClient({ type: 'call-publish', jsep: { type: 'offer', sdp: 'x' } }, 'customer'), true);
+  assert.equal(validateClient({ type: 'call-publish', jsep: { type: 'answer', sdp: 'x' } }, 'customer'), false);
+  assert.equal(validateClient({ type: 'call-answer', jsep: { type: 'answer', sdp: 'x' } }, 'agent'), true);
+  assert.equal(validateClient({ type: 'call-answer', jsep: { type: 'offer', sdp: 'x' } }, 'agent'), false);
+  assert.equal(validateClient({ type: 'call-ice', target: 'pub', candidate: null }, 'agent'), true);
+  assert.equal(validateClient({ type: 'call-ice', target: 'sub', candidate: { candidate: 'c' } }, 'agent'), true);
+  assert.equal(validateClient({ type: 'call-ice', target: 'other', candidate: null }, 'agent'), false);
 });
 test('tab, nav, replies', () => {
   assert.equal(validateClient({ type: 'tab', action: 'new' }, 'customer'), true);

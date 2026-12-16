@@ -1,7 +1,7 @@
 // Captures input on the overlay above the shared-browser video and sends it as normalized coordinates.
 // Typing goes through a hidden local <input>: the phone's own keyboard and IME (Korean) work on it,
 // and its whole value is mirrored to the focused remote field.
-import { normalizePoint, hitEditable, shouldApplyRemoteValue, keyboardAction, keyboardClosed, pointerPath } from './lib.js';
+import { normalizePoint, hitEditable, shouldApplyRemoteValue, keyboardAction, keyboardClosed, pointerPath, keyMods, ownsKeys, touchId } from './lib.js';
 
 const KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const INPUT_MODE = { email: 'email', url: 'url', tel: 'tel', number: 'decimal', search: 'search' };
@@ -36,6 +36,8 @@ export function initInput({ send, overlay, role }) {
     selStart: hidden.selectionStart ?? hidden.value.length, selEnd: hidden.selectionEnd ?? hidden.value.length,
   });
   hidden.addEventListener('input', () => { lastLocalInput = Date.now(); sendText(); });
+  // a selection made here (Ctrl+A, Shift+arrows, double-click) shows on the shared page too
+  hidden.addEventListener('select', () => { lastLocalInput = Date.now(); sendText(); });
   hidden.addEventListener('compositionstart', () => { composing = true; });
   hidden.addEventListener('compositionend', () => {
     composing = false;
@@ -47,19 +49,31 @@ export function initInput({ send, overlay, role }) {
     if (!KEYS.has(e.key)) return;
     if (e.isComposing) { if (e.key === 'Enter') pendingEnter = true; return; }
     if (e.key === 'Enter' || e.key === 'Tab') e.preventDefault();
-    send({ type: 'key', key: e.key });
+    send({ type: 'key', key: e.key, code: e.code, mods: keyMods(e) });
   });
+  // with no field focused, keys (and shortcuts: Ctrl+A, Ctrl+C, Space, PageDown…) drive the shared page as they would locally
+  const pageKey = phase => e => {
+    if (!overlay.getClientRects().length || ownsKeys(document.activeElement) || e.isComposing) return;
+    e.preventDefault();
+    send({ type: 'key', phase, key: e.key, code: e.code, mods: keyMods(e) });
+  };
+  document.addEventListener('keydown', pageKey('down'));
+  document.addEventListener('keyup', pageKey('up'));
   kbdBtn.addEventListener('click', () => openKeyboard(lastFocus ?? { inputType: 'text', value: '' }));
 
   const pts = list => {
     const r = rect();
-    return [...list].slice(0, 5).map(t => ({ ...normalizePoint(t.clientX, t.clientY, r), id: t.identifier % 10 }));
+    return [...list].slice(0, 5).map(t => ({ ...normalizePoint(t.clientX, t.clientY, r), id: touchId(t.identifier) }));
   };
 
   // a PC mouse is sent as a mouse, the agent's touchscreen/pen as one finger (see pointerPath)
   let down = null, lastDown = { t: 0, x: 0, y: 0, n: 0 };
   const at = e => normalizePoint(e.clientX, e.clientY, rect());
-  overlay.addEventListener('mousedown', e => e.preventDefault()); // keep focus (and typing) in the hidden input
+  overlay.addEventListener('mousedown', e => {
+    e.preventDefault(); // keep focus (and typing) in the hidden input
+    // otherwise drop focus from local controls (a button clicked earlier would eat Space/Enter meant for the page)
+    if (document.activeElement !== hidden) document.activeElement?.blur?.();
+  });
   overlay.addEventListener('pointerdown', e => {
     const path = pointerPath(role, e.pointerType);
     if (e.button !== 0 || !path) return;
@@ -68,24 +82,25 @@ export function initInput({ send, overlay, role }) {
     // e.detail is 0 on pointer events, so count double/triple clicks (word/line select) here
     const clicks = Date.now() - lastDown.t < 500 && Math.hypot(e.clientX - lastDown.x, e.clientY - lastDown.y) < 5 ? Math.min(lastDown.n + 1, 3) : 1;
     lastDown = { t: Date.now(), x: e.clientX, y: e.clientY, n: clicks };
-    if (path === 'mouse') send({ type: 'mouse', phase: 'down', ...at(e), clicks });
+    if (path === 'mouse') send({ type: 'mouse', phase: 'down', ...at(e), clicks, mods: keyMods(e) });
     else send({ type: 'touch', phase: 'start', points: [{ ...at(e), id: 0 }], t: e.timeStamp });
   });
   overlay.addEventListener('pointermove', e => {
     if (!down) return;
     const pt = at(e);
     if (Math.hypot((pt.x - down.x) * rect().width, (pt.y - down.y) * rect().height) > 10) down.moved = true;
-    if (down.path === 'mouse') send({ type: 'mouse', phase: 'move', ...pt });
+    if (down.path === 'mouse') send({ type: 'mouse', phase: 'move', ...pt, mods: keyMods(e) });
     else send({ type: 'touch', phase: 'move', points: [{ ...pt, id: 0 }], t: e.timeStamp });
   });
   const up = e => {
     if (!down) return;
     const click = !down.moved && Date.now() - down.t < 500 ? down : null;
-    if (down.path === 'mouse') send({ type: 'mouse', phase: 'up', ...at(e), clicks: lastDown.n });
+    if (down.path === 'mouse') send({ type: 'mouse', phase: 'up', ...at(e), clicks: lastDown.n, mods: keyMods(e) });
     else send({ type: 'touch', phase: e.type === 'pointercancel' ? 'cancel' : 'end', points: [], t: e.timeStamp });
     down = null;
-    // a customer's click on a field opens typing right away, like a phone tap (the agent's opens on the focus reply)
-    const hit = click && role === 'customer' && e.type === 'pointerup' && hitEditable(editables, click.x, click.y);
+    // a customer's click, or a finger tap (agent on a phone), opens typing right away: a phone keyboard only opens
+    // inside the tap. An agent's mouse click opens it on the focus reply.
+    const hit = click && (role === 'customer' || click.path === 'finger') && e.type === 'pointerup' && hitEditable(editables, click.x, click.y);
     if (hit) openKeyboard(hit);
   };
   overlay.addEventListener('pointerup', up);
@@ -93,7 +108,7 @@ export function initInput({ send, overlay, role }) {
   overlay.addEventListener('wheel', e => {
     e.preventDefault();
     const { x, y } = normalizePoint(e.clientX, e.clientY, rect());
-    send({ type: 'wheel', x, y, dy: Math.max(-5000, Math.min(5000, e.deltaY)) });
+    send({ type: 'wheel', x, y, dy: Math.max(-5000, Math.min(5000, e.deltaY)), mods: keyMods(e) });
   }, { passive: false });
 
   if (role === 'customer') {
@@ -140,8 +155,12 @@ export function initInput({ send, overlay, role }) {
       const action = keyboardAction({ role, hiddenFocused: document.activeElement === hidden, valueOnly: m.valueOnly });
       if (action === 'open') openKeyboard(m);
       else if (action === 'button') kbdBtn.classList.remove('hidden');
-      else if (action === 'sync' && shouldApplyRemoteValue({ composing, lastLocalInput, now: Date.now(), remote: m.value, local: hidden.value, inputType: m.inputType })) {
-        hidden.value = m.value;
+      else if (action === 'sync') {
+        if (shouldApplyRemoteValue({ composing, lastLocalInput, now: Date.now(), remote: m.value, local: hidden.value, inputType: m.inputType })) hidden.value = m.value;
+        // follow a selection made on the shared page (mouse drag), so Backspace/typing replaces it; skip while typing here
+        const followSel = m.selStart !== undefined && !composing && Date.now() - lastLocalInput >= 500
+          && (hidden.selectionStart !== m.selStart || hidden.selectionEnd !== m.selEnd);
+        if (followSel) try { hidden.setSelectionRange(m.selStart, m.selEnd); } catch {}
       }
     },
   };

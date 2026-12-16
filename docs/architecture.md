@@ -4,31 +4,32 @@
 
 ## 1. 개요
 
-상담사(PC)와 고객(모바일)은 1:1 WebRTC로 통화해요. 상담사가 "화면 공유"를 누르면 서버의 Docker 컨테이너에 크롬이 하나 뜨고, 그 화면이 Janus를 거쳐 두 사람에게 영상으로 가요. 두 사람의 터치·클릭·키 입력은 그 크롬으로 전달되고, 탭 바·주소창·키보드·alert/select 같은 브라우저 UI는 각자 화면에 HTML로 그려져요. 통화와 화면 공유는 서로 다른 연결이라, 공유를 켜고 꺼도 통화는 끊기지 않아요.
+상담사(PC)와 고객(모바일)은 1:1로 통화해요. 통화도 브라우저끼리 직접 잇지 않고 Janus(VideoRoom)를 거쳐요. 상담사가 "화면 공유"를 누르면 Node WAS 서버가 미리 띄워둔 대기 코브라우징 인스턴스(Docker 컨테이너 1개, 안에 크롬) 하나를 그 상담에 붙이고, 그 화면이 Janus를 거쳐 두 사람에게 영상으로 가요. 두 사람의 터치·클릭·키 입력은 그 크롬으로 전달되고, 탭 바·주소창·키보드·alert/select 같은 브라우저 UI는 각자 화면에 HTML로 그려져요. 통화와 화면 공유는 서로 다른 연결이라, 공유를 켜고 꺼도 통화는 끊기지 않아요.
 
 ## 2. 구성도
 
 ```
    상담사 PC (크롬)                                        고객 폰 (안드로이드 크롬)
  ┌──────────────────┐                                    ┌──────────────────┐
- │ agent.html       │◄═════ ① 1:1 통화 (P2P WebRTC) ══════►│ customer.html    │
- │ 탭바·주소창·입력   │      음성 + 영상 각 최대 1Mbps         │ 탭바·주소창·입력   │
- └──┬─────────▲─────┘      (STUN: Google)                └─────▲─────────┬──┘
-    │②시그널링 │④공유화면                              ④공유화면  │         │②시그널링
+ │ agent.html       │                                    │ customer.html    │
+ │ 탭바·주소창·입력   │  ① 통화: 각자 Janus로 보내고 상대 것을 받음 │ 탭바·주소창·입력   │
+ └──┬─────────▲─────┘     음성 + 영상 각 최대 1Mbps         └─────▲─────────┬──┘
+    │②시그널링 │①통화 ④공유화면                       ①통화 ④공유화면│         │②시그널링
     │wss:8443  │ UDP 20000-20100                 UDP 20000-20100  │         │wss:8443
  ═══╪═════════╪══ Windows PC · Docker Desktop (네트워크 cobrowse-net) ═╪═════════╪═══
     ▼         │                                                   │         ▼
  ┌───────────────────────────┐   ③ Janus 제어 (ws:8188)   ┌──────────┴────────────┐
- │ server (Node)             │──────────────────────────►│ janus 1.1.2           │
- │ · 정적 파일 + 시그널링      │                           │ · Streaming 플러그인    │
- │ · 방·공유 관리              │   컨테이너 생성/삭제          │ · 공유마다 채널 1개      │
+ │ Node WAS 서버             │──────────────────────────►│ janus 1.1.2           │
+ │ · 정적 파일 + 시그널링      │                           │ · VideoRoom: 통화방 1개  │
+ │                           │                           │ · Streaming 플러그인    │
+ │ · 방·공유 관리              │   인스턴스 생성/삭제          │ · 공유마다 채널 1개      │
  │ · Janus 클라이언트          │   (/var/run/docker.sock)   └───────────▲───────────┘
  └──────┬─────────▲──────────┘                                       │ RTP H.264
         │입력·탭·주소 명령       │입력칸 위치·포커스·탭 상태·dialog          │ (5000-5099)
         ▼ ws:3001/agent    │                                       │
  ┌─────────────────────────┴───────────────────────────────────────┴──────┐
- │ 공유 브라우저 컨테이너 (공유 1건마다 1개, 끝나면 자동 삭제) · 4코어 · 2GB       │
- │  Xvfb 가상 화면 ─► Chromium (고객 화면 크기, 1배) ─► ffmpeg (x264) ───────┘ │
+ │ 코브라우징 인스턴스 (대기 2개 미리 띄움, 공유 1건에 1개, 끝나면 삭제) · 8코어 · 2GB  │
+ │  Xvfb 가상 화면 ─► Chrome (고객 화면 크기, 1배) ─►── ffmpeg (x264) ───────┘ │
  │  에이전트(Node): CDP로 터치·키 입력, 탭, alert/select/파일 선택 처리          │
  └──────────────────────────────────────────────────────────────────────────┘
 ```
@@ -37,51 +38,82 @@
 
 | 구성 요소 | 실행 위치 | 역할 | 주요 파일 |
 |---|---|---|---|
-| 상담사 페이지 | 상담사 PC 크롬 | 통화, 공유 시작/종료, 폰 모양 프레임 안에 공유화면, 마우스 입력 전달 | `web/agent.html`, `web/cobrowse.js`, `web/input.js`, `web/call.js` |
+| 상담사 페이지 | 상담사 PC 크롬 (폰에서도 열림) | 통화, 공유 시작/종료, 폰 모양 프레임 안에 공유화면, 마우스 입력 전달. 폭 700px 이하(폰)에서는 고객 페이지와 같은 배치(전체 화면 얼굴, 공유 중엔 공유화면 + 작은 얼굴) + 위에 링크·공유 버튼 줄 | `web/agent.html`, `web/cobrowse.js`, `web/input.js`, `web/call.js` |
 | 고객 페이지 | 고객 폰 크롬 | 통화, 공유화면 전체 화면 표시, 터치 전달, 숨은 입력칸으로 키보드·한글 입력 | `web/customer.html` (나머지는 상담사와 공유) |
-| server | Docker (`cobrowse-server`) | HTTPS 정적 파일, 시그널링 웹소켓, 방·공유 상태, Janus 클라이언트, 공유 컨테이너 생성 | `server/index.js`, `server/rooms.js`, `server/sockets.js`, `server/janus.js`, `server/docker.js`, `server/protocol.js` |
-| janus | Docker (`cobrowse-janus`) | ffmpeg가 보낸 RTP를 받아 시청자마다 WebRTC로 전달 (Streaming 플러그인) | `janus/janus.jcfg.tmpl`, `janus/entrypoint.sh` |
-| 공유 브라우저 | Docker (`cobrowse-browser` 이미지, 공유마다 새 컨테이너) | Xvfb + Chromium + ffmpeg + 에이전트 | `browser/agent.js`, `browser/chrome.js`, `browser/stream.js`, `browser/input.js`, `browser/inject.js`, `browser/tabs.js`, `browser/natives.js` |
+| Node WAS 서버 | Docker (`cobrowse-server`) | HTTPS 정적 파일, 시그널링 웹소켓, 방·공유 상태, Janus 클라이언트, 대기 코브라우징 인스턴스 풀·헬스체크 | `server/index.js`, `server/rooms.js`, `server/pool.js`, `server/sockets.js`, `server/janus.js`, `server/docker.js`, `server/protocol.js` |
+| janus | Docker (`cobrowse-janus`) | 통화 중계 (VideoRoom 플러그인), ffmpeg가 보낸 RTP를 받아 시청자마다 WebRTC로 전달 (Streaming 플러그인) | `janus/janus.jcfg.tmpl`, `janus/entrypoint.sh` |
+| 코브라우징 인스턴스 | Docker 컨테이너 (`cobrowse-browser` 이미지, 대기 풀에서 꺼내 공유 1건에 1개) | Xvfb + Google Chrome (안정판) + ffmpeg + 에이전트 | `browser/agent.js`, `browser/chrome.js`, `browser/stream.js`, `browser/input.js`, `browser/inject.js`, `browser/tabs.js`, `browser/natives.js` |
 
 ## 4. 연결과 포트
 
 | 연결 | 프로토콜·포트 | 외부 공개 | 비고 |
 |---|---|---|---|
 | 페이지·시그널링 | HTTPS / WSS `8443` | 예 | 자체 서명 인증서 (`certs/`) |
-| 공유화면 미디어 | UDP `20000-20100` | 예 | Janus `rtp_port_range`. 10000번대는 이 PC의 다른 컨테이너가 사용 중 |
-| 1:1 통화 | P2P (브라우저끼리) | - | STUN `stun.l.google.com:19302`. TURN 없음 |
-| server → Janus 제어 | WS `8188` | 아니요 | `api_secret` 필요 |
-| 공유 컨테이너 → server | WS `3001/agent` | 아니요 | 방 ID + 토큰으로 인증 |
-| ffmpeg → Janus | RTP UDP `5000-5099` | 아니요 | 채널 ID = RTP 포트 |
+| 통화·공유화면 미디어 | UDP `20000-20100` | 예 | Janus `rtp_port_range`. 사람마다 통화 2개(보내기·받기) + 공유 1개 연결. 10000번대는 이 PC의 다른 컨테이너가 사용 중 |
+| 1:1 통화 | Janus VideoRoom 경유 (브라우저끼리 직접 연결 없음) | - | STUN 안 씀: Janus가 자기 주소(`nat_1_1_mapping`)를 알려줘요. TURN 없음 |
+| Node WAS 서버 → Janus 제어 | WS `8188` | 아니요 | `api_secret` 필요 |
+| 코브라우징 인스턴스 → Node WAS 서버 | WS `3001/agent` | 아니요 | 인스턴스마다 만들 때 준 일회용 토큰으로 인증 (`pool-ready`) |
+| ffmpeg → Janus | RTP UDP `5000-5099` | 아니요 | 공유마다 4칸 고정: 영상 p, 영상 RTCP p+1, 소리 p+2, 소리 RTCP p+3 (p = 5000, 5004, …). 채널 ID = p |
 
 ## 5. 시그널링
 
-두 사람 모두 Node 서버와 웹소켓 하나(`/ws`)로만 통신해요. 서버는 모든 메시지를 [server/protocol.js](../server/protocol.js)에서 검사하고, 통과하지 못한 메시지는 버려요.
+두 사람 모두 Node WAS 서버와 웹소켓 하나(`/ws`)로만 통신해요. Node WAS 서버는 모든 메시지를 [server/protocol.js](../server/protocol.js)에서 검사하고, 통과하지 못한 메시지는 버려요.
 
-**클라이언트 → 서버**
-- 방·통화: `join`, `device` (고객만, 화면 크기·배율·UA), `p2p` (통화 SDP/ICE를 상대에게 그대로 전달)
+**클라이언트 → Node WAS 서버**
+- 방: `join`, `device` (고객만, 화면 크기·배율·UA·플랫폼·언어·시간대, 크롬 계열이면 클라이언트 힌트)
+- 통화: `call-publish` (내 카메라 offer), `call-answer` (상대 피드 offer에 대한 answer), `call-ice` (`target: pub|sub`)
 - 공유: `share-start`, `share-stop` (상담사만), `share-answer`, `share-ice`
-- 공유 브라우저로 전달: `touch`, `wheel`, `key`, `text`, `tab`, `nav`, `dialog-reply`, `pick-reply`, `file-reply`
+- 공유 브라우저로 전달: `touch`, `wheel`, `key`, `text`, `tab`, `nav`, `dialog-reply`, `pick-reply`, `file-reply`, `geo-reply` (고객만, 고객 기기 위치 또는 거부)
 
-**서버 → 클라이언트**
-- 방: `joined`, `peer-joined`, `peer-left`
+**Node WAS 서버 → 클라이언트**
+- 방: `joined` (`published`: Janus에 내 카메라가 아직 올라가 있는지. 소켓만 다시 붙었으면 true라 다시 보내지 않아요), `peer-joined`, `peer-left`
+- 통화: `call-pub-answer`, `call-offer` (상대 피드. 상대 미디어가 Janus에 실제로 연결된 뒤(`webrtcup`) 보내요)
 - 공유: `share-offer`, `share-error` (`busy`, `no-customer`, `failed` 등), `share-stopped`
-- 공유 브라우저에서 옴: `state` (탭 목록·주소), `editables` (입력칸 위치), `focus`, `dialog` / `dialog-close`, `pick` / `pick-close`, `filechooser`, `notice`
+- 공유 브라우저에서 옴: `state` (탭 목록·주소), `editables` (입력칸 위치), `focus`, `dialog` / `dialog-close`, `pick` / `pick-close`, `filechooser`, `notice`, `geo-request` (고객에게만, 사이트가 위치를 요청)
+
+**대기 코브라우징 인스턴스 (warm pool)**
+
+Node WAS 서버가 켜지면 고객 정보 없이 코브라우징 인스턴스를 `POOL_SIZE`(기본 2)개 미리 띄워요. 크롬은 빈 화면으로 떠 있고 ffmpeg는 아직 안 켜요.
+
+```mermaid
+sequenceDiagram
+  participant S as Node WAS 서버 (pool.js)
+  participant B as 대기 코브라우징 인스턴스
+  S->>B: 인스턴스 생성 (Docker 컨테이너, 일회용 토큰만)
+  Note over B: Xvfb, 크롬(빈 화면) 시작
+  B->>S: ws:3001 접속, pool-ready (토큰)
+  Note over S: 대기 명단에 올림
+  loop 5초마다
+    S->>B: health
+    B->>S: health-ok (빈 화면에서 JS 실행이 2초 안에 되면)
+  end
+```
+
+대기 명단에서 빠지는 경우 (빠진 만큼 바로 새로 띄워요):
+| 경우 | 감지 | 실측 |
+|---|---|---|
+| 크롬이나 인스턴스가 죽음 | 웹소켓 끊김 (크롬이 죽으면 에이전트가 스스로 종료) | 크롬 본체를 죽이자 즉시 교체 |
+| 멈춤 | `health`에 두 번 연속 대답 없음 (약 15초) | `docker pause`한 인스턴스가 약 15초 뒤 교체 |
+| 오래 대기 | 25~35분 (인스턴스마다 조금씩 다르게, 한꺼번에 교체되지 않게) | |
+| 시작 실패 | 60초 안에 `pool-ready` 안 옴 | |
+
+공유를 누르면 명단 맨 앞의 것을 꺼내 **한 번 더 `health`로 확인**하고(2초 안에 대답 없으면 버리고 다음 것), 명단이 비어 있으면 새로 뜨는 것을 기다려요. 한 번 공유에 쓴 인스턴스는 쿠키·입력 기록이 남아서 **다시 명단에 넣지 않고 삭제**해요.
 
 **공유 시작 순서**
 
 ```mermaid
 sequenceDiagram
   participant A as 상담사
-  participant S as server
+  participant S as Node WAS 서버
   participant J as janus
-  participant B as 공유 컨테이너
+  participant B as 코브라우징 인스턴스
   participant C as 고객
   A->>S: share-start
   S->>J: Streaming 채널 생성 (RTP 포트)
-  S->>B: 컨테이너 생성 (고객 화면 크기, 토큰)
-  B->>S: ws:3001 접속 (hello, 토큰)
-  B->>J: ffmpeg RTP 송출 시작
+  S->>B: 대기 인스턴스 꺼냄 → health 확인
+  S->>B: claim (고객 화면 크기, UA, 영상·소리 RTP 포트)
+  Note over B: 탭마다 고객 UA 적용, google.com 열기
+  B->>J: ffmpeg RTP 송출 시작 (영상 1개 + 소리 1개, 소리는 PulseAudio 가상 출력에서 녹음)
   B->>S: ready
   S->>J: 상담사·고객용 watch
   S->>A: share-offer
@@ -93,7 +125,7 @@ sequenceDiagram
   J-->>C: 공유화면 (WebRTC)
 ```
 
-연결이 끊기면 서버는 30초 동안 재접속을 기다려요. 재접속하면 새 `share-offer`를 보내고, 공유 브라우저에 `resync`를 요청해 탭·입력칸 상태를 다시 보내게 해요.
+연결이 끊기면 Node WAS 서버는 30초 동안 재접속을 기다려요. 재접속하면 새 `share-offer`를 보내고, 공유 브라우저에 `resync`를 요청해 탭·입력칸 상태를 다시 보내게 해요.
 
 ## 6. 현재 설정값
 
@@ -101,26 +133,30 @@ sequenceDiagram
 
 | 항목 | 값 | 위치 | 이유 |
 |---|---|---|---|
-| 캡처 | x11grab, 초당 15프레임, 마우스 커서 없음 | [browser/stream.js](../browser/stream.js) | 정적인 상품 자료 기준 |
-| 렌더링 배율 | **항상 1배** (폰 배율 무시) | [server/rooms.js](../server/rooms.js) `CAPTURE_DPR` | 2배는 픽셀이 4배라 크롬·ffmpeg 부하가 커요. 대신 폰에서 글자가 덜 선명해요 |
+| 캡처 | x11grab, **초당 24프레임**, 마우스 커서 없음 | [browser/stream.js](../browser/stream.js) | 15(스크롤이 뚝뚝 끊겨 보임)와 30(ffmpeg CPU 약 2배, 같은 상한에서 한 장당 비트 절반)의 중간 |
+| 렌더링 배율 | **항상 1배** (폰 배율 무시) | [browser/agent.js](../browser/agent.js) `DPR` | 2배는 픽셀이 4배라 크롬·ffmpeg 부하가 커요. 대신 폰에서 글자가 덜 선명해요 |
 | 코덱 | H.264 baseline, level 4.0, yuv420p, pt 96 | stream.js, Janus 채널 `42e028` | 폰 하드웨어 디코딩 |
 | 인코더 | libx264 `superfast`, `zerolatency`, **스레드 2개** | stream.js | ultrafast는 블록 경계를 안 다듬어서 스크롤 때 뭉개져요. 스레드는 아래 측정 참고 |
-| 화질 방식 | **CRF 28**, `maxrate 3000k`, `bufsize 3000k` | stream.js | 필요한 만큼만 보내고 움직일 때만 최대 3Mbps |
-| 키프레임 | 2초마다 (`-g 30`), 장면 전환 키프레임 없음 | stream.js | 움직이는 화면에 데이터를 더 쓰고, 새 시청자는 최대 2초 대기 |
+| 화질 방식 | **CRF 28**, `maxrate 1500k`, `bufsize 500k` | stream.js | 필요한 만큼만 보내고 움직일 때 최대 1.5Mbps. 고객 회선은 통화 영상(1Mbps)도 같이 받아서 낮췄어요. bufsize는 순간 몰림 허용량: ffmpeg가 프레임을 한꺼번에 보내서, 몰린 양 ÷ 회선 속도만큼 네트워크에서 지연돼요(3000k일 때 최대 약 1초 → 500k는 약 0.17초) |
+| 키프레임 | **1초마다** (`-g 24`, 24프레임), 장면 전환 키프레임 없음 | stream.js | 패킷 손실로 멈춘 화면은 다음 키프레임에 복구돼요(Janus가 키프레임 요청을 ffmpeg에 못 전해서). 새 시청자도 최대 1초 대기 |
 | 통화 영상 상한 | 상담사·고객 각 **1Mbps** (`maxBitrate`) | [web/call.js](../web/call.js) `MAX_VIDEO_BPS` | 상한일 뿐, 네트워크가 나쁘면 WebRTC가 더 낮춰요 |
 | 자동재생 | 막히면 음소거로 재생 + "🔊 탭해서 소리 켜기" | call.js `playRemote` | 크롬은 터치 전에는 소리 있는 영상을 자동재생하지 않아요 |
 
-### 공유 컨테이너
+### 코브라우징 인스턴스
 
 | 항목 | 값 | 위치 |
 |---|---|---|
-| CPU | **4코어** (`NanoCpus 4e9`). 상한일 뿐 미리 떼어두지 않음. 일꾼(코어) 지정(`CpusetCpus`)은 안 함 | [server/docker.js](../server/docker.js) |
+| CPU | **8코어** (`NanoCpus 8e9`, 이 PC 논리 코어 16개의 절반). 상한일 뿐 미리 떼어두지 않음. 일꾼(코어) 지정(`CpusetCpus`)은 안 함 | [server/docker.js](../server/docker.js) |
 | 메모리 | **2GB**, 공유 메모리 1GB | docker.js |
-| 수명 | 공유 종료 시 자동 삭제 (`AutoRemove`) | docker.js |
+| 대기 개수 | **2개** (`POOL_SIZE` 환경변수). 대기 중 크롬은 빈 화면 | [server/pool.js](../server/pool.js), [server/index.js](../server/index.js) |
+| 헬스체크 | 5초마다 `health`, 2번 연속 무응답이면 교체. 꺼낼 때 한 번 더(2초). 25~35분 지나면 교체. 60초 안에 준비 안 되면 삭제 | pool.js |
+| 수명 | 공유 종료 시 삭제, 재사용 안 함 | [server/rooms.js](../server/rooms.js) |
 | 가상 화면 | Xvfb 2000×2000, 크롬 kiosk 모드 | [browser/chrome.js](../browser/chrome.js) |
-| 크롬 옵션 | 자동화 표시 끔, 고객 폰 UA, 권한 요청 자동 거부, 한국어, 번역·미디어 라우터 끔 | chrome.js |
+| 크롬 옵션 | 자동화 표시 끔, 권한 요청 자동 거부, 한국어, 번역·미디어 라우터 끔 | chrome.js |
 | 렌더링 | GPU 없음: 화면 합성·그리기는 소프트웨어, **WebGL은 SwiftShader**(CPU)로 동작 (`--enable-unsafe-swiftshader`). 평소 페이지 CPU는 그대로(스크롤 20%) | chrome.js |
-| 시작 페이지 | `https://www.google.com` | docker.js `START_URL` |
+| 위치 권한 | 사이트가 위치를 물으면 고객 화면에 허용/차단 창(사이트별·공유별 한 번). 허용하면 고객 기기 위치를 `setGeolocationOverride`로 넣고 그 사이트만 권한 허용, 차단·60초 무응답이면 거부 | browser/natives.js, inject.js, web/cobrowse.js |
+| 고객 브라우저 정보 | 크롬은 고객을 모를 때 떠서, `claim` 때 탭마다 CDP로 적용: UA·플랫폼·Accept-Language (`setUserAgentOverride`), 시간대 (`setTimezoneOverride`), 언어 (`setLocaleOverride`). 크롬 계열 고객은 클라이언트 힌트도 고객 것, Safari 고객은 Safari처럼 힌트 없음(`navigator.userAgentData`도 없음). 실행 옵션 UA는 일반 안드로이드 크롬 | [browser/tabs.js](../browser/tabs.js), chrome.js |
+| 시작 페이지 | `https://www.google.com` (`claim` 받은 뒤 열기) | docker.js `START_URL` |
 
 ### 입력
 
@@ -131,6 +167,7 @@ sequenceDiagram
 | 터치 전송 | 크롬 응답을 기다리지 않고 순서대로 전송 | input.js | 크롬은 다음 프레임(약 17ms) 뒤에 응답해서, 기다리면 터치가 밀려요 |
 | 키보드 열기 | 고객이 입력칸을 탭할 때만 (아이폰은 탭 안에서만 키보드를 열 수 있어요) | [web/input.js](../web/input.js) | |
 | 키보드 닫기 | 새 페이지가 열리면 공유 브라우저가 "포커스 없음"을 보냄. 고객이 키보드를 내리면(화면 높이가 120px 넘게 늘어나면) 숨은 입력칸 포커스 해제 | [browser/inject.js](../browser/inject.js), [web/lib.js](../web/lib.js) `keyboardClosed` | 엔터 후 키보드가 안 내려가던 문제, 스크롤 때 다시 올라오던 문제 |
+| 키·단축키 | 입력칸 밖에서는 모든 키를 누름/뗌 그대로, Ctrl·Shift·Alt·Meta 상태와 함께 전달 (마우스·휠도 같은 상태 전달). 입력칸 안에서는 숨은 입력칸이 처리하고 선택 범위를 양쪽이 맞춤. 공유 페이지에서 Ctrl+C·X로 복사한 글자는 누른 사람의 클립보드로 | [web/input.js](../web/input.js), [browser/input.js](../browser/input.js), [browser/inject.js](../browser/inject.js) | 원격 화면에서 마우스로 고른 범위가 백스페이스로 안 지워지던 문제 |
 | 입력칸 위치 스캔 | 스크롤·변경 후 0.2초 간격 | inject.js | |
 
 ### 제한과 보안
@@ -140,7 +177,7 @@ sequenceDiagram
 | 동시 공유 | 3건 (`maxShares`) |
 | 탭 | 최대 5개 |
 | 재접속 대기 | 30초 |
-| 공유 시작 대기 | 15초 |
+| 공유 시작 대기 | 15초 (대기 인스턴스가 있으면 실측 약 0.4초, 전에는 인스턴스를 새로 띄워 약 3초) |
 | 기기 화면 | 가로·세로 200~2000px, 배율 1~4 |
 | 웹소켓 메시지 | 최대 12MB (파일 첨부 7MB) |
 | Janus | `api_secret` 필수 (공유 브라우저 안의 웹페이지가 Janus를 조작하지 못하게) |
@@ -153,8 +190,9 @@ sequenceDiagram
 | 변경 | 전 | 후 |
 |---|---|---|
 | 화질 방식: 900k 목표 → CRF 28 | 정지 화면 약 690kbps | 약 300kbps (선명도 거의 같음) |
-| 컨테이너 CPU 1 → 2코어 | 로딩 중 한도에 막힌 구간 65/65, 네이버 로딩 4.7초 | 32/61, 2.8초 |
-| 컨테이너 CPU 2 → 4코어 | (측정 안 함) | 페이지 로딩 때 크롬이 더 몰아 쓸 여유. ffmpeg 스레드는 2 그대로 |
+| 인스턴스 CPU 1 → 2코어 | 로딩 중 한도에 막힌 구간 65/65, 네이버 로딩 4.7초 | 32/61, 2.8초 |
+| 인스턴스 CPU 2 → 4코어 | (측정 안 함) | 페이지 로딩 때 크롬이 더 몰아 쓸 여유. ffmpeg 스레드는 2 그대로 |
+| 인스턴스 CPU 4 → 8코어 | (측정 안 함) | 다운로드 많은 페이지에서 크롬이 한도에 막혀 ffmpeg까지 멈추는 것을 줄이려고 |
 | x264 스레드 자동(16) → 2 | ffmpeg 35% | 12~13% |
 | 렌더링 배율 2 → 1 | ffmpeg 13% | 4% (크롬은 그대로 정지 8%, 스크롤 19%) |
 | 터치 응답 대기 제거 | 1초 드래그 끝에서 약 130ms 밀림 | 약 2ms |
@@ -166,23 +204,23 @@ sequenceDiagram
 
 ## 8. 트래픽
 
-- **고객 폰이 받는 양:** 공유화면(정지 약 0.3~1Mbps, 스크롤 최대 약 3Mbps) + 상담사 영상(최대 1Mbps) + 음성
-- **서버(이 PC)가 받는 양:** 공유 브라우저가 인터넷에서 페이지를 받는 양이에요. 네이버에서 스크롤하면 이미지 때문에 초당 수~25Mbps가 측정됐어요. 고객에게 가는 트래픽이 아니에요. 데모에서는 컨테이너가 이 PC에서 돌아서 작업 관리자에 함께 잡혀요.
+- **고객 폰이 받는 양:** 공유화면(정지 약 0.3~1Mbps, 스크롤 최대 약 1.5Mbps + 순간 몰림) + 상담사 영상(최대 1Mbps) + 음성
+- **서버(이 PC)가 받는 양:** 공유 브라우저가 인터넷에서 페이지를 받는 양이에요. 네이버에서 스크롤하면 이미지 때문에 초당 수~25Mbps가 측정됐어요. 고객에게 가는 트래픽이 아니에요. 데모에서는 코브라우징 인스턴스가 이 PC에서 돌아서 작업 관리자에 함께 잡혀요.
 
 ## 9. 알려진 한계
 
-- **공유화면은 네트워크에 맞춰 줄지 않아요.** ffmpeg → Janus 경로에는 혼잡 제어가 없어요. 회선이 3Mbps를 못 받으면 스크롤할 때 화면이 깨지고, 다음 키프레임(최대 2초)에 복구돼요. 같은 회선의 통화 음성에도 영향을 줄 수 있어요. 해결하려면 상한을 낮추거나 화질을 두 벌 보내야 해요(simulcast).
-- **3Mbps 상한을 순간적으로 넘어요.** `bufsize 3000k`라 스크롤 중 1초 평균 최대 3.9Mbps가 측정됐어요.
+- **공유화면은 네트워크에 맞춰 줄지 않아요.** ffmpeg → Janus 경로에는 혼잡 제어가 없어요. 회선이 1.5Mbps를 못 받으면 스크롤할 때 화면이 깨지고, 다음 키프레임(최대 1초)에 복구돼요. 같은 회선의 통화 음성에도 영향을 줄 수 있어요. 해결하려면 상한을 낮추거나 화질을 두 벌 보내야 해요(simulcast).
+- **상한을 순간적으로 넘어요.** 예전 `bufsize 3000k`일 때 스크롤 중 1초 평균 최대 3.9Mbps(상한 3Mbps)가 측정됐어요. 지금(`1500k`/`500k`)은 1초에 최대 약 2Mbps까지로 계산되고, 다시 재지는 않았어요.
 - **구글 CAPTCHA:** 공유할 때마다 쿠키 없는 새 프로필이라 자주 떠요. 봇 탐지 우회는 하지 않아요.
 - **1배 렌더링:** 폰에서 글자가 덜 선명해요.
-- **WebGL은 CPU로 그려요.** 지도·3D처럼 무거운 WebGL 페이지는 CPU를 많이 써요. 페이지가 보낸 셰이더 코드를 샌드박스 없이 실행하므로, `--no-sandbox`와 마찬가지로 컨테이너가 유일한 벽이에요.
-- **TURN 서버가 없어요.** 같은 Wi-Fi가 아닌 환경(LTE ↔ 회사망 등)에서는 통화가 연결되지 않을 수 있어요.
-- **보류한 작은 문제:** textarea 줄바꿈, Backspace 키, 아이폰 터치 ID 겹침, 공유 시작 중 종료하면 Janus 채널이 남을 수 있음, Janus 연결이 끊기면 서버 재시작 필요, 재접속 시 열려 있던 alert 다시 안 뜸, 안드로이드 키보드가 올라오면 공유 영상이 줄어듦.
+- **WebGL은 CPU로 그려요.** 지도·3D처럼 무거운 WebGL 페이지는 CPU를 많이 써요. 페이지가 보낸 셰이더 코드를 샌드박스 없이 실행하므로, `--no-sandbox`와 마찬가지로 코브라우징 인스턴스(컨테이너)가 유일한 벽이에요.
+- **통화도 서버를 거쳐요.** 서버(Janus)가 꺼지거나 재시작하면 통화도 끊겨요. 대신 고객은 서버 주소(UDP 20000-20100)에만 닿으면 되고, 상담사와 고객이 서로 닿을 필요는 없어요. TURN은 여전히 없어서, 고객 쪽 방화벽이 UDP를 막으면 연결되지 않아요.
+- **보류한 작은 문제:** textarea 줄바꿈, Backspace 키, 아이폰 터치 ID 겹침, 공유 시작 중 종료하면 Janus 채널이 남을 수 있음, Janus 연결이 끊기면 Node WAS 서버 재시작 필요, 재접속 시 열려 있던 alert 다시 안 뜸, 안드로이드 키보드가 올라오면 공유 영상이 줄어듦.
 
 ## 10. 확인하는 방법
 
-- **컨테이너 CPU·메모리:** `docker stats`, 또는 공유 컨테이너만 `docker ps --filter label=cobrowse=1`
-- **컨테이너 안 프로세스:** `docker exec <이름> ps -eo pcpu,rss,comm --sort=-pcpu`
+- **인스턴스 CPU·메모리:** `docker stats`, 또는 코브라우징 인스턴스만 `docker ps --filter label=cobrowse=1`
+- **인스턴스 안 프로세스:** `docker exec <이름> ps -eo pcpu,rss,comm --sort=-pcpu`
 - **CPU 한도에 막혔는지:** `docker exec <이름> cat /sys/fs/cgroup/cpu.stat` 의 `nr_throttled`
 - **받는 영상 양:** 상담사 크롬 `chrome://webrtc-internals` → 공유 연결의 `inbound-rtp (video)`
 - **테스트:** `npm --prefix server test`, `npm --prefix web test`, 브라우저 테스트는 README 참고

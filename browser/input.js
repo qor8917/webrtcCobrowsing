@@ -1,15 +1,9 @@
 // Client input (normalized 0–1 coordinates) → CDP Input events on the active tab.
+// KEY_DEFS: KeyboardEvent.code/key -> Windows virtual key code (the same table Puppeteer's keyboard uses)
+import { _keyDefinitions as KEY_DEFS } from 'puppeteer-core/internal/common/USKeyboardLayout.js';
 const PHASE = { start: 'touchStart', move: 'touchMove', end: 'touchEnd', cancel: 'touchCancel' };
 const MOUSE = { down: 'mousePressed', move: 'mouseMoved', up: 'mouseReleased' };
-const KEYS = {
-  Enter: { code: 'Enter', vk: 13, text: '\r' },
-  Tab: { code: 'Tab', vk: 9 },
-  Escape: { code: 'Escape', vk: 27 },
-  ArrowLeft: { code: 'ArrowLeft', vk: 37 },
-  ArrowUp: { code: 'ArrowUp', vk: 38 },
-  ArrowRight: { code: 'ArrowRight', vk: 39 },
-  ArrowDown: { code: 'ArrowDown', vk: 40 },
-};
+const NO_TEXT = 1 | 2 | 4; // Alt, Ctrl, Meta held: a shortcut (Ctrl+A selects all), not typing
 
 // Touches cross Wi-Fi and often arrive in bursts. Chrome derives fling speed from event timing, so a slow drag
 // delivered in a burst looks like a fast swipe and the page jumps. Replay each gesture at the sender's own
@@ -45,20 +39,27 @@ export async function handleInput(cdp, msg, { width, height }) {
     const pressed = msg.phase !== 'up';
     return cdp.send('Input.dispatchMouseEvent', {
       type: MOUSE[msg.phase], x: msg.x * width, y: msg.y * height, button: 'left', buttons: pressed ? 1 : 0, clickCount: msg.clicks ?? 1,
+      modifiers: msg.mods ?? 0,
     });
   }
   if (msg.type === 'wheel') {
-    return cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: msg.x * width, y: msg.y * height, deltaX: 0, deltaY: msg.dy });
+    return cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: msg.x * width, y: msg.y * height, deltaX: 0, deltaY: msg.dy, modifiers: msg.mods ?? 0 });
   }
   if (msg.type === 'text') {
     const expr = `window.__cbSetValue && window.__cbSetValue(${JSON.stringify(msg.value)}, ${msg.selStart}, ${msg.selEnd})`;
     return cdp.send('Runtime.evaluate', { expression: expr });
   }
   if (msg.type === 'key') {
-    const k = KEYS[msg.key];
-    if (!k) return;
-    const base = { key: msg.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk };
-    await cdp.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...base, ...(k.text && { text: k.text, unmodifiedText: k.text }) });
-    return cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+    const d = KEY_DEFS[msg.code] ?? KEY_DEFS[msg.key];
+    if (!d) return; // e.g. 'Unidentified'; IME text arrives as 'text' instead
+    const mods = msg.mods ?? 0;
+    const text = mods & NO_TEXT ? undefined : d.text ?? (msg.key.length === 1 ? msg.key : undefined);
+    const base = { key: msg.key, code: d.code ?? msg.code, windowsVirtualKeyCode: d.keyCode, nativeVirtualKeyCode: d.keyCode, modifiers: mods, location: d.location ?? 0 };
+    const down = () => cdp.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...base, ...(text && { text, unmodifiedText: text }) });
+    const up = () => cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
+    if (msg.phase === 'down') return down();
+    if (msg.phase === 'up') return up();
+    await down();
+    return up();
   }
 }

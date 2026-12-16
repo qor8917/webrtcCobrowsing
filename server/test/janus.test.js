@@ -125,7 +125,8 @@ test('mountpointBody pins h264 settings', () => {
   assert.deepEqual(mountpointBody(5000, 5000), {
     request: 'create', type: 'rtp', id: 5000, description: 'cobrowse-5000', permanent: false,
     media: [{ type: 'video', mid: 'v', port: 5000, pt: 96, codec: 'h264',
-              fmtp: 'profile-level-id=42e028;packetization-mode=1' }],
+              fmtp: 'profile-level-id=42e028;packetization-mode=1' },
+            { type: 'audio', mid: 'a', port: 5002, pt: 111, codec: 'opus', fmtp: 'stereo=1;sprop-stereo=1' }],
   });
 });
 
@@ -137,4 +138,18 @@ test('apiSecret is sent on every request so other containers on the network cann
   await s.attach();
   await waitFor(() => fake.received.slice(start).some(m => m.janus === 'keepalive' && m.apisecret === 'sekret'));
   for (const m of fake.received.slice(start).filter(m => ['create', 'attach'].includes(m.janus))) assert.equal(m.apisecret, 'sekret');
+});
+
+test('events Janus sends on its own (no transaction, e.g. webrtcup) reach that handle\'s listener until detach', async () => {
+  fake.reply = null;
+  const got = [];
+  j.on(333, m => got.push(m.janus));
+  const ws = [...wss.clients][0];
+  ws.send(JSON.stringify({ janus: 'webrtcup', session_id: 111, sender: 333 }));
+  ws.send(JSON.stringify({ janus: 'webrtcup', session_id: 111, sender: 444 })); // another handle: not ours
+  await waitFor(() => got.length === 1);
+  await j.detach(333);
+  ws.send(JSON.stringify({ janus: 'hangup', session_id: 111, sender: 333 }));
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(got, ['webrtcup']);
 });
