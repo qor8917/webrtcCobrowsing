@@ -1,0 +1,109 @@
+# GPU 제로카피 크롬 코브라우징 인스턴스 (`chrome-gpu` 타깃)
+
+## Context
+지금 크롬 모드는 Xvfb + SwiftShader(CPU 렌더) + ffmpeg `x11grab` → `libx264`(CPU 인코딩)이라 합성·캡처·인코딩이 전부 CPU예요.
+안드로이드 모드도 GPU 렌더링까지만 되고 인코딩은 게스트 소프트웨어예요.
+목표는 **크롬 렌더 → 컴포지터 합성 → H.264 인코딩까지 전부 GPU 메모리 안에서** 처리하고, CPU에는 압축된 H.264 바이트만 닿게 하는 세 번째 타깃이에요.
+
+결정된 것 (사용자 답변):
+- 실행 환경: **리눅스 네이티브 + 컨테이너**(이 PC 듀얼부팅 Ubuntu 또는 별도 리눅스 서버, NVIDIA GPU).
+  Windows Home + WSL2에서는 GPU가 D3D12 가상화로만 들어와서, 컴포지터(Mesa d3d12)와 NVENC 사이에 복사 없이 넘길 방법이 없어요(CUDA-GL interop, dmabuf 없음).
+- 공유 범위: **크롬 창 하나만 전체 화면**(키오스크). 데스크톱 환경은 없음.
+
+
+진행 순서 (사용자 결정): **리눅스를 먼저 준비하고, 리눅스에 설치한 Claude Code에서 0단계(스파이크)부터** 진행해요. Windows에서는 코드를 미리 쓰지 않았어요.
+
+## 현재 상황 (2026-12-23)
+- 개발 PC: MSI Bravo 17 D7VF (RTX 4060 Laptop + AMD 내장 GPU), Windows 11 Home에 **Ubuntu 26.04.1 LTS를 듀얼부팅으로 설치할 예정** (설치 파일 파티션과 빈 공간 약 66GB 준비됨).
+- Windows 쪽 코브라우징(안드로이드·크롬 타깃)은 브랜치 `feat/android-emulator`에 커밋돼 있어요.
+- 다음 할 일: 아래 "리눅스 호스트 준비"를 마친 뒤 0단계 스파이크.
+- 리눅스에는 `.env`(HOST_IP, JANUS_SECRET)와 `certs/`가 없어요(git에 안 올림). 새로 만들어야 해요.
+
+## 구조
+세션마다 컨테이너 `cobrowse-browser-gpu` 하나:
+
+```
+크롬 (Wayland 클라이언트, GPU 래스터, EGL/NVIDIA)
+   │ dmabuf (GPU 메모리)
+waylanddisplaysrc  ← 헤드리스 Wayland 컴포지터를 GStreamer 소스로 (games-on-whales/gst-wayland-display, Smithay)
+   │ video/x-raw(memory:CUDAMemory)  — EGL↔CUDA, GPU 안에서만
+valve(공유 전엔 drop) → nvcudah264enc (NVENC, baseline, 1.5Mbps, GOP 1초) → rtph264pay → udpsink → Janus 마운트포인트
+```
+- 입력: 지금처럼 CDP (`browser/input.js` `handleInput`, `browser/tabs.js` `Tabs`) — 화면 방식과 무관해서 그대로 재사용.
+- 소리: 지금처럼 pulseaudio + ffmpeg Opus (`browser/stream.js` `audioArgs`, `startStream`) — CPU 부담 작음.
+- 서버·Janus·웹: 그대로. 웹은 `target !== 'android'`면 크롬 UI라 수정 없음 (`web/cobrowse.js:200`).
+- 대기 풀: 컴포지터와 크롬은 대기 중에도 떠 있고, `valve drop=true`라 인코딩은 안 함 → claim 때 크기·목적지 설정 후 열기.
+
+## 단계
+
+### 0. 스파이크 (리눅스에서, 먼저)
+gst-wayland-display가 실제로 되는지 확인해요. 안 되면 대안으로 바꿔요.
+- 확인: 크롬이 WebGL 페이지를 띄운 상태에서 `GST_DEBUG=*:3,GST_CAPS:4`로 인코더 입력 caps가 `memory:CUDAMemory`인지(중간에 시스템 메모리 없음), `nvidia-smi dmon -s u`의 enc% > 0, 컨테이너 CPU.
+- 확인: 실행 중 크기 바꾸기(capsfilter 변경 → 재협상)에 컴포지터와 크롬이 따라오는지.
+- 대안(위가 안 될 때): sway 헤드리스(`swaymsg output ... mode`로 크기 변경) + xdg-desktop-portal-wlr + `pipewiresrc`(dmabuf) → `glupload` → `cudaupload` → `nvh264enc`. GPU 안에서만 복사, CPU 복사 없음.
+
+### 1. 이미지 — `browser/Dockerfile.gpu` (새 파일)
+- Ubuntu 24.04 이상 기반 (GStreamer 1.24+ + plugins-bad의 nvcodec, python3-gi), Google Chrome, pulseaudio, ffmpeg(소리용), 폰트 — 기존 `browser/Dockerfile`과 같은 구성.
+- gst-wayland-display는 Rust 빌더 스테이지에서 `cargo cinstall`로 빌드해 플러그인만 복사.
+- `COPY . .`로 기존 browser 코드를 그대로 씀.
+
+### 2. 파이프라인 제어 — `browser/gpu/pipeline.py` + `browser/compositor.js` (새 파일)
+- `pipeline.py`: PyGObject로 위 파이프라인을 띄우고, stdin JSON 한 줄씩 받음: `{"size":[w,h]}`(capsfilter 변경), `{"dest":[host,port]}`(udpsink 설정 후 valve 열기). Wayland 소켓이 생기면 stdout에 `ready`.
+- 렌더 노드: `/sys/class/drm/renderD*/device/vendor == 0x10de`인 것 (노트북은 AMD 내장 GPU 노드도 있어서 골라야 함).
+- `compositor.js`: `startCompositor({width,height})` → `{ start({host,port}), resize(w,h), stop() }`. 죽으면 컨테이너 종료(크롬이 Wayland 연결을 잃으므로) — `browser.on('disconnected')`와 같은 방식.
+
+### 3. 크롬 실행 — `browser/chrome.js` `launchChrome`
+- `gpu` 옵션: `--ozone-platform=wayland`, `--enable-gpu-rasterization`, `--ignore-gpu-blocklist`, `--enable-zero-copy`, `WAYLAND_DISPLAY`/`XDG_RUNTIME_DIR` 환경변수. `--enable-unsafe-swiftshader`와 `DISPLAY`는 GPU일 때 뺌.
+
+### 4. 에이전트 — `browser/agent.js`
+- `GPU = env.GPU_PIPELINE === '1'`
+- 시작: GPU면 `startDisplay()` 대신 `startCompositor()`
+- claim: `startStream(ffmpegArgs)` 대신 `comp.start()`
+- `resize`: `stream.restart` 대신 `comp.resize`
+- 나머지(Tabs, natives, 입력, 소리)는 그대로.
+
+### 5. 서버
+- `server/targets.js`:
+  - `'chrome-gpu'` 추가: image `cobrowse-browser-gpu`, `gpu: 'nvidia'`, memory 2GB, cpus 4, shm 1GB, poolSize 2, maxShares 3, 타임아웃은 chrome과 같음.
+  - GeForce NVENC 동시 세션 상한 때문에 maxShares는 작게.
+  - android는 `gpu: ... && 'wsl'`로 종류 표시.
+  - `resolveTarget` 오류 메시지는 TARGETS 키 목록으로.
+- `server/docker.js` `containerSpec`:
+  - `'wsl'`이면 지금과 같아요.
+  - `'nvidia'`이면:
+    - `DeviceRequests [{Count:-1, Capabilities:[['gpu']]}]`
+    - `Env NVIDIA_DRIVER_CAPABILITIES=all`, `GPU_PIPELINE=1`
+    - `Devices`: `/dev/dri` 렌더 노드 (`GPU_RENDER_NODE`, 기본 `/dev/dri/renderD128`)
+- `server/test/docker.test.js`: nvidia 스펙 테스트 추가, wsl 테스트 유지.
+- `docker-compose.yml`: `browser-gpu-image` 프로필 추가, `SHARE_TARGET` 주석에 `chrome-gpu`.
+
+### 6. 문서 — `docs/architecture.md`
+`chrome-gpu` 섹션: 데이터 경로, 호스트 요구사항, 실측값.
+
+## 사용자가 직접 할 일 (리눅스 호스트 준비)
+- Ubuntu 26.04.1 LTS 설치 (이 PC에 듀얼부팅, 설치 파일 준비 완료).
+- NVIDIA 드라이버 560 이상: Wayland 명시적 동기화(explicit sync)는 555+부터라, 그보다 낮으면 크롬 화면이 깨질 수 있어요.
+- `nvidia-drm.modeset=1` 설정.
+- Docker Engine + NVIDIA Container Toolkit 설치.
+- 저장소 clone, `.env`(HOST_IP, JANUS_SECRET), `certs/`.
+- 저는 지금 Windows 쪽에서만 돌기 때문에, 리눅스에서 확인하려면 그쪽에 Claude Code를 설치하거나 이 PC에서 SSH로 접속할 수 있게 해 주셔야 해요.
+- 리눅스에서는 android 타깃의 `'wsl'` GPU 설정이 안 맞으니 `ANDROID_GPU=0`으로 써요 (안드로이드 리눅스 GPU는 이번 범위 밖).
+
+## 검증
+1. 단위 테스트:
+   - `server` npm test: nvidia 스펙.
+   - `browser` npm test:
+     - `compositor.js` 메시지는 가짜 spawn으로 (`stream.test.js` 방식).
+     - `launchChrome` GPU 플래그.
+2. 리눅스에서 `SHARE_TARGET=chrome-gpu docker compose up -d --build server` → 상담사·고객 두 브라우저로 공유.
+   - 영상·소리·입력·탭바가 지금 크롬 모드와 같게 동작.
+   - 고객 폰 회전 시 크기 변경.
+3. 제로카피 확인:
+   - `GST_DEBUG` caps 로그에서 컴포지터→인코더 구간이 `CUDAMemory`.
+   - `nvidia-smi dmon`에서 enc% 확인.
+4. 비교 측정: 같은 스크롤 시나리오에서 `chrome`(CPU) 대 `chrome-gpu`의 컨테이너 CPU(`docker stats`), 키→화면 지연(앞서 쓴 측정 방식).
+
+## 위험
+- gst-wayland-display의 성숙도, 특히 실행 중 크기 변경 → 0단계 스파이크에서 판단하고, 안 되면 sway+pipewire 대안.
+- 노트북 하이브리드 GPU: 렌더 노드를 잘못 고르면 AMD로 렌더 → 0단계에서 vendor로 고정.
+- GeForce NVENC 동시 인코딩 수 제한 → maxShares 3, 대기 인스턴스는 인코딩 안 함.
