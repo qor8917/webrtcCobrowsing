@@ -40,6 +40,8 @@ const RULES = {
   key: [ANY, m => isStr(m.key, 32) && m.key.length > 0 && optStr(m.code, 32) && optMods(m.mods)
     && (m.phase === undefined || m.phase === 'down' || m.phase === 'up')],
   text: [ANY, m => isStr(m.value, 10000) && isInt(m.selStart, 0, 10000) && isInt(m.selEnd, 0, 10000)],
+  // android share: the IME's composing text (Korean) as it changes; end = committed
+  compose: [ANY, m => isStr(m.text, 100) && typeof m.end === 'boolean'],
   tab: [ANY, m => ['new', 'close', 'activate'].includes(m.action) && optStr(m.id, 16)],
   nav: [ANY, m => ['go', 'back', 'forward', 'reload'].includes(m.action) && optStr(m.url, 2048)],
   'dialog-reply': [ANY, m => isStr(m.id, 16) && typeof m.accept === 'boolean' && optStr(m.text, 10000)],
@@ -53,7 +55,7 @@ const RULES = {
     && (!m.ok || (isNum(m.lat, -90, 90) && isNum(m.lng, -180, 180) && isNum(m.acc, 0, 1e7)))],
 };
 
-export const FORWARD_TYPES = new Set(['touch', 'wheel', 'mouse', 'key', 'text', 'tab', 'nav', 'dialog-reply', 'pick-reply', 'file-reply']);
+export const FORWARD_TYPES = new Set(['touch', 'wheel', 'mouse', 'key', 'text', 'compose', 'tab', 'nav', 'dialog-reply', 'pick-reply', 'file-reply']);
 
 export function validateClient(msg, role) {
   if (!isObj(msg) || !Object.hasOwn(RULES, msg.type)) return false;

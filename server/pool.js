@@ -4,12 +4,12 @@
 // Containers are never reused: a share's container is removed when the share ends (rooms.js), not returned here.
 export function createPool({
   docker, makeToken, size = 2, healthMs = 5000, claimTimeoutMs = 2000, startTimeoutMs = 60000,
-  maxAgeMs = 30 * 60 * 1000, random = Math.random,
+  maxAgeMs = 30 * 60 * 1000, random = Math.random, maxContainers = Infinity,
 }) {
   const starting = new Map(); // token -> { since, id } (id is null until Docker answers)
   const idle = [];            // [{ id, conn, since, maxAge, missed, pong }]
   const waiters = [];         // take() calls that found no idle container
-  let timer = null;
+  let timer = null, out = 0; // out: taken and not yet released (counted against maxContainers)
   const send = (conn, msg) => conn.send(JSON.stringify(msg));
   const remove = id => docker.removeContainer(id).catch(e => console.error('pool remove', e.message));
 
@@ -23,7 +23,7 @@ export function createPool({
   }
 
   function refill() {
-    for (let have = idle.length + starting.size; have < size + waiters.length; have++) spawn();
+    for (let have = idle.length + starting.size; have < size + waiters.length && have + out < maxContainers; have++) spawn();
   }
 
   function retire(e, reason) {
@@ -67,9 +67,11 @@ export function createPool({
     async take() {
       while (idle.length) {
         const e = idle.shift();
+        out++; // counted as taken while we ask, so refill doesn't start one past maxContainers
         refill();
         // the last tick may be 5s old: ask once more right before handing it to a customer
         if (await ping(e)) { e.conn.poolEntry = null; return e; }
+        out--;
         retire(e, 'no-claim-reply');
       }
       // shortcut: a waiter whose share was stopped still gets the next container (the caller removes it); fine at demo scale
@@ -84,7 +86,7 @@ export function createPool({
         // jitter so containers started together don't all expire in the same tick
         const e = { id: s.id, conn, since: Date.now(), maxAge: maxAgeMs * (0.85 + random() * 0.3), missed: 0, pong: null };
         const waiter = waiters.shift();
-        if (waiter) return waiter(e);
+        if (waiter) { out++; return waiter(e); }
         conn.poolEntry = e;
         idle.push(e);
         return;
@@ -93,6 +95,9 @@ export function createPool({
       if (!e) return conn.close();
       if (msg.type === 'health-ok') { e.missed = 0; e.pong?.(true); }
     },
+
+    // a taken container was removed (rooms.js): room for a new one under maxContainers
+    release() { out = Math.max(0, out - 1); refill(); },
 
     onClose(conn) {
       if (conn.poolEntry) retire(conn.poolEntry, 'disconnected');

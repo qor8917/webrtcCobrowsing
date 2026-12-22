@@ -31,12 +31,15 @@ export function containerSpec({ token, target }) {
   return {
     Image: t.image,
     Labels: { cobrowse: '1' },
-    Env: [`TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus', 'START_URL=https://www.google.com'],
+    Env: [`TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus', 'START_URL=https://www.google.com',
+      ...(t.gpu ? ['LD_LIBRARY_PATH=/usr/lib/wsl/lib'] : [])],
     HostConfig: {
       NetworkMode: 'cobrowse-net', Memory: t.memoryGiB * GiB, NanoCpus: t.cpus * 1e9, AutoRemove: true,
       ...(t.shmGiB && { ShmSize: t.shmGiB * GiB }),
       // the emulator is unusably slow without hardware virtualization
       ...(t.kvm && { Devices: [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }] }),
+      // Docker Desktop (WSL2) hands the Windows GPU in as /dev/dxg; Mesa's d3d12 driver needs WSL's DirectX libraries
+      ...(t.gpu && { DeviceRequests: [{ Count: -1, Capabilities: [['gpu']] }], Binds: ['/usr/lib/wsl:/usr/lib/wsl:ro'] }),
     },
   };
 }

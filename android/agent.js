@@ -4,7 +4,7 @@ import dns from 'node:dns/promises';
 import { boot, adb, applySize, startScrcpy } from './emulator.js';
 import { createReader, msg } from './scrcpy.js';
 import { createRtp } from './rtp.js';
-import { screenSize, createTouches, mouseToTouch, keyMessages, wheelMessage, paceTouch } from './input.js';
+import { screenSize, createTouches, mouseToTouch, keyMessages, wheelMessage, paceTouch, createTyper } from './input.js';
 
 // A warm-pool container: boot the emulator, report in, answer health checks, and wait for a share to `claim` it
 // with the customer's size and RTP ports. One claim per container; the server removes it afterwards.
@@ -12,8 +12,8 @@ const env = process.env;
 const SCRCPY_PORT = 27183;
 const SCRCPY_OPTIONS = [
   'log_level=info', 'tunnel_forward=false', 'cleanup=true', 'audio_codec=opus',
-  // the chrome share's cap too (browser/stream.js maxrate); a still screen sends almost nothing
-  'video_bit_rate=1500000', 'max_fps=30',
+  // the chrome share's caps too (browser/stream.js maxrate); a still screen sends almost nothing
+  'video_bit_rate=1500000', 'max_fps=15',
   // the video stays portrait even if an app rotates, so touch coordinates keep meaning the same thing
   'capture_orientation=@0',
   // Janus can't pass a viewer's keyframe request on: a keyframe every second while the screen changes
@@ -30,17 +30,19 @@ await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('erro
 const emit = m => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
 ws.on('close', () => process.exit(0));
 
-let size = null, control = null;
+let size = null, control = null, capturing = false;
 const sendControl = b => control?.write(b);
 const touches = createTouches(sendControl);
 let touchChain = Promise.resolve();
+const typer = createTyper(sendControl);
 // paced one after another so a paced event isn't overtaken by a later one
 const touch = m => { touchChain = touchChain.then(() => paceTouch(m)).then(() => touches(m, size)).catch(e => console.error('touch', e.message)); };
 
 // Every request is followed by a reset, at most one per 500ms (a reset restarts the encoder)
 let lastReset = 0, resetTimer = null;
 function keyframe() {
-  if (resetTimer) return;
+  // scrcpy 3.1 crashes on a reset before its capture has started; the first frame is a keyframe anyway
+  if (resetTimer || !capturing) return;
   resetTimer = setTimeout(() => { resetTimer = null; lastReset = Date.now(); sendControl(msg.resetVideo()); },
     Math.max(0, lastReset + 500 - Date.now()));
 }
@@ -63,7 +65,7 @@ async function startShare(m) {
   const audio = createRtp({ pt: 111, clock: 48000, send: out(m.audioPort) });
   const s = await startScrcpy(SCRCPY_PORT, SCRCPY_OPTIONS);
   s.proc.on('exit', () => process.exit(1));
-  s.video.on('data', createReader({ headerBytes: 12, onPacket: p => video.h264(p),
+  s.video.on('data', createReader({ headerBytes: 12, onPacket: p => { capturing = true; video.h264(p); },
     onHeader: h => console.log('video', h.subarray(0, 4).toString(), `${h.readUInt32BE(4)}x${h.readUInt32BE(8)}`) }));
   // codec id 0: Android could not capture audio, video goes on alone
   s.audio.on('data', createReader({ headerBytes: 4, onPacket: p => audio.opus(p),
@@ -82,7 +84,8 @@ const shareRoutes = {
   touch,
   mouse: m => touch(mouseToTouch(m)),
   wheel: m => sendControl(wheelMessage(m, size)),
-  key: m => keyMessages(m).forEach(sendControl),
+  key: m => typer.key(keyMessages(m)),
+  compose: m => typer.compose(m),
   // tab, nav, text, dialog/pick/file/geo replies are chrome-only: ignored
 };
 

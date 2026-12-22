@@ -134,7 +134,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, target, graceMs =
       const box = await pool.take();
       share.containerId = box.id;
       // stopped while we waited for a container: stopShare could not remove it yet
-      if (share.stopped) return await safe('remove late container', () => docker.removeContainer(box.id));
+      if (share.stopped) { await safe('remove late container', () => docker.removeContainer(box.id)); return pool.release(); }
       share.agentConn = box.conn;
       box.conn.share = share;
       box.conn.room = room;
@@ -149,6 +149,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, target, graceMs =
   async function stopShare(room, share, errorReason) {
     if (share.stopped) return;
     share.stopped = true;
+    console.log('share stop', errorReason ?? 'stopped', share.containerId?.slice(0, 12) ?? '-');
     clearTimeout(share.timer);
     if (room.share === share) {
       room.share = null;
@@ -157,7 +158,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, target, graceMs =
     if (share.agentConn) share.agentConn.share = null;
     for (const h of Object.values(share.handles)) await safe('detach', () => janus.detach(h));
     await safe('destroy mountpoint', () => janus.message(ctrlHandle, { request: 'destroy', id: share.port, permanent: false }));
-    if (share.containerId) await safe('remove container', () => docker.removeContainer(share.containerId));
+    if (share.containerId) { await safe('remove container', () => docker.removeContainer(share.containerId)); pool.release(); }
     usedPorts.delete(share.port);
     activeShares--;
   }

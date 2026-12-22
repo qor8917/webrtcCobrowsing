@@ -62,6 +62,10 @@ test('key shapes and text cap', () => {
   assert.equal(validateClient({ type: 'wheel', x: 0.5, y: 0.5, dy: 100, mods: 1.5 }, 'agent'), false);
   assert.equal(validateClient({ type: 'text', value: '보험', selStart: 2, selEnd: 2 }, 'customer'), true);
   assert.equal(validateClient({ type: 'text', value: 'x'.repeat(10001), selStart: 0, selEnd: 0 }, 'customer'), false);
+  assert.equal(validateClient({ type: 'compose', text: '안', end: false }, 'agent'), true);
+  assert.equal(validateClient({ type: 'compose', text: '', end: true }, 'customer'), true);
+  assert.equal(validateClient({ type: 'compose', text: 'x'.repeat(101), end: true }, 'agent'), false);
+  assert.equal(validateClient({ type: 'compose', text: '안' }, 'agent'), false);
 });
 test('share signaling shapes', () => {
   assert.equal(validateClient({ type: 'share-answer', jsep: { type: 'answer', sdp: 'v=0' } }, 'customer'), true);
@@ -105,7 +109,7 @@ test('unknown types and garbage rejected', () => {
 });
 test('FORWARD_TYPES', () => {
   assert.deepEqual([...FORWARD_TYPES].sort(),
-    ['dialog-reply', 'file-reply', 'key', 'mouse', 'nav', 'pick-reply', 'tab', 'text', 'touch', 'wheel']);
+    ['compose', 'dialog-reply', 'file-reply', 'key', 'mouse', 'nav', 'pick-reply', 'tab', 'text', 'touch', 'wheel']);
 });
 
 test('mouse: a PC pointer as a real mouse (selects text), normalized point, 1-3 clicks', () => {

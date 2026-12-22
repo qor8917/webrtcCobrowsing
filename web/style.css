@@ -56,6 +56,9 @@ button:disabled { background: #555; cursor: default; }
 .agent .cb-android .cb-screen { height: 100%; }
 .cb-ime { position: absolute; left: 0; top: 40%; width: 80%; height: 40px; opacity: 0; font-size: 16px; caret-color: transparent;
   pointer-events: none; border: 0; padding: 0; z-index: 1; }
+/* android share: the syllable being composed (it reaches the phone only once committed) */
+.cb-android .cb-ime:focus:not(:placeholder-shown) { opacity: 1; top: auto; bottom: 12px; left: 12px; width: 6em; height: 36px;
+  padding: 0 8px; background: #fff; color: #111; border: 2px solid #2d6cdf; border-radius: 6px; font-size: 20px; z-index: 4; }
 .cb .cb-kbd { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 5; background: #2d6cdf; color: #fff;
   font-size: 15px; padding: 10px 16px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
 .cb-sheet { position: absolute; inset: 0; z-index: 35; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }

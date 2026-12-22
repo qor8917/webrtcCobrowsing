@@ -49,3 +49,8 @@ test('key, text, scroll and reset messages', () => {
   assert.deepEqual([...msg.scroll({ x: 0, y: 0, w: 8, h: 8, hscroll: 0, vscroll: -0.5 }).subarray(15, 17)], [0xc0, 0x00]);
   assert.deepEqual([...msg.resetVideo()], [17]);
 });
+
+test('setClipboard: utf-8 text, paste flag, no ack (sequence 0)', () => {
+  assert.deepEqual([...msg.setClipboard('안', true)], [9, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3, 0xec, 0x95, 0x88]);
+  assert.equal(msg.setClipboard('a', false)[9], 0);
+});

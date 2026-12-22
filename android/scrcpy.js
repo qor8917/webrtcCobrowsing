@@ -59,6 +59,14 @@ export const msg = {
     b.writeInt16BE(i16fp(hscroll), 13); b.writeInt16BE(i16fp(vscroll), 15);
     return b;
   },
+  // sets the device clipboard and, with paste, presses PASTE: how text no key map can type (Korean) gets in.
+  // sequence 0: no ack wanted
+  setClipboard(str, paste) {
+    const t = Buffer.from(str, 'utf8');
+    const b = Buffer.alloc(14);
+    b[0] = 9; b[9] = paste ? 1 : 0; b.writeUInt32BE(t.length, 10);
+    return Buffer.concat([b, t]);
+  },
   // restart the encoder: the next frame is a key frame, even on a screen that isn't changing
   resetVideo: () => Buffer.from([17]),
 };

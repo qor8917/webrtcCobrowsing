@@ -1,18 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { screenSize, createTouches, mouseToTouch, keyMessages, wheelMessage } from '../input.js';
+import { screenSize, createTouches, mouseToTouch, keyMessages, wheelMessage, createTyper } from '../input.js';
+import { msg as scrcpyMsg, ACTION as A } from '../scrcpy.js';
 
 // decode the fields of a scrcpy touch message the tests care about
 const touch = b => ({ action: b[1], id: Number(b.readBigInt64BE(2)), x: b.readInt32BE(10), y: b.readInt32BE(14), pressure: b.readUInt16BE(22) });
 const SIZE = { width: 584, height: 1264 };
 
-test('screenSize: 1.5x a phone, density keeps dp = CSS px, capped for big windows', () => {
-  assert.deepEqual(screenSize(390, 844), { width: 584, height: 1264, density: 240 });
+test('screenSize: 1x a phone, density keeps dp = CSS px, capped to the 720x1600 panel', () => {
+  assert.deepEqual(screenSize(390, 844), { width: 392, height: 848, density: 160 });
   const pc = screenSize(1600, 900);
-  assert.ok(pc.width <= 2400 && pc.height <= 1080 && pc.width % 8 === 0 && pc.height % 8 === 0);
-  assert.equal(pc.density, Math.round(160 * 1.2));
+  assert.deepEqual(pc, { width: 1280, height: 720, density: 128 });
   const tall = screenSize(400, 2000);
-  assert.ok(tall.height <= 2400);
+  assert.ok(tall.height <= 1600);
 });
 
 test('touches: new fingers go down, kept ones move, gone ones go up', () => {
@@ -78,4 +78,31 @@ test('wheel: down (dy>0) scrolls content up (negative vscroll), clamped to one s
   assert.equal(wheelMessage({ x: 0, y: 0, dy: -50 }, SIZE).readInt16BE(15), 16384);
   // fractional deltas (Windows display scaling) just under one notch must not overflow the 16-bit field
   assert.equal(wheelMessage({ x: 0, y: 0, dy: -99.99999237060547 }, SIZE).readInt16BE(15), 32767);
+});
+
+const paste = t => scrcpyMsg.setClipboard(t, true);
+
+test('typer: only committed IME text is typed (composing text shows on the sender\'s page)', async () => {
+  const sent = []; const t = createTyper(b => sent.push(b), 0);
+  t.compose({ text: '하', end: false }); t.compose({ text: '한', end: false }); await t.idle();
+  assert.deepEqual(sent, []);
+  t.compose({ text: '한', end: true }); await t.idle();
+  assert.deepEqual(sent, [paste('한')]);
+});
+
+test('typer: commits that arrive while waiting go out as one paste', async () => {
+  const sent = []; const t = createTyper(b => sent.push(b), 30);
+  t.compose({ text: '가', end: true }); await t.idle();
+  t.compose({ text: '나', end: true }); t.compose({ text: '다', end: true }); await t.idle();
+  assert.deepEqual(sent, [paste('가'), paste('나다')]);
+});
+
+test('typer: everything after a paste waits (the app may handle it out of order), and keeps its order', async () => {
+  const sent = [], at = [], t0 = Date.now();
+  const t = createTyper(b => { sent.push(b); at.push(Date.now() - t0); }, 60);
+  t.key([Buffer.from('a')]); t.compose({ text: '가', end: true }); t.key([Buffer.from('k')]); t.compose({ text: '나', end: true });
+  await t.idle();
+  assert.deepEqual(sent, [Buffer.from('a'), paste('가'), Buffer.from('k'), paste('나')]);
+  assert.ok(at[0] < 30, 'a key with no paste before it waits for nothing');
+  assert.ok(at[2] - at[1] >= 55, `key ${at[2] - at[1]}ms after the paste`);
 });

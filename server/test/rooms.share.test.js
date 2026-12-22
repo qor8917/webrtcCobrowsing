@@ -39,7 +39,8 @@ function fakePool() {
       if (!this.hold) return Promise.resolve(box);
       return new Promise(r => this.pending.push(() => r(box)));
     },
-    msgs: [], closes: [],
+    msgs: [], closes: [], released: 0,
+    release() { this.released++; },
     onMessage(conn, m) { this.msgs.push(m); },
     onClose(conn) { this.closes.push(conn); },
   };
@@ -123,6 +124,7 @@ test('share stopped while waiting for a container -> that container is removed, 
   await rooms.onClientMessage(a, { type: 'share-stop' });
   pool.pending[0](); await starting;
   assert.deepEqual(docker.removed, ['c1']);
+  assert.equal(pool.released, 1);
   assert.deepEqual(pool.boxes[0].conn.sent, []);
 });
 
@@ -187,6 +189,7 @@ test('share-stop cleans up and frees the port', async () => {
   assert.equal(janus.calls.filter(x => x[0] === 'detach').length, 2);
   assert.ok(janus.calls.some(([, , b]) => b?.request === 'destroy' && b.id === 5000));
   assert.deepEqual(docker.removed, ['c1']);
+  assert.equal(pool.released, 1);
   await rooms.onClientMessage(a, { type: 'share-start' });
   assert.equal(pool.boxes.at(-1).conn.sent[0].rtpPort, 5000);
 });

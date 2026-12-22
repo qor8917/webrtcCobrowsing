@@ -1,8 +1,11 @@
 import { spawn, execFile } from 'node:child_process';
+import fs from 'node:fs';
 import net from 'node:net';
 
 const JAR = '/data/local/tmp/scrcpy-server.jar';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const BLOAT = ['apps.youtube.music', 'apps.photos', 'apps.messaging', 'gm', 'apps.wellbeing',
+  'googlequicksearchbox', 'as', 'apps.maps', 'calendar', 'apps.docs'].map(p => `com.google.android.${p}`);
 
 export const adb = (...args) => new Promise((resolve, reject) => {
   execFile('adb', args, { timeout: 5000 }, (e, out) => (e ? reject(e) : resolve(out.trim())));
@@ -11,8 +14,16 @@ export const adb = (...args) => new Promise((resolve, reject) => {
 // Boot the AVD baked into the image (Dockerfile) and set it up while it waits in the pool, so a claim only
 // has to size the screen and start scrcpy.
 export async function boot({ timeoutMs = 150000 } = {}) {
+  // With the Windows GPU handed in (/dev/dxg, server/docker.js) the emulator draws through Mesa's d3d12 driver; its
+  // renderer needs an X display even with -no-window. Without it, software rendering (SwiftShader) on the CPU.
+  const gpu = fs.existsSync('/dev/dxg');
+  if (gpu) {
+    spawn('Xvfb', [':1', '-screen', '0', '1280x1024x24', '-nolisten', 'tcp'], { stdio: 'ignore' });
+    for (let i = 0; i < 50 && !fs.existsSync('/tmp/.X11-unix/X1'); i++) await sleep(100);
+  }
   const emu = spawn('emulator', ['-avd', 'a', '-no-window', '-no-boot-anim', '-no-snapshot', '-no-metrics',
-    '-gpu', 'swiftshader_indirect', '-accel', 'on'], { stdio: 'ignore' });
+    '-gpu', gpu ? 'host' : 'swiftshader_indirect', '-accel', 'on'], { stdio: 'ignore', env: { ...process.env, ...(gpu && { DISPLAY: ':1' }) } });
+  console.log('emulator gpu', gpu ? 'host (d3d12)' : 'swiftshader');
   const end = Date.now() + timeoutMs;
   while ((await adb('shell', 'getprop', 'sys.boot_completed').catch(() => '')) !== '1') {
     if (Date.now() > end || emu.exitCode !== null) throw new Error('emulator did not boot');
@@ -25,6 +36,8 @@ export async function boot({ timeoutMs = 150000 } = {}) {
     'settings put system screen_off_timeout 2147483647',
     'settings put system accelerometer_rotation 0',
   ]) await adb('shell', ...cmd.split(' '));
+  // these apps fill the 2GB guest and make it swap: measured 13 -> 22 fps while scrolling a share
+  for (const app of BLOAT) await adb('shell', 'pm', 'disable-user', '--user', '0', app).catch(() => {}); // missing app: fine
   await adb('push', '/scrcpy-server.jar', JAR);
   return emu;
 }

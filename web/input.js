@@ -10,10 +10,16 @@ export function initInput({ send, overlay, role }) {
   const screen = overlay.parentElement;
   const rect = () => overlay.getBoundingClientRect();
   let editables = [], composing = false, pendingEnter = false, lastLocalInput = 0;
+  // An android share has no field to mirror: keys go out one by one, and the IME (Korean) composes in the hidden
+  // input, focused on every mouse click. It shows the syllable being composed (CSS); each commit goes out as `compose`
+  // (android/input.js createTyper)
+  const android = () => !!overlay.closest('.cb-android');
+  const imeKey = e => e.isComposing || e.keyCode === 229; // 229: the key starts or feeds an IME composition
 
   const hidden = Object.assign(document.createElement('input'), { className: 'cb-ime', autocomplete: 'off', spellcheck: false });
   hidden.setAttribute('autocapitalize', 'off');
   hidden.setAttribute('autocorrect', 'off');
+  hidden.placeholder = ' '; // :placeholder-shown = nothing being composed (android preview, CSS)
   const kbdBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'cb-kbd hidden', textContent: '⌨ 키보드 열기' });
   screen.append(hidden, kbdBtn);
 
@@ -35,25 +41,34 @@ export function initInput({ send, overlay, role }) {
     type: 'text', value: hidden.value,
     selStart: hidden.selectionStart ?? hidden.value.length, selEnd: hidden.selectionEnd ?? hidden.value.length,
   });
-  hidden.addEventListener('input', () => { lastLocalInput = Date.now(); sendText(); });
+  hidden.addEventListener('input', e => {
+    lastLocalInput = Date.now();
+    if (!android()) return sendText();
+    // keys are sent on keydown (default prevented), so text arriving here came from the IME itself (a space that commits)
+    if (e.inputType === 'insertText' && !e.isComposing && e.data) send({ type: 'compose', text: e.data.slice(0, 100), end: true });
+  });
   // a selection made here (Ctrl+A, Shift+arrows, double-click) shows on the shared page too
-  hidden.addEventListener('select', () => { lastLocalInput = Date.now(); sendText(); });
+  hidden.addEventListener('select', () => { lastLocalInput = Date.now(); if (!android()) sendText(); });
   hidden.addEventListener('compositionstart', () => { composing = true; });
-  hidden.addEventListener('compositionend', () => {
+  hidden.addEventListener('compositionend', e => {
     composing = false;
-    sendText();
+    if (android()) {
+      send({ type: 'compose', text: e.data.slice(0, 100), end: true });
+      setTimeout(() => { if (!composing) hidden.value = ''; }); // nothing to mirror; keep it from growing
+    } else sendText();
     // desktop IMEs swallow the Enter that commits the composition; replay it once the text is in
     if (pendingEnter) { pendingEnter = false; send({ type: 'key', key: 'Enter' }); }
   });
   hidden.addEventListener('keydown', e => {
-    if (!KEYS.has(e.key)) return;
     if (e.isComposing) { if (e.key === 'Enter') pendingEnter = true; return; }
+    if (!KEYS.has(e.key) || android()) return; // android: pageKey below sends every key
     if (e.key === 'Enter' || e.key === 'Tab') e.preventDefault();
     send({ type: 'key', key: e.key, code: e.code, mods: keyMods(e) });
   });
   // with no field focused, keys (and shortcuts: Ctrl+A, Ctrl+C, Space, PageDown…) drive the shared page as they would locally
   const pageKey = phase => e => {
-    if (!overlay.getClientRects().length || ownsKeys(document.activeElement) || e.isComposing) return;
+    if (!overlay.getClientRects().length || imeKey(e)) return;
+    if (ownsKeys(document.activeElement) && !(document.activeElement === hidden && android())) return;
     e.preventDefault();
     send({ type: 'key', phase, key: e.key, code: e.code, mods: keyMods(e) });
   };
@@ -95,6 +110,7 @@ export function initInput({ send, overlay, role }) {
   const up = e => {
     if (!down) return;
     const click = !down.moved && Date.now() - down.t < 500 ? down : null;
+    if (down.path === 'mouse' && android() && document.activeElement !== hidden) { hidden.value = ''; hidden.focus({ preventScroll: true }); }
     if (down.path === 'mouse') send({ type: 'mouse', phase: 'up', ...at(e), clicks: lastDown.n, mods: keyMods(e) });
     else send({ type: 'touch', phase: e.type === 'pointercancel' ? 'cancel' : 'end', points: [], t: e.timeStamp });
     down = null;

@@ -2,10 +2,10 @@
 import { msg, ACTION } from './scrcpy.js';
 
 // The emulator screen for a customer of w x h CSS px: s x that size with density 160 * s, so Android's dp size
-// equals the customer's CSS size. 1.5x is sharper than the chrome share's 1x and far cheaper than the phone's
-// real 3x; the cap is what the software encoder handled in the spike. Multiples of 8 for the encoder.
+// equals the customer's CSS size. 1x like the chrome share, never past the AVD's 720x1600 panel (Dockerfile):
+// the emulator renders the whole panel in software, so a bigger one costs CPU on every frame. Multiples of 8 for the encoder.
 export function screenSize(w, h) {
-  const s = Math.min(1.5, 1080 / Math.min(w, h), 2400 / Math.max(w, h));
+  const s = Math.min(1, 720 / Math.min(w, h), 1600 / Math.max(w, h));
   const r8 = v => Math.max(8, Math.round(v * s / 8) * 8);
   return { width: r8(w), height: r8(h), density: Math.round(160 * s) };
 }
@@ -61,6 +61,33 @@ export function keyMessages(m) {
   if (keycode === undefined || m.phase === 'up') return []; // an up whose down never went out as a keycode
   if (m.phase === 'down') { held.set(id, keycode); return [msg.key({ action: ACTION.DOWN, keycode, metastate })]; }
   return [ACTION.DOWN, ACTION.UP].map(action => msg.key({ action, keycode, metastate }));
+}
+
+// Keyboard output, in order: keys as they come, committed IME text (web/input.js `compose`, Korean) by paste: no key map
+// types Hangul. The syllable still being composed shows only on the sender's page (replacing it here with Backspace +
+// paste came out wrong: the app pastes on its own time, so a Backspace sent after a paste could land before it).
+// So nothing goes out until `gapMs` after a paste, and commits that come meanwhile go in one paste. Measured on an
+// idle emulator: pastes 60ms apart pasted the wrong text, 120ms apart were right.
+// shortcut: a fixed wait, not a real "pasted" signal; a much heavier load could still reorder.
+export function createTyper(send, gapMs = 250) {
+  let lastPaste = -Infinity, pending = null, chain = Promise.resolve();
+  const settle = async () => { const wait = lastPaste + gapMs - Date.now(); if (wait > 0) await new Promise(r => setTimeout(r, wait)); };
+  return {
+    compose({ text, end }) {
+      if (!end || !text) return;
+      if (pending) { pending.text += text; return; }
+      const p = pending = { text };
+      chain = chain.then(async () => {
+        await settle();
+        if (pending === p) pending = null; // commits that came during the wait are in p
+        send(msg.setClipboard(p.text, true));
+        lastPaste = Date.now();
+      });
+    },
+    // a key closes the pending paste: text committed after it must not go before it
+    key(bufs) { pending = null; chain = chain.then(async () => { await settle(); bufs.forEach(send); }); },
+    idle: () => chain,
+  };
 }
 
 // one wheel notch (~100px in browsers) = one Android scroll step; positive vscroll scrolls up

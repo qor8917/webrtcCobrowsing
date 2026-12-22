@@ -30,7 +30,7 @@ console.log('janus session', janus.sessionId);
 const docker = createDocker({ target: TARGET });
 await docker.removeAllBrowsers().catch(e => console.error('cleanup', e.message));
 const pool = createPool({ docker, makeToken: () => randomBytes(16).toString('hex'), size: Number(process.env.POOL_SIZE ?? T.poolSize),
-  startTimeoutMs: T.startTimeoutMs, maxAgeMs: T.maxAgeMs });
+  startTimeoutMs: T.startTimeoutMs, maxAgeMs: T.maxAgeMs, maxContainers: T.maxContainers });
 const rooms = createRooms({ janus, ctrlHandle: await janus.attach(), docker, pool, target: TARGET,
   shareTimeoutMs: T.shareTimeoutMs, maxShares: T.maxShares });
 

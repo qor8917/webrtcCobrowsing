@@ -3,9 +3,14 @@
 const MIN = 60 * 1000;
 export const TARGETS = {
   android: {
-    image: 'cobrowse-android', memoryGiB: 4, cpus: 4, kvm: true,
-    // 1 warm + 2 shares = 3 emulators x 4GB (measured ~3.1GB in use): leaves room for Janus and the server in a 15GB WSL2 VM
-    poolSize: 1, maxShares: 2,
+    // The emulator uses every cpu it gets while the screen moves; under the quota it stalls (throttled 99% of periods
+    // on 3-6 cpus, 2% on 8). 720x1600 panel (android/Dockerfile) at 30 fps: measured 30 fps on 4 cpus.
+    image: 'cobrowse-android', memoryGiB: 4, cpus: 8, kvm: true,
+    // the emulator draws with the GPU (android/emulator.js): scrolling took 2.5 cores instead of 3.8 at the same 30 fps.
+    // ANDROID_GPU=0 on a Docker without WSL GPU support (container create fails there otherwise)
+    gpu: process.env.ANDROID_GPU !== '0',
+    // one emulator at a time: the warm one is replaced only after its share ends
+    poolSize: 1, maxShares: 1, maxContainers: 1,
     // ~33s boot; with no warm one left, share-start waits for a fresh boot instead of failing
     startTimeoutMs: 3 * MIN, shareTimeoutMs: 2 * MIN,
     // a reboot costs 30s+ of CPU and an empty pool meanwhile; an idle emulator doesn't grow like Chrome does
