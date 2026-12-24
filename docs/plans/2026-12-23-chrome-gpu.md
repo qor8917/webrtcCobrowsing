@@ -13,10 +13,10 @@
 
 진행 순서 (사용자 결정): **리눅스를 먼저 준비하고, 리눅스에 설치한 Claude Code에서 0단계(스파이크)부터** 진행해요. Windows에서는 코드를 미리 쓰지 않았어요.
 
-## 현재 상황 (2026-12-23)
-- 개발 PC: MSI Bravo 17 D7VF (RTX 4060 Laptop + AMD 내장 GPU), Windows 11 Home에 **Ubuntu 26.04.1 LTS를 듀얼부팅으로 설치할 예정** (설치 파일 파티션과 빈 공간 약 66GB 준비됨).
+## 현재 상황 (2026-12-24)
+- 개발 PC: MSI Bravo 17 D7VF (RTX 4060 Laptop + AMD 내장 GPU), Windows 11 Home에 **Ubuntu 26.04.1 LTS 듀얼부팅 설치 완료**. NVIDIA 드라이버 620.73.04, `nvidia-drm.modeset=Y`, Docker 29.10.2, NVIDIA Container Toolkit 1.20.3.
 - Windows 쪽 코브라우징(안드로이드·크롬 타깃)은 브랜치 `feat/android-emulator`에 커밋돼 있어요.
-- 다음 할 일: 아래 "리눅스 호스트 준비"를 마친 뒤 0단계 스파이크.
+- 0단계 스파이크 통과 (아래 결과), 1단계 이미지 작성. 다음 할 일: 2단계 파이프라인 제어.
 - 리눅스에는 `.env`(HOST_IP, JANUS_SECRET)와 `certs/`가 없어요(git에 안 올림). 새로 만들어야 해요.
 
 ## 구조
@@ -27,7 +27,7 @@
    │ dmabuf (GPU 메모리)
 waylanddisplaysrc  ← 헤드리스 Wayland 컴포지터를 GStreamer 소스로 (games-on-whales/gst-wayland-display, Smithay)
    │ video/x-raw(memory:CUDAMemory)  — EGL↔CUDA, GPU 안에서만
-valve(공유 전엔 drop) → nvcudah264enc (NVENC, baseline, 1.5Mbps, GOP 1초) → rtph264pay → udpsink → Janus 마운트포인트
+valve(공유 전엔 drop) → nvh264enc (NVENC, CUDA 모드, baseline, 1.5Mbps, GOP 1초) → rtph264pay → udpsink → Janus 마운트포인트
 ```
 - 입력: 지금처럼 CDP (`browser/input.js` `handleInput`, `browser/tabs.js` `Tabs`) — 화면 방식과 무관해서 그대로 재사용.
 - 소리: 지금처럼 pulseaudio + ffmpeg Opus (`browser/stream.js` `audioArgs`, `startStream`) — CPU 부담 작음.
@@ -36,15 +36,25 @@ valve(공유 전엔 drop) → nvcudah264enc (NVENC, baseline, 1.5Mbps, GOP 1초)
 
 ## 단계
 
-### 0. 스파이크 (리눅스에서, 먼저)
+### 0. 스파이크 (리눅스에서, 먼저) — 통과 (2026-12-24)
 gst-wayland-display가 실제로 되는지 확인해요. 안 되면 대안으로 바꿔요.
 - 확인: 크롬이 WebGL 페이지를 띄운 상태에서 `GST_DEBUG=*:3,GST_CAPS:4`로 인코더 입력 caps가 `memory:CUDAMemory`인지(중간에 시스템 메모리 없음), `nvidia-smi dmon -s u`의 enc% > 0, 컨테이너 CPU.
 - 확인: 실행 중 크기 바꾸기(capsfilter 변경 → 재협상)에 컴포지터와 크롬이 따라오는지.
 - 대안(위가 안 될 때): sway 헤드리스(`swaymsg output ... mode`로 크기 변경) + xdg-desktop-portal-wlr + `pipewiresrc`(dmabuf) → `glupload` → `cudaupload` → `nvh264enc`. GPU 안에서만 복사, CPU 복사 없음.
 
-### 1. 이미지 — `browser/Dockerfile.gpu` (새 파일)
-- Ubuntu 24.04 이상 기반 (GStreamer 1.24+ + plugins-bad의 nvcodec, python3-gi), Google Chrome, pulseaudio, ffmpeg(소리용), 폰트 — 기존 `browser/Dockerfile`과 같은 구성.
-- gst-wayland-display는 Rust 빌더 스테이지에서 `cargo cinstall`로 빌드해 플러그인만 복사.
+**결과** (RTX 4060 Laptop, 드라이버 620.73.04, Chrome 159, GStreamer 1.28.2, gst-wayland-display `bad0b4d`, WebGL 애니메이션 24fps). gst-wayland-display로 가고, sway 대안은 쓰지 않아요.
+- 크롬 → 컴포지터: `wl_surface.attach` 822번 중 820번이 dmabuf, 명시적 동기화(`linux-drm-syncobj-v1`) 동작.
+- 컴포지터 → 인코더: 인코더 입력 caps가 `video/x-raw(memory:CUDAMemory), format=BGRA`, 사이에 변환 요소 없음. 소스에 `CuMemcpy2DAsync`가 있어 GPU 메모리 안에서 복사가 있는 것으로 보여요(CPU는 안 거침).
+- NVENC: valve 닫힘 0%, 열림 1~4%. 출력 24fps, 약 1.5~1.6Mbps, Constrained Baseline.
+- 컨테이너 CPU: 코어 1개의 19~46% (크롬을 막 띄운 초반이 높고 이후 약 20%).
+- 크기 변경: capsfilter의 caps만 바꾸면 페이지가 27~50ms 만에 따라옴 (1280×720 → 720×1280 → 1920×1080).
+- valve가 닫혀 있어도 크롬은 계속 그려요: 애니메이션 페이지로 CPU 약 30%. 대기 인스턴스는 빈 페이지라 이보다 낮을 텐데 아직 안 쟀어요.
+- 제약: `--force-device-scale-factor=2`면 화면이 왼쪽 위 1/4에만 나와요(컴포지터 출력 배율이 1). 지금은 `agent.js`의 `DPR = 1`이라 괜찮아요.
+- 아직 안 잰 것: 기존 CPU 방식과의 비교, 화면 지연, 소리·입력, Janus 연결.
+
+### 1. 이미지 — `browser/Dockerfile.gpu` (새 파일) — 완료 (2026-12-24)
+- Ubuntu 26.04 기반 (플러그인에 GStreamer 1.28+와 libwayland 1.23+가 필요한데 24.04에는 없음; plugins-bad의 nvcodec, python3-gi), Google Chrome, pulseaudio, ffmpeg(소리용), 폰트 — 기존 `browser/Dockerfile`과 같은 구성.
+- gst-wayland-display는 Rust 빌더 스테이지에서 `cargo build --release --features cuda`로 빌드해 `.so`만 복사 (커밋 고정, `cargo-c` 불필요).
 - `COPY . .`로 기존 browser 코드를 그대로 씀.
 
 ### 2. 파이프라인 제어 — `browser/gpu/pipeline.py` + `browser/compositor.js` (새 파일)
@@ -73,7 +83,7 @@ gst-wayland-display가 실제로 되는지 확인해요. 안 되면 대안으로
   - `'nvidia'`이면:
     - `DeviceRequests [{Count:-1, Capabilities:[['gpu']]}]`
     - `Env NVIDIA_DRIVER_CAPABILITIES=all`, `GPU_PIPELINE=1`
-    - `Devices`: `/dev/dri` 렌더 노드 (`GPU_RENDER_NODE`, 기본 `/dev/dri/renderD128`)
+    - `Devices`: `/dev/dri` 렌더 노드 (`GPU_RENDER_NODE`, 기본값 없이 vendor `0x10de`로 찾은 값을 넣음: 이 PC는 `renderD129`가 NVIDIA, `renderD128`은 AMD)
 - `server/test/docker.test.js`: nvidia 스펙 테스트 추가, wsl 테스트 유지.
 - `docker-compose.yml`: `browser-gpu-image` 프로필 추가, `SHARE_TARGET` 주석에 `chrome-gpu`.
 
