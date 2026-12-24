@@ -26,13 +26,16 @@ export function startAudio() {
 // Launch-time UA: what a site's popup sees on its very first request, before Tabs puts the customer's UA on it.
 const FALLBACK_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
-export function launchChrome({ dpr = 1, ua = FALLBACK_UA } = {}) {
+// wayland: the compositor socket to draw on, with the GPU (compositor.js); without it, Xvfb and the CPU.
+export function launchChrome({ dpr = 1, ua = FALLBACK_UA, wayland } = {}) {
+  const env = { ...process.env, DISPLAY: ':99' };
+  if (wayland) { delete env.DISPLAY; env.WAYLAND_DISPLAY = wayland; }
   return puppeteer.launch({
     executablePath: '/usr/bin/google-chrome',
     headless: false,
     defaultViewport: null,
     ignoreDefaultArgs: ['--enable-automation'],
-    env: { ...process.env, DISPLAY: ':99' },
+    env,
     args: [
       '--kiosk', '--window-position=0,0', '--window-size=2000,2000',
       // shortcut: no sandbox, the container is the isolation boundary; use a non-root user + seccomp before production
@@ -41,9 +44,10 @@ export function launchChrome({ dpr = 1, ua = FALLBACK_UA } = {}) {
       '--deny-permission-prompts', '--no-first-run', '--no-default-browser-check', '--password-store=basic',
       '--disable-dev-shm-usage', '--noerrdialogs', '--disable-session-crashed-bubble',
       '--lang=ko-KR', '--disable-features=Translate,MediaRouter',
+      ...(wayland ? ['--ozone-platform=wayland', '--enable-gpu-rasterization', '--ignore-gpu-blocklist', '--enable-zero-copy'] : [
       // no GPU here: WebGL (maps, 3D, charts) runs on SwiftShader; page compositing stays plain software.
       // shortcut: page shaders are JIT-compiled outside any sandbox; the container is the wall, as for --no-sandbox
-      '--enable-unsafe-swiftshader',
+      '--enable-unsafe-swiftshader']),
     ],
   });
 }

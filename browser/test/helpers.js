@@ -4,7 +4,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startDisplay, launchChrome } from '../chrome.js';
+import { startCompositor } from '../compositor.js';
 import { Tabs } from '../tabs.js';
+import { skip as noGpu } from './gpu.js';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 export const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
@@ -28,12 +30,14 @@ function fixtureServer() {
   return new Promise(r => server.listen(0, '127.0.0.1', () => r({ server, base: `http://127.0.0.1:${server.address().port}` })));
 }
 
+// In the GPU image the same tests run on the compositor, as the agent does there.
 // One display + chrome + Tabs per test file (node --test runs files one at a time, see package.json).
 // opts: the customer's identity for Tabs (ua, platform, langs, tz, uaData)
 export async function setup({ dpr = 1, width = 360, height = 640, ...opts } = {}) {
   const { server, base } = await fixtureServer();
-  const display = await startDisplay();
-  const browser = await launchChrome({ dpr, ua: MOBILE_UA });
+  const comp = noGpu ? null : await startCompositor({ width, height });
+  const display = comp ? null : await startDisplay();
+  const browser = await launchChrome({ dpr, ua: MOBILE_UA, wayland: comp?.display });
   const emitted = [];
   const startUrl = `${base}/page.html`;
   const tabs = await Tabs.create(browser, { width, height, ...opts, startUrl, emit: m => emitted.push(m) });
@@ -53,7 +57,7 @@ export async function setup({ dpr = 1, width = 360, height = 640, ...opts } = {}
     },
     async close() {
       await browser.close().catch(() => {});
-      display.kill();
+      comp ? comp.stop() : display.kill();
       server.close();
     },
   };

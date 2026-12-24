@@ -16,7 +16,7 @@
 ## 현재 상황 (2026-12-24)
 - 개발 PC: MSI Bravo 17 D7VF (RTX 4060 Laptop + AMD 내장 GPU), Windows 11 Home에 **Ubuntu 26.04.1 LTS 듀얼부팅 설치 완료**. NVIDIA 드라이버 620.73.04, `nvidia-drm.modeset=Y`, Docker 29.10.2, NVIDIA Container Toolkit 1.20.3.
 - Windows 쪽 코브라우징(안드로이드·크롬 타깃)은 브랜치 `feat/android-emulator`에 커밋돼 있어요.
-- 0단계 스파이크 통과 (아래 결과), 1단계 이미지 작성. 2단계 파이프라인 제어 완료. 다음 할 일: 3단계 크롬 실행 옵션.
+- 0단계 스파이크 통과 (아래 결과), 1단계 이미지 작성. 2단계 파이프라인 제어 완료. 3·4단계 크롬 실행 옵션과 에이전트 연결 완료. 다음 할 일: 5단계 서버.
 - 리눅스에는 `.env`(HOST_IP, JANUS_SECRET)와 `certs/`가 없어요(git에 안 올림). 새로 만들어야 해요.
 
 ## 구조
@@ -64,15 +64,18 @@ gst-wayland-display가 실제로 되는지 확인해요. 안 되면 대안으로
 - 인코더 설정은 `stream.js`의 x264 설정에 맞춤: VBR 품질 28, 최대 1.5Mbps, 버퍼 500kbit, 1초마다 키프레임. x264의 CRF 28과 화질이 같다는 뜻은 아니라서, 화질은 검증 4에서 같이 비교.
 - `test/pipeline.gpu.test.js`는 실제 GPU로 RTP(크기, 키프레임 간격, 패킷 크기)를 확인하고, GPU 이미지가 아니면 건너뜀.
 
-### 3. 크롬 실행 — `browser/chrome.js` `launchChrome`
-- `gpu` 옵션: `--ozone-platform=wayland`, `--enable-gpu-rasterization`, `--ignore-gpu-blocklist`, `--enable-zero-copy`, `WAYLAND_DISPLAY`/`XDG_RUNTIME_DIR` 환경변수. `--enable-unsafe-swiftshader`와 `DISPLAY`는 GPU일 때 뺌.
+### 3. 크롬 실행 — `browser/chrome.js` `launchChrome` — 완료 (2026-12-24)
+- `wayland` 옵션(컴포지터 소켓 이름)을 주면: `--ozone-platform=wayland`, `--enable-gpu-rasterization`, `--ignore-gpu-blocklist`, `--enable-zero-copy`, `WAYLAND_DISPLAY`/`XDG_RUNTIME_DIR` 환경변수. `--enable-unsafe-swiftshader`와 `DISPLAY`는 GPU일 때 뺌.
 
-### 4. 에이전트 — `browser/agent.js`
+### 4. 에이전트 — `browser/agent.js` — 완료 (2026-12-24)
 - `GPU = env.GPU_PIPELINE === '1'`
 - 시작: GPU면 `startDisplay()` 대신 `startCompositor()`
 - claim: `startStream(ffmpegArgs)` 대신 `comp.start()`
 - `resize`: `stream.restart` 대신 `comp.resize`
 - 나머지(Tabs, natives, 입력, 소리)는 그대로.
+- 마우스 커서: 컴포지터가 시작 후 5초 동안 화면 가운데에 커서를 그리고 끄는 옵션이 없어서, `Dockerfile.gpu`가 플러그인 소스 한 줄을 바꿔 끔. 플러그인 커밋을 올릴 때 이 줄이 바뀌었으면 빌드가 실패함.
+- 테스트: GPU 이미지에서는 기존 크롬 테스트도 컴포지터 위에서 돌고, `test/agent.gpu.test.js`가 claim → 영상 → 터치 → 회전 → 컴포지터 종료를 확인.
+- 공유를 여는 순간의 첫 프레임은 검은색일 수 있음(크롬이 새 크기로 그리기 전).
 
 ### 5. 서버
 - `server/targets.js`:

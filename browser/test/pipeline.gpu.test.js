@@ -3,11 +3,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
-import fs from 'node:fs';
 import { once } from 'node:events';
 import { startCompositor } from '../compositor.js';
+import { skip } from './gpu.js';
 
-const skip = !(fs.existsSync('/dev/nvidia0') && fs.existsSync('/usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstwaylanddisplaysrc.so')) && 'needs the GPU image';
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 // width x height out of a baseline SPS (no emulation bytes or cropping other than the bottom/right edge handled)

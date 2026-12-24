@@ -1,6 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, waitFor, pixel, isRed } from './helpers.js';
+import { skip as noGpu } from './gpu.js';
 
 let t;
 before(async () => { t = await setup({ dpr: 2, width: 360, height: 640 }); });
@@ -14,7 +15,7 @@ test('starts with one tab and emits state', async () => {
   assert.equal(t.tabs.state().tabs[0].url, t.startUrl);
 });
 
-test('page renders in top-left WxH*dpr region of the screen', async () => {
+test('page renders in top-left WxH*dpr region of the screen', { skip: !noGpu && 'x11grab: the CPU image only' }, async () => {
   await t.tabs.setViewport(300, 400);
   await t.tabs.go(t.startUrl + '?red');
   await waitFor(async () => isRed(await pixel(596, 796)), 5000);

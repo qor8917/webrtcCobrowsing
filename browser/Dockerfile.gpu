@@ -18,6 +18,10 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --de
 RUN git clone https://github.com/games-on-whales/gst-wayland-display /src \
     && git -C /src checkout bad0b4db9c7ebb5f1bea71ddae7edd26c7691561
 WORKDIR /src
+# No mouse cursor in the picture (x11grab's -draw_mouse 0): the plugin draws one for 5s after it starts and has no switch
+# for it. The grep fails the build if a newer commit changes that line.
+RUN f=wayland-display-core/src/comp/rendering.rs c='duration_since(self.last_pointer_movement) < Duration::' \
+    && sed -i "s/${c}from_secs(5)/${c}ZERO/" $f && grep -qF "${c}ZERO" $f
 RUN cargo build --release --locked -p gst-plugin-wayland-display --features cuda
 
 FROM ubuntu:26.04
