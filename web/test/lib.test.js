@@ -1,18 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceInfo, TOOLBAR_H, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed, pointerPath, keyMods, ownsKeys, touchId, uaMeta } from '../lib.js';
+import { deviceInfo, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed, pointerPath, keyMods, ownsKeys, touchId, uaMeta } from '../lib.js';
 
-test('deviceInfo subtracts toolbar and carries the browser identity', () => {
-  assert.equal(TOOLBAR_H, 88);
+test('deviceInfo carries the screen size and the browser identity', () => {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   assert.deepEqual(deviceInfo({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3, navigator: { userAgent: 'UA' } }),
-    { w: 390, h: 756, dpr: 3, ua: 'UA', tz });
+    { w: 390, h: 844, dpr: 3, ua: 'UA', tz });
   const nav = { userAgent: 'UA', platform: 'iPhone', languages: ['ko-KR', 'en-US'] };
   assert.deepEqual(deviceInfo({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3, navigator: nav }, { mobile: true }),
-    { w: 390, h: 756, dpr: 3, ua: 'UA', platform: 'iPhone', langs: ['ko-KR', 'en-US'], tz, uaData: { mobile: true } });
-});
-test('deviceInfo with no toolbar (android share) keeps the whole height', () => {
-  assert.equal(deviceInfo({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3, navigator: { userAgent: 'UA' } }, undefined, 0).h, 844);
+    { w: 390, h: 844, dpr: 3, ua: 'UA', platform: 'iPhone', langs: ['ko-KR', 'en-US'], tz, uaData: { mobile: true } });
 });
 test('uaMeta keeps only the client-hint fields, with strings filled in', () => {
   assert.equal(uaMeta(undefined), undefined);

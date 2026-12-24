@@ -2,7 +2,9 @@
 
 usage: pipeline.py WIDTH HEIGHT  (started by ../compositor.js)
 stdout: "ready <wayland socket>" once Chrome can connect
-stdin, one JSON per line: {"size": [w, h]} resizes the screen, {"dest": [host, port]} starts encoding to that RTP port
+stdin, one JSON per line: {"size": [w, h]} resizes the screen, {"dest": [host, port]} starts encoding to that RTP port,
+{"mouse": ["down"|"move"|"up", x, y]}, {"wheel": [x, y, dy]} (pixels), {"keys": [[evdev code, pressed], ...]},
+{"touch": [["down"|"move", id, x, y], ["up", id], ["cancel"]]} (0-1)
 """
 import glob
 import json
@@ -27,16 +29,17 @@ def nvidia_node():
 
 
 def caps(w, h):
-    return Gst.Caps.from_string(f'video/x-raw(memory:CUDAMemory),width={w},height={h},framerate=24/1')
+    return Gst.Caps.from_string(f'video/x-raw(memory:CUDAMemory),width={w},height={h},framerate=60/1')
 
 
 Gst.init(None)
-# Encoder settings follow stream.js ffmpegArgs (the reasons are there): constant quality capped at 1.5Mbps with a
-# 500kbit burst, a keyframe every 24 frames = 1s, no added latency. The profile is what server/janus.js announces.
+# Constant quality: spend only what the picture needs. Capped at 1.5Mbps so that scrolling doesn't queue on a weak
+# customer link (it also carries the 1Mbps call; no congestion control on this path), with a 500kbit burst on top.
+# A keyframe every 60 frames = 1s: a viewer whose packet loss NACK couldn't repair stays frozen until the next one. The profile is what server/janus.js announces.
 pipe = Gst.parse_launch(
     f'waylanddisplaysrc name=src render-node={nvidia_node()} cuda-device-id=0 ! capsfilter name=size ! valve name=valve drop=true'
     ' ! nvh264enc preset=p4 tune=ultra-low-latency zerolatency=true rc-mode=vbr const-quality=28 max-bitrate=1500'
-    ' vbv-buffer-size=500 gop-size=24 ! video/x-h264,profile=constrained-baseline'
+    ' vbv-buffer-size=500 gop-size=60 ! video/x-h264,profile=constrained-baseline'
     ' ! rtph264pay pt=96 mtu=1200 config-interval=-1 aggregate-mode=zero-latency ! udpsink name=udp sync=false async=false')
 size, valve, udp = (pipe.get_by_name(n) for n in ('size', 'valve', 'udp'))
 
@@ -54,6 +57,34 @@ def watch():
         os._exit(1)
 
 
+src = pipe.get_by_name('src').get_static_pad('src')
+
+
+def inject(event):  # e.g. 'TouchUp, id=(uint)0': the plugin's own upstream events
+    src.send_event(Gst.Event.new_custom(Gst.EventType.CUSTOM_UPSTREAM, Gst.Structure.new_from_string(event)))
+
+
+def mouse(phase, x, y):
+    inject(f'MouseMoveAbsolute, pointer_x=(double){float(x)}, pointer_y=(double){float(y)}')
+    if phase != 'move':
+        inject(f'MouseButton, button=(uint)272, pressed=(boolean){"true" if phase == "down" else "false"}')  # BTN_LEFT
+
+
+def wheel(x, y, dy):
+    mouse('move', x, y)
+    inject(f'MouseAxis, x=(double)0.0, y=(double){dy * 1.2}')  # a notch is 100px in a browser, 120 here
+
+
+def touch(op, finger=0, x=0, y=0):
+    if op == 'cancel':
+        inject('TouchCancel')
+    elif op == 'up':
+        inject(f'TouchUp, id=(uint){int(finger)}')
+    else:
+        name = 'TouchDown' if op == 'down' else 'TouchMotion'
+        inject(f'{name}, id=(uint){int(finger)}, x=(double){float(x)}, y=(double){float(y)}')
+
+
 size.set_property('caps', caps(int(sys.argv[1]), int(sys.argv[2])))
 threading.Thread(target=watch, daemon=True).start()
 pipe.set_state(Gst.State.PLAYING)
@@ -65,4 +96,12 @@ for line in sys.stdin:  # ends when the agent goes away
         udp.set_property('host', m['dest'][0])
         udp.set_property('port', m['dest'][1])
         valve.set_property('drop', False)
+    if 'mouse' in m:
+        mouse(*m['mouse'])
+    if 'wheel' in m:
+        wheel(*m['wheel'])
+    for code, pressed in m.get('keys', ()):
+        inject(f'KeyboardKey, key=(uint){int(code)}, pressed=(boolean){"true" if pressed else "false"}')
+    for op in m.get('touch', ()):
+        touch(*op)
 os._exit(0)  # not a clean teardown: nothing outlives this process

@@ -1,5 +1,7 @@
 # GPU 제로카피 크롬 코브라우징 인스턴스 (`chrome-gpu` 타깃)
 
+> **이후 바뀐 것 (2026-12-24):** 이 방식만 남기고 `chrome`, `android` 모드와 `SHARE_TARGET`을 지웠어요. 입력은 CDP 대신 컴포지터에 직접 넣고, HTML 탭 바·주소창 대신 크롬 UI를 그대로 보여줘요. `Dockerfile.gpu`는 `Dockerfile`, `stream.js`는 `audio.js`가 됐어요. 아래는 그 전까지의 계획과 기록이고, 지금 구조는 [architecture.md](../architecture.md)에 있어요.
+
 ## Context
 지금 크롬 모드는 Xvfb + SwiftShader(CPU 렌더) + ffmpeg `x11grab` → `libx264`(CPU 인코딩)이라 합성·캡처·인코딩이 전부 CPU예요.
 안드로이드 모드도 GPU 렌더링까지만 되고 인코딩은 게스트 소프트웨어예요.
@@ -16,7 +18,7 @@
 ## 현재 상황 (2026-12-24)
 - 개발 PC: MSI Bravo 17 D7VF (RTX 4060 Laptop + AMD 내장 GPU), Windows 11 Home에 **Ubuntu 26.04.1 LTS 듀얼부팅 설치 완료**. NVIDIA 드라이버 620.73.04, `nvidia-drm.modeset=Y`, Docker 29.10.2, NVIDIA Container Toolkit 1.20.3.
 - Windows 쪽 코브라우징(안드로이드·크롬 타깃)은 브랜치 `feat/android-emulator`에 커밋돼 있어요.
-- 0단계 스파이크 통과 (아래 결과), 1단계 이미지 작성. 2단계 파이프라인 제어 완료. 3·4단계 크롬 실행 옵션과 에이전트 연결 완료. 5단계 서버까지 완료, 로컬에서 두 브라우저로 실제 공유 확인. 다음 할 일: 6단계 문서, 그다음 검증 4(비교 측정).
+- 0단계 스파이크 통과 (아래 결과), 1단계 이미지 작성. 2단계 파이프라인 제어 완료. 3·4단계 크롬 실행 옵션과 에이전트 연결 완료. 5단계 서버까지 완료, 로컬에서 두 브라우저로 실제 공유 확인. 비교 측정과 6단계 문서까지 완료: 결과는 [architecture.md 11절](../architecture.md#11-gpu-화면-파이프라인). 남은 일: 실제 폰과 소리 확인.
 - 리눅스에는 `.env`(HOST_IP, JANUS_SECRET)와 `certs/`가 없어요(git에 안 올림). 새로 만들어야 해요.
 
 ## 구조
@@ -92,9 +94,9 @@ gst-wayland-display가 실제로 되는지 확인해요. 안 되면 대안으로
 - `server/test/docker.test.js`: nvidia 스펙 테스트 추가, wsl 테스트 유지.
 - `docker-compose.yml`: `browser-gpu-image` 서비스 추가 (프로필은 `gpu-image`로 따로: 다른 호스트의 `--profile image build`에 끼지 않게), `SHARE_TARGET` 주석에 `chrome-gpu`.
 - 확인: 전체 스택(Janus 포함)에 헤드리스 크롬 두 개를 상담사·고객으로 붙임. 공유 버튼 → 첫 영상 약 1.6초, 24fps, 고객 탭 → 상담사 화면에 알림, 새 탭, 회전(약 0.6초), 공유 종료 정상. 공유 중 컨테이너 CPU 약 21%(정지 화면, 표본 1회), 대기 중 4~11%.
-- 아직 안 한 것: 실제 폰, 소리 듣기, 최대 3개 동시 공유, 지연 측정.
+- 아직 안 한 것: 실제 폰, 소리 듣기.
 
-### 6. 문서 — `docs/architecture.md`
+### 6. 문서 — `docs/architecture.md` — 완료 (2026-12-24)
 `chrome-gpu` 섹션: 데이터 경로, 호스트 요구사항, 실측값.
 
 ## 사용자가 직접 할 일 (리눅스 호스트 준비)

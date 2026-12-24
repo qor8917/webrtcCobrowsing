@@ -1,11 +1,8 @@
-// The real pipeline: runs only in the cobrowse-browser-gpu image on an NVIDIA host
-//   docker run --rm --gpus all -e NVIDIA_DRIVER_CAPABILITIES=all --device /dev/dri/renderD<nvidia> cobrowse-browser-gpu npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import dgram from 'node:dgram';
 import { once } from 'node:events';
 import { startCompositor } from '../compositor.js';
-import { skip } from './gpu.js';
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -35,7 +32,7 @@ function nals(rtp) {
   return out;
 }
 
-test('sends H.264 RTP only after start, in the latest size, with a keyframe every second', { skip, timeout: 30000 }, async () => {
+test('sends H.264 RTP only after start, in the latest size, with a keyframe every second', { timeout: 30000 }, async () => {
   const udp = dgram.createSocket('udp4').bind(0, '127.0.0.1');
   await once(udp, 'listening');
   let packets = [];
@@ -55,7 +52,7 @@ test('sends H.264 RTP only after start, in the latest size, with a keyframe ever
     assert.ok(first.slice(1).every(s => s === '390x668'), `${first}`);
     assert.ok(packets.every(m => (m[1] & 127) === 96 && m.length <= 1200), 'payload type 96, at most 1200 bytes');
     const frames = packets.filter(m => m[1] & 128).length;
-    assert.ok(frames > 60 && frames < 100, `24fps: ${frames} frames in 3.5s`);
+    assert.ok(frames > 180 && frames < 230, `60fps: ${frames} frames in 3.5s`);
 
     packets = [];
     comp.resize(668, 390); // the customer turns the phone

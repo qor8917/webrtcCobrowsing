@@ -11,7 +11,7 @@ const VIDEOROOM = 'janus.plugin.videoroom';
 const CALL_BITRATE = 1_000_000;
 let nextCallId = 1, nextFeed = 1;
 
-export function createRooms({ janus, ctrlHandle, docker, pool, target, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3 }) {
+export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3 }) {
   const rooms = new Map();
   const usedPorts = new Set();
   let activeShares = 0;
@@ -41,7 +41,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, target, graceMs =
     const resumed = resume && (wasGrace || old);
     // a socket-only reconnect keeps the call's media (browser <-> Janus) alive; a reloaded page publishes again
     if (!resumed) await callOp(room, () => dropFeed(room, role));
-    send(conn, { type: 'joined', role, target, peerPresent: present(room, other(role)), published: Boolean(room.call?.pub[role]) });
+    send(conn, { type: 'joined', role, peerPresent: present(room, other(role)), published: Boolean(room.call?.pub[role]) });
     if (!resumed) send(room.conns[other(role)], { type: 'peer-joined' });
     // the other side may have (re)published while this one was away
     await callOp(room, () => subscribe(room, role));
@@ -134,7 +134,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, target, graceMs =
       const box = await pool.take();
       share.containerId = box.id;
       // stopped while we waited for a container: stopShare could not remove it yet
-      if (share.stopped) { await safe('remove late container', () => docker.removeContainer(box.id)); return pool.release(); }
+      if (share.stopped) { await safe('remove late container', () => docker.removeContainer(box.id)); return; }
       share.agentConn = box.conn;
       box.conn.share = share;
       box.conn.room = room;
@@ -158,7 +158,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, target, graceMs =
     if (share.agentConn) share.agentConn.share = null;
     for (const h of Object.values(share.handles)) await safe('detach', () => janus.detach(h));
     await safe('destroy mountpoint', () => janus.message(ctrlHandle, { request: 'destroy', id: share.port, permanent: false }));
-    if (share.containerId) { await safe('remove container', () => docker.removeContainer(share.containerId)); pool.release(); }
+    if (share.containerId) await safe('remove container', () => docker.removeContainer(share.containerId));
     usedPorts.delete(share.port);
     activeShares--;
   }
@@ -170,9 +170,6 @@ export function createRooms({ janus, ctrlHandle, docker, pool, target, graceMs =
       if (share.handles[role]) await safe('detach', () => janus.detach(share.handles[role]));
       const h = await janus.attach();
       share.handles[role] = h;
-      // the stream only carries a keyframe when the source makes one; an android screen that isn't changing makes
-      // none, so a viewer whose media just came up asks for one (the chrome agent ignores it: it sends one every 1s)
-      janus.on(h, m => { if (m.janus === 'webrtcup') send(share.agentConn, { type: 'keyframe' }); });
       const { jsep } = await janus.message(h, { request: 'watch', id: share.port });
       send(room.conns[role], { type: 'share-offer', jsep });
     } catch (e) {
@@ -219,7 +216,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, target, graceMs =
           return;
       }
       if (FORWARD_TYPES.has(msg.type) && share?.ready) {
-        room.lastInputFrom = conn.role;
+        // a mouse passing over the screen is not input: a file picker goes to whoever clicked
+        if (msg.phase !== 'move') room.lastInputFrom = conn.role;
         send(share.agentConn, { ...msg, from: conn.role });
       }
     },

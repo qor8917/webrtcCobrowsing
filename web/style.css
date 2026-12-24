@@ -20,28 +20,12 @@ button:disabled { background: #555; cursor: default; }
 
 /* shared browser */
 .cb { display: flex; flex-direction: column; position: relative; background: #fff; color: #202124; }
-.cb-toolbar { background: #f1f3f4; display: flex; flex-direction: column; flex: none; }
-.cb-tabs { height: 40px; display: flex; align-items: center; gap: 4px; padding: 4px 6px 0; overflow: hidden; }
-.cb-tab { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 180px; height: 34px; padding: 0 6px 0 10px;
-  border-radius: 8px 8px 0 0; background: #e3e5e8; cursor: pointer; font-size: 13px; }
-.cb-tab.active { background: #fff; }
-.cb-fav { width: 16px; height: 16px; flex: none; }
-.cb-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: 1; font-size: 13px; }
-.cb-current { padding: 0 8px; }
 .cb button { background: transparent; color: #3c4043; padding: 4px 8px; border-radius: 6px; font-size: 18px; line-height: 1; }
 .cb button:hover { background: #dadce0; }
-.cb-close { font-size: 16px !important; padding: 2px 6px !important; }
-.cb-count { border: 2px solid #3c4043 !important; font-size: 13px !important; min-width: 28px; font-weight: 700; }
-.cb-url { height: 48px; display: flex; align-items: center; gap: 2px; padding: 0 6px; background: #fff; border-bottom: 1px solid #dadce0; }
-.cb-urlform { flex: 1; min-width: 0; }
-.cb-urlform input { width: 100%; height: 34px; border: 0; border-radius: 17px; background: #f1f3f4; padding: 0 14px; font-size: 16px; color: #202124; }
 .cb-screen { position: relative; flex: 1 1 auto; min-height: 0; background: #000; }
 .cb-screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
 .cb-overlay { position: absolute; inset: 0; touch-action: none; }
-.cb-tablist { position: absolute; inset: 0; background: #fff; z-index: 30; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-.cb-tablist .cb-tab { flex: none; border-radius: 8px; height: 44px; }
-.cb-tablist-head { display: flex; justify-content: space-between; align-items: center; padding: 4px; }
-.cb-toast { position: absolute; left: 50%; top: 100px; transform: translateX(-50%); background: rgba(32,33,36,.92); color: #fff;
+.cb-toast { position: absolute; left: 50%; top: 60px; transform: translateX(-50%); background: rgba(32,33,36,.92); color: #fff;
   padding: 10px 16px; border-radius: 8px; z-index: 40; font-size: 14px; max-width: 90%; }
 
 .customer #stage { position: fixed; inset: 0; z-index: 10; }
@@ -49,16 +33,9 @@ button:disabled { background: #555; cursor: default; }
 
 .agent .phone { justify-content: center; }
 .agent .cb { height: 100%; width: fit-content; border: 10px solid #2a2a2a; border-radius: 22px; overflow: hidden; }
-.agent .cb-toolbar { width: 0; min-width: 100%; }
-.agent .cb-screen { flex: none; height: calc(100% - 88px); aspect-ratio: var(--ar, 9 / 16); }
-/* an android share shows the system's own bars inside the video: no browser toolbar */
-.cb-android .cb-toolbar { display: none; }
-.agent .cb-android .cb-screen { height: 100%; }
+.agent .cb-screen { flex: none; height: 100%; aspect-ratio: var(--ar, 9 / 16); }
 .cb-ime { position: absolute; left: 0; top: 40%; width: 80%; height: 40px; opacity: 0; font-size: 16px; caret-color: transparent;
   pointer-events: none; border: 0; padding: 0; z-index: 1; }
-/* android share: the syllable being composed (it reaches the phone only once committed) */
-.cb-android .cb-ime:focus:not(:placeholder-shown) { opacity: 1; top: auto; bottom: 12px; left: 12px; width: 6em; height: 36px;
-  padding: 0 8px; background: #fff; color: #111; border: 2px solid #2d6cdf; border-radius: 6px; font-size: 20px; z-index: 4; }
 .cb .cb-kbd { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 5; background: #2d6cdf; color: #fff;
   font-size: 15px; padding: 10px 16px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
 .cb-sheet { position: absolute; inset: 0; z-index: 35; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
@@ -66,15 +43,9 @@ button:disabled { background: #555; cursor: default; }
   padding: 18px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
 .cb-sheet-title { font-weight: 700; font-size: 17px; }
 .cb-sheet-msg { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 15px; }
-.cb-sheet-card input[type=text], .cb-sheet-card input[type=date], .cb-sheet-card input[type=time], .cb-sheet-card input[type=datetime-local],
-.cb-sheet-card input[type=month], .cb-sheet-card input[type=week] { font-size: 16px; padding: 10px; border: 1px solid #dadce0; border-radius: 8px; }
-.cb-sheet-card input[type=color] { width: 100%; height: 48px; }
 .cb-sheet-buttons { display: flex; gap: 8px; justify-content: flex-end; }
 .cb .cb-sheet-buttons button { font-size: 15px; padding: 10px 18px; background: #f1f3f4; }
 .cb .cb-primary { background: #1a73e8 !important; color: #fff !important; }
-.cb-options { display: flex; flex-direction: column; gap: 4px; }
-.cb .cb-option { text-align: left; font-size: 16px; padding: 12px; border-radius: 8px; background: #f8f9fa; display: block; }
-.cb .cb-option.selected { background: #e8f0fe; color: #1967d2; font-weight: 600; }
 .cb-filebtn { display: block; text-align: center; padding: 14px; border-radius: 8px; font-size: 16px; cursor: pointer; }
 .cb-filebtn input { display: none; }
 .cb-unmute { position: fixed; left: 50%; top: 40%; transform: translateX(-50%); z-index: 50; background: #2d6cdf; color: #fff;
@@ -96,9 +67,8 @@ button.off { background: #d93025; }
   .agent #share { position: fixed; top: 6px; right: 8px; z-index: 26; padding: 6px 12px; }
   .agent .phone { position: fixed; inset: 48px 0 0 0; z-index: 10; background: #000; }
   .agent .cb { height: auto; border: 0; border-radius: 0; }
-  /* keep the customer's aspect: as wide as the phone allows, or as tall as what's left under the bars (88 = toolbar) */
-  .agent .cb-screen { height: auto; width: min(100vw, calc((100dvh - 48px - 88px) * var(--arn, 0.5625))); }
-  .agent .cb-android .cb-screen { height: auto; width: min(100vw, calc((100dvh - 48px) * var(--arn, 0.5625))); }
+  /* keep the customer's aspect: as wide as the phone allows, or as tall as what's left under the bar */
+  .agent .cb-screen { height: auto; width: min(100vw, calc((100dvh - 48px) * var(--arn, 0.5625))); }
   .agent.sharing #remote { inset: auto 10px 10px auto; width: 28vw; height: auto; border-radius: 8px; z-index: 20; }
   .agent.sharing #local { display: none; }
 }

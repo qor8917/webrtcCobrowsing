@@ -22,8 +22,10 @@ export const INJECT_SRC = `(() => {
       items.push({ x: x / W, y: y / H, w: (Math.min(W, r.right) - x) / W, h: (Math.min(H, r.bottom) - y) / H, inputType: kind(el), value: valueOf(el) });
       if (items.length >= 50) break;
     }
-    const json = JSON.stringify(items);
-    if (json !== last) { last = json; emit({ type: 'editables', items }); }
+    // viewH: how much of the window the page takes, in screen px (tabs.js); innerHeight is in the page's own, zoomed, px
+    const v = visualViewport, viewH = Math.round(v.height * v.scale * devicePixelRatio);
+    const json = JSON.stringify({ type: 'editables', items, viewH });
+    if (json !== last) { last = json; emit(JSON.parse(json)); }
   }
   let pending = false;
   const schedule = () => { if (pending) return; pending = true; setTimeout(() => { pending = false; scan(); }, 200); };
@@ -34,6 +36,10 @@ export const INJECT_SRC = `(() => {
   new MutationObserver(schedule).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   schedule();
 
+  // does the site have a phone layout? (tabs.js #metrics) Chrome's own pages, e.g. the new tab's, fit any width.
+  const layout = () => emit({ type: 'layout', phone: !location.protocol.startsWith('http') || /device-width|initial-scale/.test(document.querySelector('meta[name=viewport]')?.content) });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', layout); else layout();
+
   function focusMsg() {
     const el = document.activeElement;
     if (!isEditable(el)) return { type: 'focus', editable: false };
@@ -41,6 +47,10 @@ export const INJECT_SRC = `(() => {
     try { if (typeof el.selectionStart === 'number') { m.selStart = el.selectionStart; m.selEnd = el.selectionEnd; } } catch (e) {}
     return m;
   }
+  // in front now: this tab was chosen, or its window got the keyboard back (from the address bar, another window)
+  const inFront = () => { if (!document.hidden) { emit({ type: 'active' }); window.__cbRescan(); } };
+  document.addEventListener('visibilitychange', inFront);
+  addEventListener('focus', e => { if (e.target === window) inFront(); }, true);
   document.addEventListener('focusin', () => emit(focusMsg()), true);
   // tell both clients when the focused field changes, so neither overwrites the other's typing with a stale value
   // the selection too: a mouse-selected range must be what the client's Backspace deletes
@@ -57,42 +67,10 @@ export const INJECT_SRC = `(() => {
   document.addEventListener('copy', onCopy, true);
   document.addEventListener('cut', onCopy, true);
   // focusout fires before the next element is focused; report the settled state
-  document.addEventListener('focusout', () => setTimeout(() => emit(focusMsg()), 0), true);
+  // (not when the whole page lost the keyboard: the field is still its active one, but the address bar is being typed in)
+  document.addEventListener('focusout', () => setTimeout(() => { if (document.hasFocus()) emit(focusMsg()); }, 0), true);
   // a new document (e.g. Enter submitted a search) starts unfocused, and the old one sends no focusout on unload
   emit(focusMsg());
-
-  // <select> and date/color inputs would open Chrome's own popup, which the clients can't use:
-  // cancel it and let the clients show their own picker instead
-  const PICK = new Set(['date', 'time', 'datetime-local', 'month', 'week', 'color']);
-  const pickable = el => !!el && !el.disabled && (el.tagName === 'SELECT' || (el.tagName === 'INPUT' && PICK.has(el.type)));
-  const pickTarget = e => e.target && e.target.closest ? e.target.closest('select, input') : null;
-  const pickEls = new Map();
-  let pseq = 0;
-  addEventListener('mousedown', e => {
-    const el = pickTarget(e);
-    if (!pickable(el)) return;
-    e.preventDefault();
-    const pid = 'e' + (++pseq);
-    pickEls.set(pid, el);
-    const m = { type: 'pick', pid, kind: el.tagName === 'SELECT' ? 'select' : el.type };
-    if (el.tagName === 'SELECT') {
-      m.multiple = el.multiple;
-      m.options = [...el.options].slice(0, 500).map(o => ({ value: o.value, label: o.label || o.text, selected: o.selected, disabled: o.disabled }));
-    } else m.value = el.value;
-    emit(m);
-  }, true);
-  addEventListener('click', e => { if (pickable(pickTarget(e))) e.preventDefault(); }, true);
-  window.__cbPick = (pid, v) => {
-    const el = pickEls.get(pid);
-    pickEls.delete(pid);
-    if (!el) return;
-    if (el.tagName === 'SELECT' && el.multiple) {
-      const vs = new Set([].concat(v));
-      for (const o of el.options) o.selected = vs.has(o.value);
-    } else el.value = Array.isArray(v) ? v[0] : v;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-  };
 
   // Location: the customer allows it on their device and supplies the position (natives.js geoReply sets the
   // override and the permission), then the page's real call runs.

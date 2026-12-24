@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>native</title>
+<style>body { margin: 0 } body > * { position: absolute; left: 40px }</style></head>
+<body>
+<input id="list" list="d" style="top:200px;width:200px;height:24px"><datalist id="d"><option>apple<option>banana<option>cherry</datalist>
+<form action="blank.html" method="post" style="top:400px"><input id="user" name="username" autocomplete="username"><input id="pass" name="password" type="password" autocomplete="current-password"><button id="login">login</button></form>
+<select id="select" style="top:260px;height:24px"><option>one<option>two<option>three</select>
+<button id="alert" style="top:300px" onclick="alert('hi'); window.alerted = true">alert</button>
+<button id="popup" style="top:340px" onclick="window.open('green.html', 'w', 'width=300,height=400')">popup</button>
+</body></html>

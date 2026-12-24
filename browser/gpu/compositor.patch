@@ -1,0 +1,201 @@
+diff --git a/wayland-display-core/src/comp/focus.rs b/wayland-display-core/src/comp/focus.rs
+index daa21d8..4abecc3 100644
+--- a/wayland-display-core/src/comp/focus.rs
++++ b/wayland-display-core/src/comp/focus.rs
+@@ -26,14 +26,30 @@ use std::sync::Arc;
+ #[derive(Debug, Clone, PartialEq)]
+ pub enum FocusTarget {
+     Wayland(Box<Window>),
+-    Popup(Box<PopupKind>),
++    Popup(Box<ChildSurface>),
++}
++
++/// A popup or subsurface: input over it goes to its own surface, not its window's root.
++#[derive(Debug, Clone, PartialEq)]
++pub struct ChildSurface(WlSurface);
++
++impl ChildSurface {
++    pub fn wl_surface(&self) -> &WlSurface {
++        &self.0
++    }
++}
++
++impl From<WlSurface> for FocusTarget {
++    fn from(s: WlSurface) -> Self {
++        FocusTarget::Popup(Box::new(ChildSurface(s)))
++    }
+ }
+ 
+ impl IsAlive for FocusTarget {
+     fn alive(&self) -> bool {
+         match self {
+             FocusTarget::Wayland(w) => w.alive(),
+-            FocusTarget::Popup(p) => p.alive(),
++            FocusTarget::Popup(p) => p.0.alive(),
+         }
+     }
+ }
+@@ -46,7 +62,7 @@ impl From<Window> for FocusTarget {
+ 
+ impl From<PopupKind> for FocusTarget {
+     fn from(p: PopupKind) -> Self {
+-        FocusTarget::Popup(Box::new(p))
++        p.wl_surface().clone().into()
+     }
+ }
+ 
+diff --git a/wayland-display-core/src/comp/input.rs b/wayland-display-core/src/comp/input.rs
+index 2d73947..f3ba7c9 100644
+--- a/wayland-display-core/src/comp/input.rs
++++ b/wayland-display-core/src/comp/input.rs
+@@ -264,10 +264,7 @@ impl State {
+         target_position: Point<f64, Logical>,
+     ) -> bool {
+         let should_motion = self.constraint_allows_move(under, target_position);
+-        let new_under = self
+-            .space
+-            .element_under(target_position)
+-            .map(|(w, pos)| (w.clone().into(), pos.to_f64()));
++        let new_under = self.focus_under(target_position);
+         // If pointer is now in a constraint region, activate it
+         self.maybe_activate_pointer_constraint(&new_under, target_position);
+         should_motion
+@@ -284,10 +281,7 @@ impl State {
+         let pointer = self.seat.get_pointer().unwrap();
+         let mut should_motion = true;
+ 
+-        let new_under = self
+-            .space
+-            .element_under(target_position)
+-            .map(|(w, pos)| (w.clone().into(), pos.to_f64()));
++        let new_under = self.focus_under(target_position);
+ 
+         if let Some((surface, surface_loc)) =
+             under
+@@ -388,10 +382,7 @@ impl State {
+         // The mouse moves: the cursor is the pointer's again, not a pen's.
+         self.restore_pointer_cursor_image();
+         let pointer = self.seat.get_pointer().unwrap();
+-        let under: Option<(FocusTarget, Point<f64, Logical>)> = self
+-            .space
+-            .element_under(self.pointer_location)
+-            .map(|(w, pos)| (w.clone().into(), pos.to_f64()));
++        let under: Option<(FocusTarget, Point<f64, Logical>)> = self.focus_under(self.pointer_location);
+ 
+         // Edge-triggered pointer refocus.
+         //
+@@ -617,10 +608,7 @@ impl State {
+     ) {
+         let serial = SERIAL_COUNTER.next_serial();
+         let touch = self.seat.get_touch().unwrap();
+-        let under = self
+-            .space
+-            .element_under(location)
+-            .map(|(w, pos)| (w.clone().into(), pos.to_f64()));
++        let under = self.focus_under(location);
+ 
+         touch.down(
+             self,
+@@ -657,10 +645,7 @@ impl State {
+         location: Point<f64, Logical>,
+     ) {
+         let touch = self.seat.get_touch().unwrap();
+-        let under = self
+-            .space
+-            .element_under(location)
+-            .map(|(w, pos)| (w.clone().into(), pos.to_f64()));
++        let under = self.focus_under(location);
+ 
+         touch.motion(
+             self,
+@@ -951,6 +936,17 @@ impl State {
+             .map(|(surface, loc)| (surface, (loc + window_loc).to_f64()))
+     }
+ 
++    /// Where pointer and touch input at `location` goes: the popup or subsurface there, else the window.
++    fn focus_under(&self, location: Point<f64, Logical>) -> Option<(FocusTarget, Point<f64, Logical>)> {
++        let (window, pos) = self.space.element_under(location)?;
++        match self.surface_under(location) {
++            Some((surface, loc)) if window.wl_surface().is_none_or(|root| *root != surface) => {
++                Some((surface.into(), loc))
++            }
++            _ => Some((window.clone().into(), pos.to_f64())),
++        }
++    }
++
+     /// Moves the cursor composited into the stream so it keeps following the pen, *without*
+     /// a wl_pointer event: the tablet-aware client gets zwp_tablet_tool_v2.motion instead, and
+     /// duplicating it as pointer motion makes drawing applications see every stroke twice.
+@@ -958,10 +954,7 @@ impl State {
+     /// A pointer lock (or confinement) holds the cursor: moving it here would also move the
+     /// pointer the next mouse motion starts from, letting the mouse escape the lock.
+     fn tablet_cursor_only_motion(&mut self, location: Point<f64, Logical>) {
+-        let current: Option<(FocusTarget, Point<f64, Logical>)> = self
+-            .space
+-            .element_under(self.pointer_location)
+-            .map(|(w, pos)| (w.clone().into(), pos.to_f64()));
++        let current: Option<(FocusTarget, Point<f64, Logical>)> = self.focus_under(self.pointer_location);
+         if !self.constraint_allows_move(&current, location) {
+             return;
+         }
+@@ -1119,19 +1112,13 @@ impl State {
+     fn tablet_pointer_warp(&mut self, time: u32, location: Point<f64, Logical>) {
+         self.last_pointer_movement = Instant::now();
+         let pointer = self.seat.get_pointer().unwrap();
+-        let current: Option<(FocusTarget, Point<f64, Logical>)> = self
+-            .space
+-            .element_under(self.pointer_location)
+-            .map(|(w, pos)| (w.clone().into(), pos.to_f64()));
++        let current: Option<(FocusTarget, Point<f64, Logical>)> = self.focus_under(self.pointer_location);
+         // A locked (or confining) pointer constraint holds the pointer as it does for the
+         // mouse: the pen's emulated input then goes to the constrained surface.
+         if !self.can_pointer_move(&current, location) {
+             return;
+         }
+-        let under: Option<(FocusTarget, Point<f64, Logical>)> = self
+-            .space
+-            .element_under(location)
+-            .map(|(w, pos)| (w.clone().into(), pos.to_f64()));
++        let under: Option<(FocusTarget, Point<f64, Logical>)> = self.focus_under(location);
+         // Same late-`wl_pointer` refocus as mouse motion.
+         self.refocus_pointer_if_pending(&under, time);
+         self.set_pointer_location(location);
+diff --git a/wayland-display-core/src/comp/mod.rs b/wayland-display-core/src/comp/mod.rs
+index a1cdb20..744148a 100644
+--- a/wayland-display-core/src/comp/mod.rs
++++ b/wayland-display-core/src/comp/mod.rs
+@@ -970,7 +970,7 @@ pub(crate) fn apply_video_info(
+         let new_size = Size::from((clamp(max_size.w, new_size.w), clamp(max_size.h, new_size.h)));
+         toplevel.with_pending_state(|state| {
+             state.size = Some(new_size);
+-            state.states.set(XdgState::Fullscreen);
++            state.states.set(XdgState::Maximized);
+             state.states.set(XdgState::Activated);
+         });
+         toplevel.send_configure();
+diff --git a/wayland-display-core/src/comp/rendering.rs b/wayland-display-core/src/comp/rendering.rs
+index 24fb0c3..1df1a3a 100644
+--- a/wayland-display-core/src/comp/rendering.rs
++++ b/wayland-display-core/src/comp/rendering.rs
+@@ -622,7 +622,7 @@ impl State {
+         assert!(self.output_buffer.is_some());
+ 
+         let cursor_drawn =
+-            Instant::now().duration_since(self.last_pointer_movement) < Duration::from_secs(5);
++            Instant::now().duration_since(self.last_pointer_movement) < Duration::ZERO;
+         let mut elements = if cursor_drawn {
+             match &self.cursor_state {
+                 CursorImageStatus::Named(_cursor_icon) => vec![CursorElement::Memory(
+diff --git a/wayland-display-core/src/wayland/handlers/compositor.rs b/wayland-display-core/src/wayland/handlers/compositor.rs
+index f96e3bd..06911c5 100644
+--- a/wayland-display-core/src/wayland/handlers/compositor.rs
++++ b/wayland-display-core/src/wayland/handlers/compositor.rs
+@@ -115,7 +115,7 @@ impl State {
+                         .to_logical(output.current_scale().fractional_scale())
+                         .to_i32_round(),
+                 );
+-                state.states.set(XdgState::Fullscreen);
++                state.states.set(XdgState::Maximized);
+             });
+         }
+         toplevel.with_pending_state(|state| {

@@ -8,7 +8,7 @@
 <button id="mic" class="mic" disabled>🎤 마이크 끄기</button>
 <script type="module">
 import { connect, startCall, toggleMic } from './call.js';
-import { deviceInfo, shouldResendDevice, isRoomId, UA_HINTS, uaMeta, TOOLBAR_H } from './lib.js';
+import { deviceInfo, shouldResendDevice, isRoomId, UA_HINTS, uaMeta } from './lib.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
 const room = new URLSearchParams(location.search).get('room');
@@ -19,21 +19,14 @@ if (!isRoomId(room)) {
 const $ = id => document.getElementById(id);
 // Chromium only (Safari has none): the client hints the shared browser should send as this device
 const uaData = uaMeta(await navigator.userAgentData?.getHighEntropyValues(UA_HINTS).catch(() => null));
-let toolbarH = TOOLBAR_H; // until `joined` says the share is android (no browser bars)
-const device = () => deviceInfo(window, uaData, toolbarH);
+const device = () => deviceInfo(window, uaData);
 const handlers = [];
 let lastDev = null;
 const sendDevice = d => { lastDev = d; sock.send({ type: 'device', ...d }); };
 // the server ignores a same-size device, so resending on every (re)join is harmless
 addEventListener('resize', () => { const d = device(); if (shouldResendDevice(lastDev, d)) sendDevice(d); });
 const sock = connect({ room, role: 'customer', onMessage: async m => {
-  if (m.type === 'joined') {
-    const tb = m.target === 'android' ? 0 : TOOLBAR_H;
-    // a size measured before we knew the target took the wrong toolbar off: measure again
-    const fresh = !lastDev || tb !== toolbarH;
-    toolbarH = tb;
-    sendDevice(fresh ? device() : lastDev);
-  }
+  if (m.type === 'joined') sendDevice(lastDev ?? device());
   for (const h of handlers) await h(m);
 } });
 const cb = initCobrowse({ send: sock.send, role: 'customer', root: $('stage'), onSharing: on => {

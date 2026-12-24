@@ -39,8 +39,7 @@ function fakePool() {
       if (!this.hold) return Promise.resolve(box);
       return new Promise(r => this.pending.push(() => r(box)));
     },
-    msgs: [], closes: [], released: 0,
-    release() { this.released++; },
+    msgs: [], closes: [],
     onMessage(conn, m) { this.msgs.push(m); },
     onClose(conn) { this.closes.push(conn); },
   };
@@ -75,16 +74,6 @@ test('share-start creates mountpoint and claims a pooled container with the cust
   await rooms.onClientMessage(a, { type: 'share-start' });
   assert.deepEqual(janus.calls[0], ['message', CTRL, mountpointBody(5000, 5000)]);
   assert.deepEqual(pool.boxes[0].conn.sent, [{ type: 'claim', w: 390, h: 668, ua: 'UA', rtpPort: 5000, audioPort: 5002 }]);
-});
-
-test('a viewer whose media just came up asks the container for a keyframe (a still android screen sends none)', async () => {
-  const agent = await startReady();
-  const watchers = janus.calls.filter(x => x[0] === 'message' && x[2].request === 'watch').map(x => x[1]);
-  assert.equal(watchers.length, 2);
-  agent.sent.length = 0;
-  janus.listeners.get(watchers[0])({ janus: 'webrtcup' });
-  janus.listeners.get(watchers[1])({ janus: 'hangup' });
-  assert.deepEqual(agent.sent, [{ type: 'keyframe' }]);
 });
 
 test('the claim carries the customer browser identity', async () => {
@@ -124,7 +113,6 @@ test('share stopped while waiting for a container -> that container is removed, 
   await rooms.onClientMessage(a, { type: 'share-stop' });
   pool.pending[0](); await starting;
   assert.deepEqual(docker.removed, ['c1']);
-  assert.equal(pool.released, 1);
   assert.deepEqual(pool.boxes[0].conn.sent, []);
 });
 
@@ -189,7 +177,6 @@ test('share-stop cleans up and frees the port', async () => {
   assert.equal(janus.calls.filter(x => x[0] === 'detach').length, 2);
   assert.ok(janus.calls.some(([, , b]) => b?.request === 'destroy' && b.id === 5000));
   assert.deepEqual(docker.removed, ['c1']);
-  assert.equal(pool.released, 1);
   await rooms.onClientMessage(a, { type: 'share-start' });
   assert.equal(pool.boxes.at(-1).conn.sent[0].rtpPort, 5000);
 });
@@ -251,4 +238,13 @@ test('same-size device during share (reconnect) -> no resize', async () => {
   const before = agent.sent.length;
   await rooms.onClientMessage(c, DEVICE);
   assert.equal(agent.sent.slice(before).some(m => m.type === 'resize'), false);
+});
+
+test('a file picker goes to whoever clicked, not to whose mouse passed over the screen last', async () => {
+  const agent = await startReady();
+  await rooms.onClientMessage(c, { type: 'mouse', phase: 'down', x: 0.5, y: 0.5 });
+  await rooms.onClientMessage(a, { type: 'mouse', phase: 'move', x: 0.1, y: 0.1 });
+  await rooms.onAgentMessage(agent, { type: 'filechooser', id: 'f1', multiple: false });
+  assert.equal(c.sent.at(-1).type, 'filechooser');
+  assert.notEqual(a.sent.at(-1).type, 'filechooser');
 });

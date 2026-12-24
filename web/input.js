@@ -9,24 +9,21 @@ const INPUT_MODE = { email: 'email', url: 'url', tel: 'tel', number: 'decimal', 
 export function initInput({ send, overlay, role }) {
   const screen = overlay.parentElement;
   const rect = () => overlay.getBoundingClientRect();
-  let editables = [], composing = false, pendingEnter = false, lastLocalInput = 0;
-  // An android share has no field to mirror: keys go out one by one, and the IME (Korean) composes in the hidden
-  // input, focused on every mouse click. It shows the syllable being composed (CSS); each commit goes out as `compose`
-  // (android/input.js createTyper)
-  const android = () => !!overlay.closest('.cb-android');
+  // address: typing goes to Chrome's own address bar, not to a field of the page
+  let editables = [], address = false, composing = false, pendingEnter = false, lastLocalInput = 0;
   const imeKey = e => e.isComposing || e.keyCode === 229; // 229: the key starts or feeds an IME composition
 
   const hidden = Object.assign(document.createElement('input'), { className: 'cb-ime', autocomplete: 'off', spellcheck: false });
   hidden.setAttribute('autocapitalize', 'off');
   hidden.setAttribute('autocorrect', 'off');
-  hidden.placeholder = ' '; // :placeholder-shown = nothing being composed (android preview, CSS)
   const kbdBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'cb-kbd hidden', textContent: '⌨ 키보드 열기' });
   screen.append(hidden, kbdBtn);
 
   function openKeyboard(item) {
+    address = item.inputType === 'address';
     hidden.type = item.inputType === 'password' ? 'password' : 'text';
     hidden.inputMode = INPUT_MODE[item.inputType] ?? 'text';
-    hidden.enterKeyHint = item.inputType === 'search' ? 'search' : 'enter';
+    hidden.enterKeyHint = address ? 'go' : item.inputType === 'search' ? 'search' : 'enter';
     hidden.value = item.value ?? '';
     if (item.x !== undefined) {
       Object.assign(hidden.style, { left: item.x * 100 + '%', top: item.y * 100 + '%', width: item.w * 100 + '%', height: item.h * 100 + '%' });
@@ -37,38 +34,32 @@ export function initInput({ send, overlay, role }) {
     try { hidden.setSelectionRange(end, end); } catch {}
   }
 
+  function leaveAddress() { address = false; hidden.blur(); }
+
   const sendText = () => send({
     type: 'text', value: hidden.value,
     selStart: hidden.selectionStart ?? hidden.value.length, selEnd: hidden.selectionEnd ?? hidden.value.length,
   });
-  hidden.addEventListener('input', e => {
-    lastLocalInput = Date.now();
-    if (!android()) return sendText();
-    // keys are sent on keydown (default prevented), so text arriving here came from the IME itself (a space that commits)
-    if (e.inputType === 'insertText' && !e.isComposing && e.data) send({ type: 'compose', text: e.data.slice(0, 100), end: true });
-  });
+  hidden.addEventListener('input', () => { lastLocalInput = Date.now(); sendText(); });
   // a selection made here (Ctrl+A, Shift+arrows, double-click) shows on the shared page too
-  hidden.addEventListener('select', () => { lastLocalInput = Date.now(); if (!android()) sendText(); });
+  hidden.addEventListener('select', () => { lastLocalInput = Date.now(); sendText(); });
   hidden.addEventListener('compositionstart', () => { composing = true; });
   hidden.addEventListener('compositionend', e => {
     composing = false;
-    if (android()) {
-      send({ type: 'compose', text: e.data.slice(0, 100), end: true });
-      setTimeout(() => { if (!composing) hidden.value = ''; }); // nothing to mirror; keep it from growing
-    } else sendText();
+    sendText();
     // desktop IMEs swallow the Enter that commits the composition; replay it once the text is in
     if (pendingEnter) { pendingEnter = false; send({ type: 'key', key: 'Enter' }); }
   });
   hidden.addEventListener('keydown', e => {
     if (e.isComposing) { if (e.key === 'Enter') pendingEnter = true; return; }
-    if (!KEYS.has(e.key) || android()) return; // android: pageKey below sends every key
+    // a fresh tap on the address bar selects the address there; nothing of it is in this field to delete
+    if (!KEYS.has(e.key) && !(address && e.key === 'Backspace' && !hidden.value)) return;
     if (e.key === 'Enter' || e.key === 'Tab') e.preventDefault();
     send({ type: 'key', key: e.key, code: e.code, mods: keyMods(e) });
   });
   // with no field focused, keys (and shortcuts: Ctrl+A, Ctrl+C, Space, PageDown…) drive the shared page as they would locally
   const pageKey = phase => e => {
-    if (!overlay.getClientRects().length || imeKey(e)) return;
-    if (ownsKeys(document.activeElement) && !(document.activeElement === hidden && android())) return;
+    if (!overlay.getClientRects().length || imeKey(e) || ownsKeys(document.activeElement)) return;
     e.preventDefault();
     send({ type: 'key', phase, key: e.key, code: e.code, mods: keyMods(e) });
   };
@@ -100,9 +91,14 @@ export function initInput({ send, overlay, role }) {
     if (path === 'mouse') send({ type: 'mouse', phase: 'down', ...at(e), clicks, mods: keyMods(e) });
     else send({ type: 'touch', phase: 'start', points: [{ ...at(e), id: 0 }], t: e.timeStamp });
   });
+  let lastHover = 0;
   overlay.addEventListener('pointermove', e => {
-    if (!down) return;
     const pt = at(e);
+    if (!down) {
+      // Chrome's lists light up under the mouse, and only take a click from one that was seen moving onto them
+      if (e.pointerType === 'mouse' && e.timeStamp - lastHover > 30) { lastHover = e.timeStamp; send({ type: 'mouse', phase: 'move', ...pt }); }
+      return;
+    }
     if (Math.hypot((pt.x - down.x) * rect().width, (pt.y - down.y) * rect().height) > 10) down.moved = true;
     if (down.path === 'mouse') send({ type: 'mouse', phase: 'move', ...pt, mods: keyMods(e) });
     else send({ type: 'touch', phase: 'move', points: [{ ...pt, id: 0 }], t: e.timeStamp });
@@ -110,14 +106,15 @@ export function initInput({ send, overlay, role }) {
   const up = e => {
     if (!down) return;
     const click = !down.moved && Date.now() - down.t < 500 ? down : null;
-    if (down.path === 'mouse' && android() && document.activeElement !== hidden) { hidden.value = ''; hidden.focus({ preventScroll: true }); }
     if (down.path === 'mouse') send({ type: 'mouse', phase: 'up', ...at(e), clicks: lastDown.n, mods: keyMods(e) });
     else send({ type: 'touch', phase: e.type === 'pointercancel' ? 'cancel' : 'end', points: [], t: e.timeStamp });
     down = null;
     // a customer's click, or a finger tap (agent on a phone), opens typing right away: a phone keyboard only opens
     // inside the tap. An agent's mouse click opens it on the focus reply.
-    const hit = click && (role === 'customer' || click.path === 'finger') && e.type === 'pointerup' && hitEditable(editables, click.x, click.y);
-    if (hit) openKeyboard(hit);
+    // The address bar sends no focus reply.
+    const hit = click && e.type === 'pointerup' && hitEditable(editables, click.x, click.y);
+    if (hit && (role === 'customer' || click.path === 'finger' || hit.inputType === 'address')) openKeyboard(hit);
+    else if (click && address) leaveAddress();
   };
   overlay.addEventListener('pointerup', up);
   overlay.addEventListener('pointercancel', up);
@@ -138,7 +135,7 @@ export function initInput({ send, overlay, role }) {
       if (phase === 'end' && tap && e.touches.length === 0 && Date.now() - tap.t < 500) {
         // iOS only raises the keyboard for focus() inside the tap handler itself, so decide locally now
         const hit = hitEditable(editables, tap.x, tap.y);
-        if (hit) openKeyboard(hit);
+        if (hit) openKeyboard(hit); else if (address) leaveAddress();
         tap = null;
       }
     };
@@ -161,6 +158,7 @@ export function initInput({ send, overlay, role }) {
   return {
     setEditables(items) { editables = items; },
     onFocus(m) {
+      if (address) { if (m.valueOnly) return; leaveAddress(); } // the page has the keyboard now
       if (!m.editable) {
         lastFocus = null;
         kbdBtn.classList.add('hidden');

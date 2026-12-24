@@ -9,15 +9,11 @@ import { attachClientSockets, attachAgentSockets } from './sockets.js';
 import { createRooms } from './rooms.js';
 import { createPool } from './pool.js';
 import { randomBytes } from 'node:crypto';
-import { TARGETS, resolveTarget } from './targets.js';
 
 const CERT_DIR = process.env.CERT_DIR ?? '/app/certs';
 const WEB_DIR = process.env.WEB_DIR ?? '/app/web';
 const HTTPS_PORT = Number(process.env.HTTPS_PORT ?? 8443);
 const JANUS_URL = process.env.JANUS_URL ?? 'ws://janus:8188';
-const TARGET = resolveTarget(process.env.SHARE_TARGET);
-const T = TARGETS[TARGET];
-console.log('share target', TARGET);
 
 async function connectJanus() {
   for (let i = 0; ; i++) {
@@ -27,12 +23,12 @@ async function connectJanus() {
 }
 const janus = await connectJanus();
 console.log('janus session', janus.sessionId);
-const docker = createDocker({ target: TARGET });
+const docker = createDocker();
 await docker.removeAllBrowsers().catch(e => console.error('cleanup', e.message));
-const pool = createPool({ docker, makeToken: () => randomBytes(16).toString('hex'), size: Number(process.env.POOL_SIZE ?? T.poolSize),
-  startTimeoutMs: T.startTimeoutMs, maxAgeMs: T.maxAgeMs, maxContainers: T.maxContainers });
-const rooms = createRooms({ janus, ctrlHandle: await janus.attach(), docker, pool, target: TARGET,
-  shareTimeoutMs: T.shareTimeoutMs, maxShares: T.maxShares });
+const pool = createPool({ docker, makeToken: () => randomBytes(16).toString('hex'), size: Number(process.env.POOL_SIZE ?? 2),
+  startTimeoutMs: 60 * 1000, maxAgeMs: 30 * 60 * 1000 });
+// maxShares: GeForce drivers cap concurrent NVENC sessions; waiting containers don't encode, so they don't count
+const rooms = createRooms({ janus, ctrlHandle: await janus.attach(), docker, pool, shareTimeoutMs: 15000, maxShares: 3 });
 
 const httpsServer = https.createServer({
   key: fs.readFileSync(path.join(CERT_DIR, 'key.pem')),

@@ -136,25 +136,3 @@ test('docker create failure is logged and retried on the next tick', async () =>
   mock.timers.tick(5000); await flush();
   assert.equal(docker.created.length, 2);
 });
-
-test('maxContainers counts taken containers: no replacement until release', async () => {
-  pool = createPool({ docker, makeToken: () => 'tok' + ++n, size: 1, maxContainers: 1, random: () => 0.5 });
-  pool.fill(); await flush();
-  const c1 = await boot(1);
-  const taken = pool.take(); await flush();
-  answer(c1); await taken;
-  mock.timers.tick(5000); await flush(); // a health tick also refills
-  assert.equal(docker.created.length, 1);
-  pool.release();
-  await flush();
-  assert.equal(docker.created.length, 2);
-});
-
-test('maxContainers still starts one for a waiting take', async () => {
-  pool = createPool({ docker, makeToken: () => 'tok' + ++n, size: 0, maxContainers: 1, random: () => 0.5 });
-  pool.fill(); await flush();
-  assert.equal(docker.created.length, 0);
-  pool.take();
-  await flush();
-  assert.equal(docker.created.length, 1);
-});

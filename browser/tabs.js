@@ -1,13 +1,20 @@
-import { toUrl } from './url.js';
 import { INJECT_SRC } from './inject.js';
 
-// Tabs of the shared browser. Every page goes through register() exactly once, whether we opened
-// it (newTab) or the site did (window.open); the agent owns the tab list and broadcasts it.
+// The pages of the shared browser. People open, switch and close tabs in Chrome's own window; here every page gets the
+// customer's identity and our script (inject.js), and we follow which one is in front.
+const TOOLBAR = 87; // px: Chrome's tab strip + address bar row
 export class Tabs {
   static async create(browser, opts) {
     const t = new Tabs(browser, opts);
-    const bc = await browser.target().createCDPSession();
-    await bc.send('Browser.setDownloadBehavior', { behavior: 'deny' });
+    t.cdp = await browser.target().createCDPSession();
+    await t.cdp.send('Browser.setDownloadBehavior', { behavior: 'deny' });
+    // a page nobody sees, to fill the clipboard (needs a secure page that counts as focused) and to set Chrome's zoom:
+    // of the pages that may, chrome://settings crashes Chrome when hidden
+    const { targetId } = await t.cdp.send('Target.createTarget', { url: 'chrome://password-manager/passwords', hidden: true });
+    const helper = await browser.waitForTarget(x => x._targetId === targetId, { timeout: 5000 });
+    t.helper = await helper.createCDPSession();
+    await t.helper.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await t.#setZoom();
     browser.on('targetcreated', async target => {
       if (target.type() !== 'page') return;
       const page = await target.page().catch(() => null);
@@ -15,17 +22,18 @@ export class Tabs {
     });
     const [first] = await browser.pages();
     await t.#adopt(first);
-    await t.go(t.startUrl);
+    await first.goto(t.startUrl, { waitUntil: 'domcontentloaded', timeout: 15000 }).catch(e => console.error('goto', t.startUrl, e.message));
+    await first.bringToFront(); // a new window starts with the address bar focused
     return t;
   }
 
-  // ua, platform, langs, tz, uaData: the customer's device, so every tab looks like their browser (deviceInfo in web/lib.js)
-  constructor(browser, { width, height, ua, platform, langs, tz, uaData, startUrl, maxTabs = 5, emit }) {
-    Object.assign(this, { browser, width, height, ua, platform, langs, tz, uaData, startUrl, maxTabs, emit });
+  // width, height, zoom: the screen (compositor.js screenSize). ua, platform, langs, tz, uaData: the customer's device, so
+  // every tab looks like their browser (deviceInfo in web/lib.js)
+  constructor(browser, { width, height, zoom = 1, ua, platform, langs, tz, uaData, startUrl, maxTabs = 5, emit }) {
+    Object.assign(this, { browser, width, height, zoom, ua, platform, langs, tz, uaData, startUrl, maxTabs, emit });
     this.geo = null; // the customer's position, once they allowed a site to read it (natives.js)
-    this.entries = new Map(); // id -> { id, page, cdp, title }
+    this.entries = new Map(); // id -> { id, page, cdp }
     this.registering = new Map(); // page -> Promise<entry>
-    this.reserved = 0;
     this.seq = 0;
     this.activeId = null;
     this.hooks = [];
@@ -38,81 +46,71 @@ export class Tabs {
   }
   onPageMessage(fn) { this.pageHandlers.push(fn); }
 
-  async newTab(url = this.startUrl) {
-    if (this.entries.size + this.reserved >= this.maxTabs) return this.#tooMany();
-    this.reserved++; // counted synchronously so concurrent "+" presses can't overshoot
-    let entry;
-    try { entry = await this.#register(await this.browser.newPage()); } finally { this.reserved--; }
-    await this.activate(entry.id);
-    await this.#goto(entry.page, url);
-    return entry.id;
+  setSize({ width, height, zoom }) {
+    Object.assign(this, { width, height, zoom });
+    this.#setZoom();
+    for (const e of this.entries.values()) this.#metrics(e);
   }
-
-  async close(id) {
-    const e = this.entries.get(id);
-    if (!e) return;
-    // kiosk Chrome exits when its last tab closes, so open the replacement first
-    if (this.entries.size === 1) await this.newTab();
-    this.#forget(e);
-    await e.page.close({ runBeforeUnload: false }).catch(() => {});
-  }
-
-  async activate(id) {
-    const e = this.entries.get(id);
-    if (!e) return;
-    this.activeId = id;
-    await e.page.bringToFront();
-    this.#emitState();
-    this.#rescan(e);
-  }
-
-  go(input) { return this.#goto(this.activePage(), toUrl(input)); }
-  back() { return this.activePage().goBack({ waitUntil: 'domcontentloaded' }).catch(() => null); }
-  forward() { return this.activePage().goForward({ waitUntil: 'domcontentloaded' }).catch(() => null); }
-  reload() { return this.activePage().reload({ waitUntil: 'domcontentloaded' }).catch(() => null); }
-
-  async setViewport(width, height) {
-    Object.assign(this, { width, height });
-    await Promise.all([...this.entries.values()].map(e => this.#emulate(e.cdp)));
-  }
-
-  activeEntry() { return this.entries.get(this.activeId); }
-  activePage() { return this.activeEntry().page; }
-  activeCdp() { return this.activeEntry().cdp; }
+  activePage() { return this.entries.get(this.activeId)?.page; }
   entryOf(id) { return this.entries.get(id); }
 
-  state() {
-    return {
-      tabs: [...this.entries.values()].map(e => ({ id: e.id, title: e.title, url: e.page.url() })),
-      activeId: this.activeId,
-    };
+  resync() { this.activePage()?.evaluate('window.__cbRescan && window.__cbRescan()').catch(() => {}); }
+
+  // The page that has the keyboard, or null: Chrome's own UI has it (address bar, menu, an alert). A page stopped by an
+  // alert can't answer, hence the time limit.
+  focused() {
+    return new Promise(resolve => {
+      const asked = [...this.entries.values()].map(e => e.page.evaluate('document.hasFocus()').then(yes => { if (yes) resolve(e); }, () => {}));
+      Promise.all(asked).then(() => resolve(null));
+      setTimeout(() => resolve(null), 300);
+    });
   }
 
-  resync() {
-    this.#emitState();
-    if (this.activeEntry()) this.#rescan(this.activeEntry());
+  // Chrome's default zoom, for every page there is and will be. Its lists (<select>, suggestions) open in the right place
+  // with it; with the scale of setDeviceMetricsOverride they don't. The API is there once the helper page has loaded.
+  #setZoom() {
+    return this.helper.send('Runtime.evaluate', { awaitPromise: true, expression: `(async () => {
+      for (let i = 0; i < 100 && !window.chrome?.settingsPrivate; i++) await new Promise(r => setTimeout(r, 20));
+      await new Promise(r => chrome.settingsPrivate.setDefaultZoom(${this.zoom}, r));
+    })()` }).then(r => { if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description); }).catch(e => console.error('zoom', e.message));
   }
 
-  #rescan(e) { e.page.evaluate('window.__cbRescan && window.__cbRescan()').catch(() => {}); }
+  copy(text) {
+    return this.helper.send('Runtime.evaluate', { userGesture: true, awaitPromise: true, expression: `navigator.clipboard.writeText(${JSON.stringify(text)})` });
+  }
 
-  // editables/focus/clipboard only matter for the visible tab; other page messages go to registered handlers
   #onPageEvent(id, json) {
     let m; try { m = JSON.parse(json); } catch { return; }
-    if (['editables', 'focus', 'clipboard'].includes(m.type)) { if (id === this.activeId) this.emit(m); return; }
+    if (m.type === 'active') { this.activeId = id; return; }
+    if (m.type === 'layout') { const e = this.entries.get(id); if (e && e.phone !== m.phone) { e.phone = m.phone; this.#metrics(e); } return; }
+    // these only matter for the page in front; other page messages go to registered handlers
+    if (m.type === 'editables') { if (id === this.activeId) this.emit({ type: 'editables', items: this.#onScreen(this.entries.get(id), m) }); return; }
+    if (['focus', 'clipboard'].includes(m.type)) { if (id === this.activeId) this.emit(m); return; }
     for (const h of this.pageHandlers) h(id, m);
   }
 
-  // pages the site opened: register, enforce the cap, focus the new tab
+  // Page fractions -> screen fractions: the page fills the window below Chrome's own bars. The address bar is a field
+  // too, so that a tap on it opens the phone's keyboard; a site's popup window has none.
+  #onScreen(e, { items, viewH }) {
+    const top = this.height - viewH, scale = viewH / this.height;
+    if (e && e.top !== top && top > 0 && top < 200) { e.top = top; this.#metrics(e); }
+    const fields = items.map(i => ({ ...i, y: top / this.height + i.y * scale, h: i.h * scale }));
+    if (top >= TOOLBAR - 5) fields.unshift({ inputType: 'address', value: '', x: 115 / this.width, w: (this.width - 250) / this.width, y: 44 / this.height, h: 40 / this.height });
+    return fields;
+  }
+
+  // pages the site or the people opened: register and enforce the cap
   async #adopt(page) {
     const known = this.registering.has(page);
     const e = await this.#register(page);
     if (known) return;
     if (this.entries.size > this.maxTabs) {
-      this.#forget(e);
+      this.entries.delete(e.id);
       await page.close({ runBeforeUnload: false }).catch(() => {});
-      return this.#tooMany();
+      this.emit({ type: 'notice', text: `탭은 최대 ${this.maxTabs}개까지 열 수 있어요` });
+      return;
     }
-    await this.activate(e.id);
+    if (await page.evaluate('!document.hidden').catch(() => false)) { this.activeId = e.id; this.resync(); }
   }
 
   #register(page) {
@@ -121,37 +119,36 @@ export class Tabs {
   }
 
   async #setup(page) {
-    const e = { id: `t${++this.seq}`, page, title: '' };
+    const e = { id: `t${++this.seq}`, page, top: TOOLBAR, phone: true };
     e.cdp = await page.createCDPSession();
-    await this.#emulate(e.cdp);
+    await this.#emulate(e);
     // a Safari customer has no navigator.userAgentData; an overridden UA leaves an empty one behind, so drop it
     if (this.ua && !this.uaData) await page.evaluateOnNewDocument('delete Navigator.prototype.userAgentData');
     await page.exposeFunction('__cbEmit', json => this.#onPageEvent(e.id, json));
     await page.evaluateOnNewDocument(INJECT_SRC);
     page.evaluate(INJECT_SRC).catch(() => {}); // the document already loading (window.open) missed evaluateOnNewDocument
     this.entries.set(e.id, e);
-    const refresh = async () => {
-      e.title = await page.title().catch(() => e.title);
-      this.#emitState();
-    };
-    page.on('framenavigated', f => { if (f === page.mainFrame()) refresh(); });
-    page.on('load', refresh);
-    page.on('close', () => this.#forget(e));
+    page.on('close', () => {
+      this.entries.delete(e.id);
+      if (this.activeId === e.id) this.activeId = [...this.entries.keys()].at(-1) ?? null; // until the page now in front reports
+    });
     for (const h of this.hooks) await h(e);
     return e;
   }
 
-  #forget(e) {
-    if (!this.entries.delete(e.id)) return;
-    if (this.activeId === e.id) {
-      const next = [...this.entries.keys()].at(-1);
-      if (next) this.activate(next); else this.activeId = null;
-    } else this.#emitState();
+  // size 0 = the real window's. mobile: as on a phone, a site without a phone layout is laid out 980px wide and shown
+  // whole; Chrome ignores the zoom then, so only for those sites. positionY: with this override Chrome takes the
+  // page to start at the top of the screen and would open <select> lists that much too high.
+  #metrics(e) {
+    return e.cdp.send('Emulation.setDeviceMetricsOverride', { width: 0, height: 0, deviceScaleFactor: 0, mobile: !e.phone,
+      screenWidth: this.width, screenHeight: this.height, positionX: 0, positionY: e.top }).catch(err => console.error('metrics', err.message));
   }
 
-  #emulate(cdp) {
+  #emulate(e) {
+    const { cdp } = e;
     return Promise.all([
-      cdp.send('Emulation.setDeviceMetricsOverride', { width: this.width, height: this.height, deviceScaleFactor: 0, mobile: true }),
+      this.#metrics(e),
+      cdp.send('Emulation.setScrollbarsHidden', { hidden: true }), // a phone's take no room
       cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }),
       // Chrome was launched before the customer was known (warm pool), so their identity goes on every tab here.
       // Without uaData (Safari) Chrome sends no Sec-CH-UA headers, as Safari doesn't.
@@ -169,16 +166,4 @@ export class Tabs {
     this.geo = geo;
     await Promise.all([...this.entries.values()].map(e => e.cdp.send('Emulation.setGeolocationOverride', geo).catch(() => {})));
   }
-
-  async #goto(page, url) {
-    try { await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 15000 }); }
-    catch (err) { console.error('goto', url, err.message); }
-  }
-
-  #tooMany() {
-    this.emit({ type: 'notice', text: '탭은 최대 5개까지 열 수 있어요' });
-    return null;
-  }
-
-  #emitState() { this.emit({ type: 'state', ...this.state() }); }
 }

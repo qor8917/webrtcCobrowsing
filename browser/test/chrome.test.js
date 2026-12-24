@@ -1,18 +1,22 @@
-import { test, after } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setup } from './helpers.js';
-import { skip as noGpu } from './gpu.js';
+import { startCompositor } from '../compositor.js';
+import { launchChrome } from '../chrome.js';
 
-const ctx = await setup();
-after(() => ctx.close());
-
-test('WebGL pages render on the CPU (SwiftShader) while page compositing stays in software', { skip: !noGpu && 'the CPU image only' }, async () => {
-  const renderer = await ctx.tabs.activePage().evaluate(() => {
-    const gl = document.createElement('canvas').getContext('webgl');
-    if (!gl) return null;
-    return gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL);
-  });
-  assert.match(renderer ?? 'no webgl', /SwiftShader/);
-  const { gpu } = await (await ctx.browser.target().createCDPSession()).send('SystemInfo.getInfo');
-  assert.equal(gpu.featureStatus.gpu_compositing, 'disabled_software');
+test('on the compositor, WebGL and page compositing run on the NVIDIA GPU', { timeout: 30000 }, async () => {
+  const comp = await startCompositor({ width: 500, height: 860 });
+  let browser;
+  try {
+    browser = await launchChrome({ wayland: comp.display });
+    const [page] = await browser.pages();
+    const [renderer, size] = await page.evaluate(() => {
+      const gl = document.createElement('canvas').getContext('webgl');
+      return [gl?.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL), [outerWidth, outerHeight]];
+    });
+    assert.match(renderer ?? 'no webgl', /NVIDIA/);
+    assert.deepEqual(size, [500, 860], 'the window fills the compositor output');
+    const { gpu } = await (await browser.target().createCDPSession()).send('SystemInfo.getInfo');
+    assert.equal(gpu.featureStatus.gpu_compositing, 'enabled');
+    assert.match(gpu.featureStatus.rasterization, /^enabled/);
+  } finally { await browser?.close().catch(() => {}); comp.stop(); }
 });

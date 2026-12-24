@@ -17,9 +17,7 @@ services:
       - JANUS_URL=ws://janus:8188
       - JANUS_SECRET=${JANUS_SECRET:?set JANUS_SECRET in .env}
       - AGENT_WS=ws://server:3001/agent
-      # what a share shows: android (emulator, default), chrome, or chrome-gpu (Linux + NVIDIA); restart the server to switch
-      - SHARE_TARGET=${SHARE_TARGET:-android}
-      # chrome-gpu: empty = found by itself; set it only to pick another one (/dev/dri/renderD...)
+      # empty = found by itself; set it only to pick another one (/dev/dri/renderD...)
       - GPU_RENDER_NODE=${GPU_RENDER_NODE:-}
     ports:
       - "8443:8443"
@@ -30,21 +28,11 @@ services:
       - janus
     restart: unless-stopped
   browser-image:
-    build: ./browser
-    image: cobrowse-browser
-    profiles: ["image"]
-  browser-gpu-image:
     build:
       context: ./browser
-      dockerfile: Dockerfile.gpu
       args:
         - APT_MIRROR=${APT_MIRROR:-http://archive.ubuntu.com}
     image: cobrowse-browser-gpu
-    # its own profile: only a Linux + NVIDIA host needs this image
-    profiles: ["gpu-image"]
-  android-image:
-    build: ./android
-    image: cobrowse-android
     profiles: ["image"]
 networks:
   default:

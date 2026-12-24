@@ -1,23 +1,23 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { startDisplay, launchChrome } from '../chrome.js';
+import { launchChrome } from '../chrome.js';
 import { startCompositor } from '../compositor.js';
+import { handleInput } from '../input.js';
 import { Tabs } from '../tabs.js';
-import { skip as noGpu } from './gpu.js';
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
 export const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
+export const wait = ms => new Promise(r => setTimeout(r, ms));
 
 export async function waitFor(fn, ms = 5000) {
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();
     if (v) return v;
-    if (Date.now() > end) throw new Error('waitFor timeout');
-    await new Promise(r => setTimeout(r, 25));
+    if (Date.now() > end) throw new Error('waitFor timeout: ' + fn);
+    await wait(25);
   }
 }
 
@@ -30,49 +30,43 @@ function fixtureServer() {
   return new Promise(r => server.listen(0, '127.0.0.1', () => r({ server, base: `http://127.0.0.1:${server.address().port}` })));
 }
 
-// In the GPU image the same tests run on the compositor, as the agent does there.
-// One display + chrome + Tabs per test file (node --test runs files one at a time, see package.json).
+// One screen + Chrome + Tabs per test file (node --test runs files one at a time, see package.json).
 // opts: the customer's identity for Tabs (ua, platform, langs, tz, uaData)
-export async function setup({ dpr = 1, width = 360, height = 640, ...opts } = {}) {
+// The default is a 390px wide phone: Chrome's smallest window, with the pages zoomed (compositor.js screenSize).
+export async function setup({ width = 500, height = 860, zoom = 500 / 390, ...opts } = {}) {
   const { server, base } = await fixtureServer();
-  const comp = noGpu ? null : await startCompositor({ width, height });
-  const display = comp ? null : await startDisplay();
-  const browser = await launchChrome({ dpr, ua: MOBILE_UA, wayland: comp?.display });
+  const screen = await startCompositor({ width, height });
+  const browser = await launchChrome({ ua: MOBILE_UA, wayland: screen.display });
   const emitted = [];
   const startUrl = `${base}/page.html`;
-  const tabs = await Tabs.create(browser, { width, height, ...opts, startUrl, emit: m => emitted.push(m) });
+  const tabs = await Tabs.create(browser, { width, height, zoom, ...opts, startUrl, emit: m => emitted.push(m) });
+  await wait(600); // Chrome drops input in its window's first moments; people only see the picture later
+  const input = m => handleInput(tabs, screen, m);
+  const at = (x, y) => ({ x: x / width, y: y / height });
   const ctx = {
-    base, startUrl, browser, tabs, emitted, viewport: { width, height },
+    screen, base, startUrl, browser, tabs, emitted, input, width, height,
+    page: () => tabs.activePage(),
+    urls: () => [...tabs.entries.values()].map(e => e.page.url()),
     last: type => emitted.findLast(m => m.type === type),
+    // the middle of an element, as a fraction of the screen (the page sits below Chrome's bars)
     async centerOf(selector) {
       const r = await tabs.activePage().$eval(selector, e => {
-        if (e.getBoundingClientRect().bottom > innerHeight || e.getBoundingClientRect().top < 0) e.scrollIntoView({ block: 'center' }); const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
-      return { x: r.x / ctx.viewport.width, y: r.y / ctx.viewport.height };
+        if (e.getBoundingClientRect().bottom > innerHeight || e.getBoundingClientRect().top < 0) e.scrollIntoView({ block: 'center' });
+        const b = e.getBoundingClientRect();
+        const v = visualViewport, px = v.scale * devicePixelRatio; // page px -> screen px
+        return { x: (b.x + b.width / 2) * px, y: (b.y + b.height / 2 - v.height) * px };
+      });
+      return at(r.x, height + r.y);
     },
-    async tap(selector) {
-      const { x, y } = await ctx.centerOf(selector);
-      const p = { x: x * ctx.viewport.width, y: y * ctx.viewport.height, id: 0 };
-      await tabs.activeCdp().send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] });
-      await tabs.activeCdp().send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    },
-    async close() {
-      await browser.close().catch(() => {});
-      comp ? comp.stop() : display.kill();
-      server.close();
-    },
+    async tapAt(p) { await input({ type: 'touch', phase: 'start', points: [{ ...p, id: 0 }] }); await wait(30); await input({ type: 'touch', phase: 'end', points: [] }); },
+    // as a person does: the mouse travels to the point first
+    async clickAt(p) { for (let i = 5; i >= 0; i--) { await input({ type: 'mouse', phase: 'move', x: p.x, y: Math.max(0, p.y - i * 0.01) }); await wait(16); } await input({ type: 'mouse', phase: 'down', ...p, clicks: 1 }); await wait(30); await input({ type: 'mouse', phase: 'up', ...p, clicks: 1 }); },
+    tap: async selector => ctx.tapAt(await ctx.centerOf(selector)),
+    click: async selector => ctx.clickAt(await ctx.centerOf(selector)),
+    px: (x, y) => ctx.clickAt(at(x, y)), // a click at screen pixels: Chrome's own UI
+    key: (key, code = key, mods = 0) => input({ type: 'key', key, code, mods }),
+    text: value => input({ type: 'text', value, selStart: value.length, selEnd: value.length }),
+    async close() { await browser.close().catch(() => {}); screen.stop(); server.closeAllConnections(); server.close(); },
   };
   return ctx;
 }
-
-// One RGB pixel of the virtual screen, via the same x11grab path the stream uses.
-export function pixel(x, y) {
-  return new Promise((resolve, reject) => {
-    const p = spawn('ffmpeg', ['-loglevel', 'error', '-f', 'x11grab', '-video_size', '2000x2000', '-i', ':99.0+0,0',
-      '-frames:v', '1', '-vf', `crop=1:1:${x}:${y}`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']);
-    const chunks = [];
-    p.stdout.on('data', c => chunks.push(c));
-    p.on('error', reject);
-    p.on('exit', code => (code === 0 ? resolve([...Buffer.concat(chunks)]) : reject(new Error('ffmpeg exit ' + code))));
-  });
-}
-export const isRed = ([r, g, b]) => r > 200 && g < 60 && b < 60;

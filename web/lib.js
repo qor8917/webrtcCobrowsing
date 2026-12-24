@@ -1,14 +1,12 @@
 // Pure helpers shared by the client pages (unit-tested with node:test).
-export const TOOLBAR_H = 88; // tab row 40 + url row 48
 
 // The customer's browser identity too: the shared Chrome takes their UA, platform, languages, time zone and,
 // for a Chromium customer, their client hints (uaData), so sites see one consistent browser (browser/tabs.js).
-// toolbarH: what the tab/URL bars take from the height; an android share has none (it shows its own system bars)
-export function deviceInfo(win, uaData, toolbarH = TOOLBAR_H) {
+export function deviceInfo(win, uaData) {
   const n = win.navigator;
   let tz;
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch {}
-  return { w: win.innerWidth, h: win.innerHeight - toolbarH, dpr: win.devicePixelRatio, ua: n.userAgent,
+  return { w: win.innerWidth, h: win.innerHeight, dpr: win.devicePixelRatio, ua: n.userAgent,
     ...(n.platform && { platform: n.platform.slice(0, 64) }),
     ...(n.languages?.length && { langs: n.languages.slice(0, 10) }),
     ...(tz && { tz }),

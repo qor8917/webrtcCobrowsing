@@ -9,11 +9,12 @@ const uaData = { brands: [{ brand: 'Chromium', version: '131' }, { brand: 'Googl
   platform: 'Android', platformVersion: '15.0.0', architecture: '', model: 'SM-S928N', bitness: '' };
 const t = await setup({ ua: UA, uaData });
 after(() => t.close());
+// a tab someone opens in Chrome: ours once it is registered
+const newPage = async () => { const page = await t.browser.newPage(); await waitFor(() => t.tabs.entries.size === 2); return page; };
 
 test('the first tab and new tabs send the customer UA', async () => {
-  assert.equal(await t.tabs.activePage().evaluate('navigator.userAgent'), UA);
-  const id = await t.tabs.newTab();
-  const page = t.tabs.entryOf(id).page;
+  assert.equal(await t.page().evaluate('navigator.userAgent'), UA);
+  const page = await newPage();
   assert.equal(await page.evaluate('navigator.userAgent'), UA);
   // the request header too, not just the JS property
   const res = await page.goto(`${t.base}/page.html`);
@@ -22,6 +23,5 @@ test('the first tab and new tabs send the customer UA', async () => {
   assert.match(h['sec-ch-ua'], /"Google Chrome";v="131"/);
   assert.equal(h['sec-ch-ua-platform'], '"Android"');
   assert.equal(await page.evaluate('navigator.userAgentData.mobile'), true);
-  await t.tabs.close(id);
-  await waitFor(() => t.tabs.entries.size === 1);
+  await page.close();
 });

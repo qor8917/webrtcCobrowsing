@@ -62,10 +62,6 @@ test('key shapes and text cap', () => {
   assert.equal(validateClient({ type: 'wheel', x: 0.5, y: 0.5, dy: 100, mods: 1.5 }, 'agent'), false);
   assert.equal(validateClient({ type: 'text', value: '보험', selStart: 2, selEnd: 2 }, 'customer'), true);
   assert.equal(validateClient({ type: 'text', value: 'x'.repeat(10001), selStart: 0, selEnd: 0 }, 'customer'), false);
-  assert.equal(validateClient({ type: 'compose', text: '안', end: false }, 'agent'), true);
-  assert.equal(validateClient({ type: 'compose', text: '', end: true }, 'customer'), true);
-  assert.equal(validateClient({ type: 'compose', text: 'x'.repeat(101), end: true }, 'agent'), false);
-  assert.equal(validateClient({ type: 'compose', text: '안' }, 'agent'), false);
 });
 test('share signaling shapes', () => {
   assert.equal(validateClient({ type: 'share-answer', jsep: { type: 'answer', sdp: 'v=0' } }, 'customer'), true);
@@ -81,16 +77,7 @@ test('share signaling shapes', () => {
   assert.equal(validateClient({ type: 'call-ice', target: 'sub', candidate: { candidate: 'c' } }, 'agent'), true);
   assert.equal(validateClient({ type: 'call-ice', target: 'other', candidate: null }, 'agent'), false);
 });
-test('tab, nav, replies', () => {
-  assert.equal(validateClient({ type: 'tab', action: 'new' }, 'customer'), true);
-  assert.equal(validateClient({ type: 'tab', action: 'close', id: 't1' }, 'customer'), true);
-  assert.equal(validateClient({ type: 'tab', action: 'kill' }, 'customer'), false);
-  assert.equal(validateClient({ type: 'nav', action: 'go', url: 'naver.com' }, 'agent'), true);
-  assert.equal(validateClient({ type: 'nav', action: 'go', url: 'x'.repeat(2049) }, 'agent'), false);
-  assert.equal(validateClient({ type: 'dialog-reply', id: 'd1', accept: true }, 'agent'), true);
-  assert.equal(validateClient({ type: 'dialog-reply', id: 'd1', accept: 'yes' }, 'agent'), false);
-  assert.equal(validateClient({ type: 'pick-reply', id: 'p1', value: ['a', 'b'] }, 'agent'), true);
-  assert.equal(validateClient({ type: 'pick-reply', id: 'p1', value: 3 }, 'agent'), false);
+test('wheel', () => {
   assert.equal(validateClient({ type: 'wheel', x: 0.5, y: 0.5, dy: 120 }, 'agent'), true);
   assert.equal(validateClient({ type: 'wheel', x: 0.5, y: 0.5, dy: 99999 }, 'agent'), false);
 });
@@ -109,7 +96,7 @@ test('unknown types and garbage rejected', () => {
 });
 test('FORWARD_TYPES', () => {
   assert.deepEqual([...FORWARD_TYPES].sort(),
-    ['compose', 'dialog-reply', 'file-reply', 'key', 'mouse', 'nav', 'pick-reply', 'tab', 'text', 'touch', 'wheel']);
+    ['file-reply', 'key', 'mouse', 'text', 'touch', 'wheel']);
 });
 
 test('mouse: a PC pointer as a real mouse (selects text), normalized point, 1-3 clicks', () => {

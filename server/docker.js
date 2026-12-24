@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import http from 'node:http';
-import { TARGETS } from './targets.js';
 
 const AGENT_WS = process.env.AGENT_WS ?? 'ws://server:3001/agent';
 const GiB = 1024 * 1024 * 1024;
@@ -35,37 +34,23 @@ export function nvidiaRenderNode(drm = '/sys/class/drm') {
   return `/dev/dri/${node}`;
 }
 
-// What each kind of GPU access (targets.js `gpu`) adds to a container
-const GPU = {
-  // Docker Desktop (WSL2) hands the Windows GPU in as /dev/dxg; Mesa's d3d12 driver needs WSL's DirectX libraries
-  wsl: () => ({ env: ['LD_LIBRARY_PATH=/usr/lib/wsl/lib'], binds: ['/usr/lib/wsl:/usr/lib/wsl:ro'] }),
-  // NVIDIA Container Toolkit brings the driver (all = also EGL and NVENC); the render node is for the compositor
-  nvidia: () => ({ env: ['NVIDIA_DRIVER_CAPABILITIES=all', 'GPU_PIPELINE=1'], device: process.env.GPU_RENDER_NODE || nvidiaRenderNode() }),
-};
-
-// A pool container knows no customer yet: size, UA and RTP port arrive later in the `claim` message.
-// Each target is its own image (browser/ or android/); the shared label lets one cleanup remove either.
-export function containerSpec({ token, target }) {
-  const t = TARGETS[target];
-  const gpu = t.gpu && GPU[t.gpu]();
-  // the emulator is unusably slow without hardware virtualization (kvm)
-  const devices = [t.kvm && '/dev/kvm', gpu?.device].filter(Boolean);
+// A pool container (browser/) knows no customer yet: size, UA and RTP port arrive later in the `claim` message.
+export function containerSpec({ token }) {
+  const node = process.env.GPU_RENDER_NODE || nvidiaRenderNode();
   return {
-    Image: t.image,
+    Image: 'cobrowse-browser-gpu',
     Labels: { cobrowse: '1' },
-    Env: [`TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus', 'START_URL=https://www.google.com',
-      ...(gpu ? gpu.env : [])],
+    // NVIDIA Container Toolkit brings the driver (all = also EGL and NVENC); the render node is for the compositor
+    Env: [`TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus', 'START_URL=https://www.google.com', 'NVIDIA_DRIVER_CAPABILITIES=all'],
     HostConfig: {
-      NetworkMode: 'cobrowse-net', Memory: t.memoryGiB * GiB, NanoCpus: t.cpus * 1e9, AutoRemove: true,
-      ...(t.shmGiB && { ShmSize: t.shmGiB * GiB }),
-      ...(devices.length && { Devices: devices.map(d => ({ PathOnHost: d, PathInContainer: d, CgroupPermissions: 'rwm' })) }),
-      ...(gpu && { DeviceRequests: [{ Count: -1, Capabilities: [['gpu']] }] }),
-      ...(gpu?.binds && { Binds: gpu.binds }),
+      NetworkMode: 'cobrowse-net', Memory: 2 * GiB, NanoCpus: 4e9, ShmSize: GiB, AutoRemove: true,
+      Devices: [{ PathOnHost: node, PathInContainer: node, CgroupPermissions: 'rwm' }],
+      DeviceRequests: [{ Count: -1, Capabilities: [['gpu']] }],
     },
   };
 }
 
-export function createDocker({ api = dockerApi, target } = {}) {
+export function createDocker({ api = dockerApi } = {}) {
   const ok = (r, what) => {
     if (r.status >= 300) throw new Error(`docker ${what} failed (${r.status}): ${r.json?.message ?? ''}`);
     return r;
@@ -76,7 +61,7 @@ export function createDocker({ api = dockerApi, target } = {}) {
   };
   return {
     async createBrowser(opts) {
-      const { json } = ok(await api('POST', '/containers/create', containerSpec({ ...opts, target })), 'create');
+      const { json } = ok(await api('POST', '/containers/create', containerSpec(opts)), 'create');
       ok(await api('POST', `/containers/${json.Id}/start`), 'start');
       return json.Id;
     },
