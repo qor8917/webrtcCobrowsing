@@ -121,12 +121,12 @@ test('detach', async () => {
   assert.ok(lastOf('detach'));
 });
 
-test('mountpointBody pins h264 settings', () => {
+test('mountpointBody pins h264 settings, and keeps sound and picture in separate streams', () => {
   assert.deepEqual(mountpointBody(5000, 5000), {
     request: 'create', type: 'rtp', id: 5000, description: 'cobrowse-5000', permanent: false,
     media: [{ type: 'video', mid: 'v', port: 5000, pt: 96, codec: 'h264',
-              fmtp: 'profile-level-id=42e028;packetization-mode=1' },
-            { type: 'audio', mid: 'a', port: 5002, pt: 111, codec: 'opus', fmtp: 'stereo=1;sprop-stereo=1' }],
+              fmtp: 'profile-level-id=42e028;packetization-mode=1', msid: 'screen v' },
+            { type: 'audio', mid: 'a', port: 5002, pt: 111, codec: 'opus', fmtp: 'stereo=1;sprop-stereo=1', msid: 'sound a' }],
   });
 });
 

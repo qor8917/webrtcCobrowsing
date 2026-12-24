@@ -51,25 +51,34 @@
 | 연결 | 프로토콜·포트 | 외부 공개 | 비고 |
 |---|---|---|---|
 | 페이지·시그널링 | HTTPS / WSS `8443` | 예 | 자체 서명 인증서 (`certs/`) |
-| 통화·공유화면 미디어 | UDP `20000-20100` | 예 | Janus `rtp_port_range`. 사람마다 통화 2개(보내기·받기) + 공유 1개 연결. 10000번대는 이 PC의 다른 컨테이너가 사용 중 |
+| 통화·공유화면 미디어 | UDP `20000-20100` | 예 | Janus `rtp_port_range`. 사람마다 통화 2개(보내기·받기) + 공유 1개 + 조작 1개(데이터 채널) 연결. 10000번대는 이 PC의 다른 컨테이너가 사용 중 |
 | 1:1 통화 | Janus VideoRoom 경유 (브라우저끼리 직접 연결 없음) | - | STUN 안 씀: Janus가 자기 주소(`nat_1_1_mapping`)를 알려줘요. TURN 없음 |
+| 공유 화면 조작 | WebRTC 데이터 채널, 위와 같은 UDP `20000-20100` | 예 | 브라우저 → Janus VideoRoom(데이터만 보내는 참가자, 아무도 구독 안 함) → `rtp_forward` → Node WAS 서버 ([web/input-channel.js](../web/input-channel.js), [server/input-port.js](../server/input-port.js)) |
+| Janus → Node WAS 서버 (조작) | UDP, 사람마다 빈 포트 하나 | 아니요 | 포트로 누구인지 구분하고, Janus가 보낸 것만 받아요 |
 | Node WAS 서버 → Janus 제어 | WS `8188` | 아니요 | `api_secret` 필요 |
 | 코브라우징 인스턴스 → Node WAS 서버 | WS `3001/agent` | 아니요 | 인스턴스마다 만들 때 준 일회용 토큰으로 인증 (`pool-ready`) |
 | 코브라우징 인스턴스 → Janus | RTP UDP `5000-5099` | 아니요 | 공유마다 4칸 고정: 영상 p, 영상 RTCP p+1, 소리 p+2, 소리 RTCP p+3 (p = 5000, 5004, …). 채널 ID = p |
 
 ## 5. 시그널링
 
-두 사람 모두 Node WAS 서버와 웹소켓 하나(`/ws`)로만 통신해요. Node WAS 서버는 모든 메시지를 [server/protocol.js](../server/protocol.js)에서 검사하고, 통과하지 못한 메시지는 버려요.
+두 사람 모두 Node WAS 서버와 웹소켓 하나(`/ws`)로 통신하고, **공유 화면을 조작하는 신호만 데이터 채널로** 보내요. Node WAS 서버는 두 길의 모든 메시지를 [server/protocol.js](../server/protocol.js)에서 검사하고, 통과하지 못한 메시지는 버려요.
 
 **클라이언트 → Node WAS 서버**
 - 방: `join`, `device` (고객만, 화면 크기·배율·UA·플랫폼·언어·시간대, 크롬 계열이면 클라이언트 힌트)
-- 통화: `call-publish` (내 카메라 offer), `call-answer` (상대 피드 offer에 대한 answer), `call-ice` (`target: pub|sub`)
+- 통화: `call-publish` (내 카메라 offer), `call-answer` (상대 피드 offer에 대한 answer), `call-ice` (`target: pub|sub|input`)
 - 나가기: `leave` (30초 재접속 대기 없이 상대에게 바로 알리고, 공유 중이면 공유도 끝냄)
 - 공유: `share-start`, `share-stop` (상담사만), `share-answer`, `share-ice`
-- 공유 브라우저로 전달: `touch`, `mouse`, `wheel`, `key`, `text`, `file-reply`, `geo-reply` (고객만, 고객 기기 위치 또는 거부)
+- 조작 채널 열기: `input-publish` (데이터 채널 offer). 입장할 때와 웹소켓이 다시 붙을 때마다 새로 열어요
+- 공유 브라우저로 전달: `file-reply` (최대 7MB라 데이터 채널로 못 보냄), `geo-reply` (고객만, 고객 기기 위치 또는 거부)
+
+**클라이언트 → Node WAS 서버 (데이터 채널)**
+- `touch`, `mouse`, `wheel`, `key`, `text`. 웹소켓으로 오면 무시해요
+- 채널 하나로 순서를 지키고, 사라지면 다시 보내요. 번호(`n`)를 붙여서, Janus → Node WAS 서버 구간(UDP)에서 빠지면 서버 로그에 `input: … lost`가 남아요. 다시 요청하지는 않아요
+- 카메라 연결과 따로 둬요. 같이 쓰면 상대방 브라우저도 입력한 글자를 받게 되고, 카메라가 없는 사람은 조작할 수 없어요
 
 **Node WAS 서버 → 클라이언트**
 - 방: `joined` (`published`: Janus에 내 카메라가 아직 올라가 있는지. 소켓만 다시 붙었으면 true라 다시 보내지 않아요), `peer-joined`, `peer-left`
+- 조작 채널: `input-answer`
 - 통화: `call-pub-answer`, `call-offer` (상대 피드. 상대 미디어가 Janus에 실제로 연결된 뒤(`webrtcup`) 보내요)
 - 공유: `share-offer`, `share-error` (`busy`, `failed` 등), `share-stopped`
 - 공유 브라우저에서 옴: `editables` (입력칸 위치, 주소창 포함), `focus`, `clipboard`, `filechooser`, `notice`, `geo-request` (고객에게만, 사이트가 위치를 요청)
@@ -146,6 +155,7 @@ sequenceDiagram
 | 인코더 | NVENC (`nvh264enc`), VBR **품질 28**, 최대 1.5Mbps, 버퍼 500kbit | pipeline.py | 필요한 만큼만 보내고 움직일 때 최대 1.5Mbps. 고객 회선은 통화 영상(1Mbps)도 같이 받아요. 버퍼는 순간 몰림 허용량이에요 |
 | 키프레임 | **1초마다** (60프레임) | pipeline.py | 패킷 손실로 멈춘 화면은 다음 키프레임에 복구돼요(Janus의 키프레임 요청은 인코더에 전달하지 않아요). 새 시청자도 최대 1초 대기 |
 | 소리 | Opus 64kbps, 20ms 간격 | [browser/audio.js](../browser/audio.js) | PulseAudio 가상 출력을 ffmpeg로 녹음 |
+| 소리와 영상 묶음 | 서로 다른 스트림(`msid`) | [server/janus.js](../server/janus.js) `mountpointBody` | 묶으면 브라우저가 둘의 박자를 맞추려고, 통신이 출렁일 때 영상까지 점점 늦춰요 (40초 뒤 190ms, 떼면 15ms). 대신 소리가 화면보다 최대 0.2초쯤 늦을 수 있어요 |
 | 통화 영상 상한 | 상담사·고객 각 **1Mbps** (`maxBitrate`) | [web/call.js](../web/call.js) `MAX_VIDEO_BPS` | 상한일 뿐, 네트워크가 나쁘면 WebRTC가 더 낮춰요 |
 | 자동재생 | 막히면 음소거로 재생 + "🔊 탭해서 소리 켜기" | call.js `playRemote` | 크롬은 터치 전에는 소리 있는 영상을 자동재생하지 않아요 |
 
@@ -174,7 +184,7 @@ sequenceDiagram
 | 마우스·터치·휠 | 컴포지터에 **진짜 입력**으로 넣음. 페이지뿐 아니라 탭, 메뉴, 알림 창, 목록도 눌려요. 왼쪽 버튼 드래그 = 글자 선택. 상담사의 터치스크린·펜은 손가락으로 전달 | [web/lib.js](../web/lib.js) `pointerPath`, [browser/input.js](../browser/input.js) | CDP 입력은 페이지 안에만 들어가서 크롬이 띄운 창이 안 눌렸어요 |
 | 마우스 이동 | 버튼을 안 눌러도 30ms 간격으로 전달 | [web/input.js](../web/input.js) | 크롬의 자동완성 목록은 마우스가 목록 위로 움직인 것을 봐야 클릭을 받아요 |
 | 키보드 | 페이지에 포커스가 있으면 CDP로, 크롬 UI(주소창, 알림 창)에 있으면 진짜 키로. 크롬 UI에 넣는 글자는 클립보드에 복사한 뒤 전체 선택 → 붙여넣기 | [browser/input.js](../browser/input.js), [browser/tabs.js](../browser/tabs.js) `focused`, `copy` | 완성된 한글은 키 신호로 보낼 수 없어요. 페이지에 CDP로 보낸 키는 크롬 단축키를 실행하지 않아요. F11·F12는 보내지 않아요 |
-| 터치 재생 | 손가락이 움직인 시각(`t`)대로 간격을 다시 맞춰 재생, 최대 0.1초 대기. 늦게 온 이벤트가 있으면 드래그를 그만큼(최대 15ms) 늦추고, 통신이 안정되면 서서히 0으로 되돌림(탭은 늦추지 않음). 통신이 고르지 않으면(최근 8ms 넘게 늦음) 한 손가락 드래그는 1초에 60번 고르게 재생하고, 이벤트가 늦는 동안 직전 속도로 최대 50ms 이어 감 | [browser/pace.js](../browser/pace.js) `MAX_WAIT_MS`, `SLACK_MAX_MS`, `AHEAD_MAX_MS`, browser/input.js `playGlide` | 몰려서 도착한 터치를 크롬이 빠른 튕기기로 읽어 스크롤이 튀던 문제, 휴대폰 통신망에서 드래그가 멈칫거리던 문제 |
+| 터치 전달 | 받은 즉시, 받은 그대로 크롬에 넣음. 기다리거나 고르게 다듬지 않음. 통신이 끊겼다가 터치가 몰려 오면 크롬이 빠르게 튕긴 것으로 읽어 페이지가 더 멀리 갈 수 있음 | [browser/input.js](../browser/input.js) `handleInput` |
 | 키보드 열기 | 고객이 입력칸이나 크롬 주소창을 탭할 때만 (아이폰은 탭 안에서만 키보드를 열 수 있어요) | [web/input.js](../web/input.js) | |
 | 키보드 닫기 | 새 페이지가 열리면 공유 브라우저가 "포커스 없음"을 보냄. 고객이 키보드를 내리면(화면 높이가 120px 넘게 늘어나면) 숨은 입력칸 포커스 해제 | [browser/inject.js](../browser/inject.js), [web/lib.js](../web/lib.js) `keyboardClosed` | 엔터 후 키보드가 안 내려가던 문제, 스크롤 때 다시 올라오던 문제 |
 | 키·단축키 | 입력칸 밖에서는 모든 키를 누름/뗌 그대로, Ctrl·Shift·Alt·Meta 상태와 함께 전달 (마우스·휠도 같은 상태 전달). 입력칸 안에서는 숨은 입력칸이 처리하고 선택 범위를 양쪽이 맞춤. 공유 페이지에서 Ctrl+C·X로 복사한 글자는 누른 사람의 클립보드로 | [web/input.js](../web/input.js), [browser/input.js](../browser/input.js), [browser/inject.js](../browser/inject.js) | 원격 화면에서 마우스로 고른 범위가 백스페이스로 안 지워지던 문제 |
@@ -195,7 +205,7 @@ sequenceDiagram
 
 ## 7. 최적화 이력과 측정값
 
-**이 절은 지운 CPU 크롬 모드(Xvfb + x264)에서 잰 기록이에요.** 터치 두 줄은 그 모드의 CDP 터치 기준이고, 간격 재생은 지금도 써요. 지금 방식의 측정값은 11절에 있어요. 측정은 이 PC(Docker 16코어)에서 실제 공유를 띄워 위키백과 또는 네이버 모바일 페이지로 했어요. CPU는 1코어 = 100% 기준이에요.
+**이 절은 지운 CPU 크롬 모드(Xvfb + x264)에서 잰 기록이에요.** 터치 두 줄은 그 모드의 CDP 터치 기준이고, 터치 간격 재생은 나중에 뺐어요. 지금 방식의 측정값은 11절에 있어요. 측정은 이 PC(Docker 16코어)에서 실제 공유를 띄워 위키백과 또는 네이버 모바일 페이지로 했어요. CPU는 1코어 = 100% 기준이에요.
 
 | 변경 | 전 | 후 |
 |---|---|---|

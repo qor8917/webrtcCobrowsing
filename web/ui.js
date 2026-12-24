@@ -108,9 +108,10 @@ export function initSmall({ $ }) {
 }
 
 // Out of the call: the camera light goes off and the other side is told at once.
-export function endCall({ sock, call, home }) {
+export function endCall({ sock, channel, call, home }) {
   sock.send({ type: 'leave' });
   sock.close();
+  channel.close();
   call?.close();
   const button = (textContent, onclick) => Object.assign(document.createElement('button'), { type: 'button', textContent, onclick });
   const box = Object.assign(document.createElement('main'), { className: 'ended' });

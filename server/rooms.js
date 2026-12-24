@@ -1,5 +1,6 @@
 import { mountpointBody, audioPort } from './janus.js';
-import { FORWARD_TYPES } from './protocol.js';
+import { INPUT_TYPES, parseClientMessage } from './protocol.js';
+import { openInputPort } from './input-port.js';
 
 // Rooms: one agent + one customer, P2P relay, reconnect grace, and the screen-share lifecycle
 // (Janus mountpoint + a browser container taken from the warm pool (pool.js) + one Janus watcher per client).
@@ -13,7 +14,7 @@ const ALONE = { w: 412, h: 780 }; // the shared screen until a customer has been
 const identity = ({ ua, platform, langs, tz, uaData }) => ({ ua, platform, langs, tz, uaData });
 let nextCallId = 1, nextFeed = 1;
 
-export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3 }) {
+export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3, openInput = openInputPort }) {
   const rooms = new Map();
   const usedPorts = new Set();
   let activeShares = 0;
@@ -24,7 +25,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
 
   function getRoom(id) {
     if (!rooms.has(id)) {
-      rooms.set(id, { id, conns: { agent: null, customer: null }, grace: { agent: null, customer: null }, device: null, share: null, lastInputFrom: null });
+      rooms.set(id, { id, conns: { agent: null, customer: null }, grace: { agent: null, customer: null }, input: { agent: null, customer: null }, device: null, share: null, lastInputFrom: null });
     }
     return rooms.get(id);
   }
@@ -42,7 +43,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     room.conns[role] = conn;
     const resumed = resume && (wasGrace || old);
     // a socket-only reconnect keeps the call's media (browser <-> Janus) alive; a reloaded page publishes again
-    if (!resumed) await callOp(room, () => dropFeed(room, role));
+    if (!resumed) await callOp(room, async () => { await dropInput(room, role); await dropFeed(room, role); });
     send(conn, { type: 'joined', role, peerPresent: present(room, other(role)), published: Boolean(room.call?.pub[role]) });
     if (!resumed) send(room.conns[other(role)], { type: 'peer-joined' });
     // the other side may have (re)published while this one was away
@@ -59,7 +60,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     send(room.conns[other(role)], { type: 'peer-left' });
     const empty = !present(room, 'agent') && !present(room, 'customer');
     if (empty) rooms.delete(room.id);
-    await callOp(room, () => dropFeed(room, role));
+    await callOp(room, async () => { await dropInput(room, role); await dropFeed(room, role); });
     const call = room.call;
     if (empty && call?.created) await safe('destroy videoroom', async () => janus.message(await ctrl(), { request: 'destroy', room: call.id }));
   }
@@ -71,11 +72,12 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     return room.callOps;
   }
 
-  async function publish(room, role, offer) {
+  // both sides' cameras and input channels are publishers in one private VideoRoom
+  async function openCall(room) {
     room.call ??= { id: nextCallId++, created: false, feed: {}, pub: {}, sub: {} };
     const call = room.call;
     if (!call.created) {
-      const create = async () => janus.message(await ctrl(), { request: 'create', room: call.id, permanent: false, is_private: true, publishers: 2, bitrate: CALL_BITRATE });
+      const create = async () => janus.message(await ctrl(), { request: 'create', room: call.id, permanent: false, is_private: true, publishers: 4, bitrate: CALL_BITRATE });
       // ids restart at 1 with this process while Janus keeps running: a room with this id is an earlier process's leftover
       await create().catch(async e => {
         if (!/error 427/.test(e.message)) throw e;
@@ -84,6 +86,11 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       });
       call.created = true;
     }
+    return call;
+  }
+
+  async function publish(room, role, offer) {
+    const call = await openCall(room);
     await dropFeed(room, role, { keepSub: true });
     const h = await janus.attach(VIDEOROOM);
     call.pub[role] = h;
@@ -117,6 +124,52 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     call.pub[role] = null; call.feed[role] = null; call.sub[other(role)] = null;
     if (!keepSub) call.sub[role] = null;
     for (const h of handles) if (h) await safe('detach', () => janus.detach(h));
+  }
+
+  // ---- input: a data channel to Janus, which hands each message on to a UDP port of ours. Nobody subscribes to it. ----
+  async function publishInput(room, role, offer) {
+    const call = await openCall(room);
+    await dropInput(room, role);
+    const input = room.input[role] = { h: null, port: null, next: 0 };
+    try {
+      input.port = await openInput(raw => onInput(room, role, input, raw));
+      const h = input.h = await janus.attach(VIDEOROOM);
+      const feed = nextFeed++;
+      await janus.message(h, { request: 'join', ptype: 'publisher', room: call.id, id: feed });
+      const { jsep } = await janus.message(h, { request: 'publish', audio: false, video: false, data: true }, offer);
+      await janus.message(await ctrl(), { request: 'rtp_forward', room: call.id, publisher_id: feed,
+        host: input.port.host, host_family: 'ipv4', data_port: input.port.port });
+      send(room.conns[role], { type: 'input-answer', jsep });
+    } catch (e) {
+      console.error('input channel', e.message);
+      await dropInput(room, role);
+    }
+  }
+
+  async function dropInput(room, role) {
+    const input = room.input[role];
+    if (!input) return;
+    room.input[role] = null;
+    input.port?.close();
+    if (input.h) await safe('detach', () => janus.detach(input.h));
+  }
+
+  function onInput(room, role, input, raw) {
+    if (room.input[role] !== input) return;
+    const msg = parseClientMessage(raw, role);
+    if (!msg || !INPUT_TYPES.has(msg.type)) return console.log('rejected input from', role);
+    const { n, ...rest } = msg;
+    if (n > input.next) console.error(`input: ${n - input.next} lost from ${role}`);
+    input.next = n + 1;
+    toBrowser(room, role, rest);
+  }
+
+  function toBrowser(room, role, msg) {
+    const share = room.share;
+    if (!share?.ready) return;
+    // a mouse passing over the screen is not input: a file picker goes to whoever clicked
+    if (msg.phase !== 'move') room.lastInputFrom = role;
+    send(share.agentConn, { ...msg, from: role });
   }
 
   async function startShare(room) {
@@ -200,13 +253,14 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
           room.conns[conn.role] = null; // its socket closing later finds nothing to do
           return leave(room, conn.role);
         case 'call-publish': return callOp(room, () => publish(room, conn.role, msg.jsep));
+        case 'input-publish': return callOp(room, () => publishInput(room, conn.role, msg.jsep));
         case 'call-answer': {
           const h = room.call?.sub[conn.role]?.h;
           if (h) await janus.message(h, { request: 'start' }, msg.jsep);
           return;
         }
         case 'call-ice': {
-          const h = msg.target === 'pub' ? room.call?.pub[conn.role] : room.call?.sub[conn.role]?.h;
+          const h = { pub: room.call?.pub[conn.role], sub: room.call?.sub[conn.role]?.h, input: room.input[conn.role]?.h }[msg.target];
           if (h) await janus.trickle(h, msg.candidate);
           return;
         }
@@ -225,11 +279,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
         case 'geo-reply': // an answer, not input: lastInputFrom stays
           if (share?.ready) send(share.agentConn, msg);
           return;
-      }
-      if (FORWARD_TYPES.has(msg.type) && share?.ready) {
-        // a mouse passing over the screen is not input: a file picker goes to whoever clicked
-        if (msg.phase !== 'move') room.lastInputFrom = conn.role;
-        send(share.agentConn, { ...msg, from: conn.role });
+        case 'file-reply': return toBrowser(room, conn.role, msg);
       }
     },
 

@@ -20,13 +20,14 @@
 import { connect, startCall } from './call.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
+import { createInputChannel } from './input-channel.js';
 import { initControls, initSmall, endCall, setIcon } from './ui.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!room) location.href = './';
 const link = `${location.origin}/customer.html?room=${room}`;
 const $ = id => document.getElementById(id);
 let call = null;
-const withStream = initControls({ $, leave: () => endCall({ sock, call, home: './' }) });
+const withStream = initControls({ $, leave: () => endCall({ sock, channel, call, home: './' }) });
 const small = initSmall({ $ });
 
 const showPanel = on => {
@@ -64,7 +65,9 @@ const cb = initCobrowse({ send: sock.send, role: 'agent', root: $('stage'), onSh
   updateShare();
 } });
 handlers.push(cb.onMessage);
-const input = initInput({ send: sock.send, overlay: cb.overlay, role: 'agent' });
+const channel = createInputChannel({ send: sock.send });
+handlers.push(channel.onMessage);
+const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'agent' });
 handlers.push(m => {
   if (m.type === 'editables') input.setEditables(m.items);
   if (m.type === 'focus') input.onFocus(m);

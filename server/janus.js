@@ -83,11 +83,13 @@ export class Janus {
 // ffmpeg always sends RTCP to RTP+1, so it lands in the share's own block, never on another share's RTP port.
 export const audioPort = port => port + 2;
 
+// Separate streams (msid): a browser plays one stream's sound and picture in step, and on an uneven network it holds the
+// sound back more and more, the picture with it (measured: 16ms at first, 190ms after 40s; apart 15ms throughout).
 export function mountpointBody(id, port) {
   return {
     request: 'create', type: 'rtp', id, description: `cobrowse-${id}`, permanent: false,
     media: [{ type: 'video', mid: 'v', port, pt: 96, codec: 'h264',
-              fmtp: 'profile-level-id=42e028;packetization-mode=1' },
-            { type: 'audio', mid: 'a', port: audioPort(port), pt: 111, codec: 'opus', fmtp: 'stereo=1;sprop-stereo=1' }],
+              fmtp: 'profile-level-id=42e028;packetization-mode=1', msid: 'screen v' },
+            { type: 'audio', mid: 'a', port: audioPort(port), pt: 111, codec: 'opus', fmtp: 'stereo=1;sprop-stereo=1', msid: 'sound a' }],
   };
 }

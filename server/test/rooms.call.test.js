@@ -58,7 +58,7 @@ test('call-publish: one VideoRoom per room, a publisher handle, and the answer b
   await rooms.onClientMessage(a, { type: 'call-publish', jsep: OFFER });
   const [create] = requests(janus, 'create');
   assert.equal(janus.plugins[create[1]], 'janus.plugin.videoroom');
-  assert.equal(create[2].publishers, 2);
+  assert.equal(create[2].publishers, 4);
   assert.equal(create[2].bitrate, 1_000_000);
   const [join] = janus.calls.filter(x => x[2]?.ptype === 'publisher');
   assert.equal(join[2].room, create[2].room);

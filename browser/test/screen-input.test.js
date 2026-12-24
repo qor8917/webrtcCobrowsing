@@ -57,29 +57,16 @@ test("text for Chrome's own UI is pasted over what is there; a selection-only ch
   assert.deepEqual(got, [['copy', '안녕'], ['keys', [...all, ...D(29, 47), ...U(47, 29)]], ['keys', [...all, ...D(14), ...U(14)]]]);
 });
 
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-// one finger, an event every 16ms that arrives `late(i)` ms behind; not awaited, as in agent.js
-async function dragOver(input, t0, n, late, from = 'customer') {
-  const begin = Date.now(), all = [];
-  for (let i = 0; i <= n; i++) {
-    await sleep(Math.max(0, begin + i * 16 + late(i) - Date.now()));
-    all.push(input({ type: 'touch', from, t: t0 + i * 16, phase: i === 0 ? 'start' : i === n ? 'end' : 'move', points: i === n ? [] : [{ id: 0, x: 0.5, y: 0.8 - i * 0.01 }] }));
-  }
-  return Promise.all(all);
-}
-test('once the network has been uneven a drag keeps moving through a late stretch, and ends with the finger up', async () => {
+test('every touch goes in as it comes: at once, where the finger was, nothing added or left out', () => {
   const { got, input } = fake();
-  const late = i => (i >= 8 && i < 11 ? (11 - i) * 16 : 0);
-  await dragOver(input, 1000, 20, late);
-  got.length = 0;
-  await dragOver(input, 9000, 25, late);
-  const ops = got.flatMap(g => g[1]);
-  assert.deepEqual([ops[0][0], ops.at(-1)[0], ops.filter(o => o[0] !== 'move').length], ['down', 'up', 2]);
-  const ys = ops.filter(o => o[0] === 'move').map(o => o[3]);
-  assert.ok(ys.slice(1).every((y, i) => y <= ys[i]) && ys.length > 18, ys.map(y => y.toFixed(3)).join(' '));
+  const ys = [0.8, 0.79, 0.7, 0.71, 0.4];
+  // sent 100ms apart, arriving all together: still no waiting (nothing here is awaited)
+  ys.forEach((y, i) => input({ type: 'touch', from: 'customer', phase: i ? 'move' : 'start', t: 1000 + i * 100, points: [{ id: 0, x: 0.5, y }] }));
+  input({ type: 'touch', from: 'customer', phase: 'end', t: 1500, points: [] });
+  assert.deepEqual(got.flatMap(g => g[1]), [['down', 0, 0.5, 0.8], ...ys.slice(1).map(y => ['move', 0, 0.5, y]), ['up', 0]]);
 });
 
-test('a second finger takes over from a glide in order', async () => {
+test('a second finger comes in and the first one lifts, in order', async () => {
   const { got, input } = fake();
   const send = (phase, t, ...ids) => input({ type: 'touch', from: 'customer', phase, t, points: ids.map(id => ({ id, x: 0.5, y: 0.5 + id / 10 + t / 1e6 })) });
   const t0 = 20000;

@@ -45,7 +45,7 @@ function fakePool() {
   };
 }
 
-let rooms, janus, docker, pool, a, c;
+let rooms, janus, docker, pool, a, c, inputs;
 const DEVICE = { type: 'device', w: 390, h: 668, dpr: 3, ua: 'UA' };
 
 async function joinRoom(id, withDevice = true) {
@@ -54,6 +54,11 @@ async function joinRoom(id, withDevice = true) {
   await rooms.onClientMessage(cu, { type: 'join', room: id, role: 'customer' });
   if (withDevice) await rooms.onClientMessage(cu, DEVICE);
   return [ag, cu];
+}
+// what they do on the shared screen comes over their data channel
+async function input(conn, msg) {
+  await rooms.onClientMessage(conn, { type: 'input-publish', jsep: { type: 'offer', sdp: 'o' } });
+  inputs.at(-1)(JSON.stringify({ n: 0, ...msg }));
 }
 async function startReady(ag = a) {
   await rooms.onClientMessage(ag, { type: 'share-start' });
@@ -65,7 +70,8 @@ async function startReady(ag = a) {
 beforeEach(async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   janus = fakeJanus(); docker = fakeDocker(); pool = fakePool();
-  rooms = createRooms({ janus, ctrlHandle: CTRL, docker, pool });
+  inputs = [];
+  rooms = createRooms({ janus, ctrlHandle: CTRL, docker, pool, openInput: async onMessage => { inputs.push(onMessage); return { host: 'h', port: 1, close() {} }; } });
   [a, c] = await joinRoom('r1');
 });
 afterEach(() => mock.timers.reset());
@@ -214,7 +220,7 @@ test('share-stop cleans up and frees the port', async () => {
 
 test('forwarded input reaches agent with from; filechooser only to last sender', async () => {
   const agent = await startReady();
-  await rooms.onClientMessage(c, { type: 'touch', phase: 'start', points: [{ x: 0.5, y: 0.5, id: 0 }] });
+  await input(c, { type: 'touch', phase: 'start', points: [{ x: 0.5, y: 0.5, id: 0 }] });
   assert.deepEqual(agent.sent.at(-1), { type: 'touch', phase: 'start', points: [{ x: 0.5, y: 0.5, id: 0 }], from: 'customer' });
   await rooms.onAgentMessage(agent, { type: 'filechooser', id: 'f1', multiple: false });
   assert.equal(c.sent.at(-1).type, 'filechooser');
@@ -273,8 +279,8 @@ test('same-size device during share (reconnect) -> no resize', async () => {
 
 test('a file picker goes to whoever clicked, not to whose mouse passed over the screen last', async () => {
   const agent = await startReady();
-  await rooms.onClientMessage(c, { type: 'mouse', phase: 'down', x: 0.5, y: 0.5 });
-  await rooms.onClientMessage(a, { type: 'mouse', phase: 'move', x: 0.1, y: 0.1 });
+  await input(c, { type: 'mouse', phase: 'down', x: 0.5, y: 0.5 });
+  await input(a, { type: 'mouse', phase: 'move', x: 0.1, y: 0.1 });
   await rooms.onAgentMessage(agent, { type: 'filechooser', id: 'f1', multiple: false });
   assert.equal(c.sent.at(-1).type, 'filechooser');
   assert.notEqual(a.sent.at(-1).type, 'filechooser');

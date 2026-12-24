@@ -26,7 +26,9 @@ const RULES = {
   // the call: each side publishes to the Janus VideoRoom (offer) and answers the server's offer for the other side's feed
   'call-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string'],
   'call-answer': [ANY, m => isObj(m.jsep) && m.jsep.type === 'answer' && typeof m.jsep.sdp === 'string'],
-  'call-ice': [ANY, m => ['pub', 'sub'].includes(m.target) && (m.candidate === null || isObj(m.candidate))],
+  'call-ice': [ANY, m => ['pub', 'sub', 'input'].includes(m.target) && (m.candidate === null || isObj(m.candidate))],
+  // the data channel for what they do on the shared screen (web/input-channel.js)
+  'input-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string'],
   leave: [ANY, () => true], // the call's own button: no reconnect grace
   'share-start': [['agent'], () => true],
   'share-stop': [['agent'], () => true],
@@ -49,7 +51,8 @@ const RULES = {
     && (!m.ok || (isNum(m.lat, -90, 90) && isNum(m.lng, -180, 180) && isNum(m.acc, 0, 1e7)))],
 };
 
-export const FORWARD_TYPES = new Set(['touch', 'wheel', 'mouse', 'key', 'text', 'file-reply']);
+// what comes over the data channel, and nothing else does (files are too big for it: they stay on the websocket)
+export const INPUT_TYPES = new Set(['touch', 'wheel', 'mouse', 'key', 'text']);
 
 export function validateClient(msg, role) {
   if (!isObj(msg) || !Object.hasOwn(RULES, msg.type)) return false;

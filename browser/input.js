@@ -3,7 +3,6 @@
 // The keyboard has two ways in: while a page has it, through CDP (any character, Korean included, straight into the field);
 // while Chrome's own UI has it (address bar, an alert), as real keys, and text by paste: no key map types Hangul.
 // KEY_DEFS: KeyboardEvent.code/key -> Windows virtual key code (the same table Puppeteer's keyboard uses)
-import { touchPacer, createGlide } from './pace.js';
 import { _keyDefinitions as KEY_DEFS } from 'puppeteer-core/internal/common/USKeyboardLayout.js';
 const NO_TEXT = 1 | 2 | 4; // Alt, Ctrl, Meta held: a shortcut (Ctrl+A selects all), not typing
 
@@ -21,14 +20,6 @@ const down = codes => codes.map(c => [c, true]);
 const up = codes => [...codes].reverse().map(c => [c, false]);
 const press = codes => [...down(codes), ...up(codes)];
 
-let touchChain = Promise.resolve();
-const touchDue = touchPacer();
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function paceTouch(msg) {
-  const now = Date.now(), wait = touchDue(msg, now) - now;
-  if (wait > 0) await sleep(wait);
-}
-
 // Our touch messages list the fingers on the glass; a real screen wants what changed.
 let fingers = new Set();
 function touchOps({ phase, points }) {
@@ -41,48 +32,6 @@ function touchOps({ phase, points }) {
   }
   fingers = now;
   return ops;
-}
-
-// A one-finger drag on an uneven network is played by a glide (pace.js). It is one link of touchChain, from the drag's
-// first move to its end; the drag's events go to it as they come.
-const UNEVEN_MS = 8, TICK_MS = 1000 / 60;
-let started = null, glide = null; // the drag's first touch; the glide taking events now
-function toGlide(screen, msg) {
-  const now = Date.now(), p = msg.points[0], one = msg.phase === 'move' && msg.points.length === 1 && typeof msg.t === 'number';
-  if (glide) {
-    const g = glide;
-    if (msg.from === g.from && (one && p.id === g.id || msg.phase === 'end' && !msg.points.length && typeof msg.t === 'number')) {
-      touchDue.note(g.from, now - g.anchor - msg.t);
-      if (one) g.path.push({ x: p.x, y: p.y, t: msg.t });
-      else { g.path.end(msg.t); g.ended = true; glide = null; }
-      return g.played;
-    }
-    g.cut = true; // a second finger, or the other person
-    glide = null;
-  }
-  if (msg.phase === 'start') started = msg.points.length === 1 && typeof msg.t === 'number' ? { ...p, t: msg.t, from: msg.from, anchor: now - msg.t } : null;
-  else if (started && one && p.id === started.id && msg.from === started.from && touchDue.lateness(msg.from) >= UNEVEN_MS) {
-    const { id, from, anchor } = started;
-    const g = glide = { id, from, anchor, path: createGlide(started, anchor) };
-    g.path.push({ x: p.x, y: p.y, t: msg.t });
-    g.played = touchChain.then(() => playGlide(screen, g));
-    touchChain = g.played.catch(() => {});
-    started = null;
-    return g.played;
-  } else started = null; // played event by event, all of it
-  return null;
-}
-async function playGlide(screen, g) {
-  let at = {}, tick = performance.now();
-  for (;;) {
-    const { x, y, done } = g.path.at(Date.now(), { slack: touchDue.slack(g.from), ahead: touchDue.lateness(g.from) });
-    if (x !== at.x || y !== at.y) screen.touch(touchOps({ phase: 'move', points: [{ id: g.id, x, y }] }));
-    at = { x, y };
-    if (done || g.cut) break;
-    tick = Math.max(tick + TICK_MS, performance.now()); // by the clock: sleeping TICK_MS each time would fall short of 60 a second
-    await sleep(tick - performance.now());
-  }
-  if (g.ended) screen.touch(touchOps({ phase: 'end', points: [] }));
 }
 
 let heldMods = [];
@@ -130,12 +79,7 @@ const inOrder = fn => { const p = chain.then(fn); chain = p.catch(() => {}); ret
 
 export async function handleInput(tabs, screen, msg) {
   if (msg.type === 'touch') {
-    // pacing is serialized so a paced event isn't overtaken
-    const gliding = toGlide(screen, msg);
-    if (gliding) return gliding;
-    const paced = touchChain.then(() => paceTouch(msg));
-    touchChain = paced.catch(() => {});
-    await paced;
+    // as it comes: no waiting, no smoothing (a burst from a bad network can look like a fast swipe to Chrome)
     if (msg.phase === 'start') typed = '';
     return screen.touch(touchOps(msg));
   }

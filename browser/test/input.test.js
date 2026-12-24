@@ -36,29 +36,27 @@ test('touch drag scrolls', async () => {
   await settleAndReset();
 });
 
-test('a slow drag that arrives in a network burst does not fling the page far', async () => {
-  // finger moved 430px over 600ms on the phone (t = ms on the phone's clock), but all events arrive at once
-  const t0 = 50_000;
-  await t.input({ type: 'touch', phase: 'start', points: [{ x: 0.5, y: 0.8, id: 0 }], t: t0 });
-  for (let i = 1; i <= 10; i++)
-    await t.input({ type: 'touch', phase: 'move', points: [{ x: 0.5, y: 0.8 - i * 0.05, id: 0 }], t: t0 + i * 60 });
-  await t.input({ type: 'touch', phase: 'end', points: [], t: t0 + 660 });
+// touches go in as they come, so they are sent at the finger's own pace here; returns where the page came to rest
+async function drag(steps, dy, ms) {
+  const pause = () => new Promise(r => setTimeout(r, ms));
+  await touch('start', [{ x: 0.5, y: 0.8, id: 0 }]);
+  for (let i = 1; i <= steps; i++) { await pause(); await touch('move', [{ x: 0.5, y: 0.8 - i * dy, id: 0 }]); }
+  await pause();
+  await touch('end', []);
   let prev = -1, y = 0;
   await waitFor(async () => { y = await t.page().evaluate('scrollY'); const same = y === prev; prev = y; await new Promise(r => setTimeout(r, 150)); return same; });
-  assert.ok(y > 280 && y < 520, `scrolled ${y}px for a 430px drag`);
   await t.page().evaluate('scrollTo(0, 0)');
+  return y;
+}
+
+test('a slow drag moves the page about as far as the finger', async () => {
+  const y = await drag(10, 0.05, 60);
+  assert.ok(y > 280 && y < 520, `scrolled ${y}px for a 430px drag`);
 });
 
 test('a fast flick still flings', async () => {
-  const t0 = 90_000;
-  await t.input({ type: 'touch', phase: 'start', points: [{ x: 0.5, y: 0.8, id: 0 }], t: t0 });
-  for (let i = 1; i <= 5; i++)
-    await t.input({ type: 'touch', phase: 'move', points: [{ x: 0.5, y: 0.8 - i * 0.06, id: 0 }], t: t0 + i * 12 });
-  await t.input({ type: 'touch', phase: 'end', points: [], t: t0 + 72 });
-  let prev = -1, y = 0;
-  await waitFor(async () => { y = await t.page().evaluate('scrollY'); const same = y === prev; prev = y; await new Promise(r => setTimeout(r, 150)); return same; });
+  const y = await drag(5, 0.06, 12);
   assert.ok(y > 400, `a 258px flick in 60ms should coast; scrolled ${y}px`);
-  await t.page().evaluate('scrollTo(0, 0)');
 });
 
 test('Enter submits focused form', async () => {

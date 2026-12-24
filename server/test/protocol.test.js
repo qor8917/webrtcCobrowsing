@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateClient, parseClientMessage, FORWARD_TYPES } from '../protocol.js';
+import { validateClient, parseClientMessage, INPUT_TYPES } from '../protocol.js';
 
 test('join requires valid room and role', () => {
   assert.equal(validateClient({ type: 'join', room: 'abc-123', role: 'agent' }, null), true);
@@ -95,9 +95,9 @@ test('unknown types and garbage rejected', () => {
   assert.deepEqual(parseClientMessage('{"type":"share-stop"}', 'agent'), { type: 'share-stop' });
   for (const role of ['agent', 'customer']) assert.deepEqual(parseClientMessage('{"type":"leave"}', role), { type: 'leave' });
 });
-test('FORWARD_TYPES', () => {
-  assert.deepEqual([...FORWARD_TYPES].sort(),
-    ['file-reply', 'key', 'mouse', 'text', 'touch', 'wheel']);
+test('INPUT_TYPES: what may come over the data channel', () => {
+  assert.deepEqual([...INPUT_TYPES].sort(),
+    ['key', 'mouse', 'text', 'touch', 'wheel']);
 });
 
 test('mouse: a PC pointer as a real mouse (selects text), normalized point, 1-3 clicks', () => {

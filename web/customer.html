@@ -17,6 +17,7 @@ import { connect, startCall } from './call.js';
 import { deviceInfo, shouldResendDevice, isRoomId, UA_HINTS, uaMeta } from './lib.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
+import { createInputChannel } from './input-channel.js';
 import { initControls, initSmall, endCall } from './ui.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!isRoomId(room)) {
@@ -25,7 +26,7 @@ if (!isRoomId(room)) {
 }
 const $ = id => document.getElementById(id);
 let call = null;
-const withStream = initControls({ $, leave: () => endCall({ sock, call }) });
+const withStream = initControls({ $, leave: () => endCall({ sock, channel, call }) });
 const small = initSmall({ $ });
 // Chromium only (Safari has none): the client hints the shared browser should send as this device
 const uaData = uaMeta(await navigator.userAgentData?.getHighEntropyValues(UA_HINTS).catch(() => null));
@@ -48,7 +49,9 @@ const cb = initCobrowse({ send: sock.send, role: 'customer', root: $('stage'), o
   small.setSharing(on);
 } });
 handlers.push(cb.onMessage);
-const input = initInput({ send: sock.send, overlay: cb.overlay, role: 'customer' });
+const channel = createInputChannel({ send: sock.send });
+handlers.push(channel.onMessage);
+const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'customer' });
 handlers.push(m => {
   if (m.type === 'editables') input.setEditables(m.items);
   if (m.type === 'focus') input.onFocus(m);
