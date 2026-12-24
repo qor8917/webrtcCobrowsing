@@ -27,6 +27,7 @@ const RULES = {
   'call-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string'],
   'call-answer': [ANY, m => isObj(m.jsep) && m.jsep.type === 'answer' && typeof m.jsep.sdp === 'string'],
   'call-ice': [ANY, m => ['pub', 'sub'].includes(m.target) && (m.candidate === null || isObj(m.candidate))],
+  leave: [ANY, () => true], // the call's own button: no reconnect grace
   'share-start': [['agent'], () => true],
   'share-stop': [['agent'], () => true],
   'share-answer': [ANY, m => isObj(m.jsep) && m.jsep.type === 'answer' && typeof m.jsep.sdp === 'string'],

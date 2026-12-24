@@ -2,11 +2,12 @@
 
 // The customer's browser identity too: the shared Chrome takes their UA, platform, languages, time zone and,
 // for a Chromium customer, their client hints (uaData), so sites see one consistent browser (browser/tabs.js).
-export function deviceInfo(win, uaData) {
+// h: the height the shared screen gets, when that is not the whole window
+export function deviceInfo(win, uaData, h = win.innerHeight) {
   const n = win.navigator;
   let tz;
   try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch {}
-  return { w: win.innerWidth, h: win.innerHeight, dpr: win.devicePixelRatio, ua: n.userAgent,
+  return { w: win.innerWidth, h, dpr: win.devicePixelRatio, ua: n.userAgent,
     ...(n.platform && { platform: n.platform.slice(0, 64) }),
     ...(n.languages?.length && { langs: n.languages.slice(0, 10) }),
     ...(tz && { tz }),
@@ -32,9 +33,9 @@ export function hitEditable(items, x, y) {
   return items.find(i => x >= i.x && x <= i.x + i.w && y >= i.y && y <= i.y + i.h) ?? null;
 }
 
-// The soft keyboard only shrinks the height; only a width change (rotation) resizes the remote browser.
-export function shouldResendDevice(prev, next) {
-  return prev == null || prev.w !== next.w;
+// Any new size resizes the remote browser, but not the soft keyboard: that only takes height, while someone types.
+export function shouldResendDevice(prev, next, typing = false) {
+  return prev == null || prev.w !== next.w || (prev.h !== next.h && !(typing && next.h < prev.h));
 }
 
 // Mirror the remote field's value into the local hidden input unless this user is mid-typing
@@ -67,3 +68,9 @@ export const keyMods = e => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKe
 // Page keys go to the shared browser unless the local page itself has focus somewhere that takes keys
 // (the hidden typing input, the address bar, a button)
 export const ownsKeys = el => !!el?.closest?.('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])');
+
+// How far (x, y) the small picture may be moved from where it starts so that it stays inside the area.
+export function keepInside({ x, y }, { left, top, width, height }, area, margin = 10) {
+  const clamp = (v, lo, hi) => Math.max(Math.min(v, hi), lo);
+  return { x: clamp(x, margin - left, area.width - margin - width - left), y: clamp(y, margin - top, area.height - margin - height - top) };
+}

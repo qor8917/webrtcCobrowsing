@@ -1,45 +1,69 @@
-<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>상담사</title><link rel="stylesheet" href="style.css">
-<body class="agent">
-<header>고객 링크: <a id="link" target="_blank"></a> <button id="copy">복사</button> <span id="status">대기 중</span></header>
-<main>
-  <section id="phone" class="phone hidden"></section>
-  <aside>
-    <video id="remote" autoplay playsinline></video>
-    <video id="local" autoplay playsinline muted></video>
-    <button id="mic" disabled>🎤 마이크 끄기</button>
-    <button id="share" disabled>화면 공유</button>
-  </aside>
-</main>
+<body class="call agent">
+<video id="remote" autoplay playsinline></video>
+<p id="status">고객을 기다리는 중이에요. 설정에서 초대 링크를 복사해 보내 주세요.</p>
+<section id="stage" class="hidden"></section>
+<video id="local" autoplay playsinline muted></video>
+<button id="more" type="button" aria-controls="bar"><span class="icon"></span></button>
+<section id="panel" class="hidden" aria-label="설정">
+  <button id="copy" type="button" class="tile"><span class="icon"></span><span class="label"></span></button>
+  <button id="share" type="button" class="tile" disabled><span class="icon"></span><span class="label"></span></button>
+</section>
+<nav id="bar">
+  <button id="leave" type="button" class="round leave"><span class="icon"></span></button>
+  <button id="mic" type="button" class="round" disabled><span class="icon"></span></button>
+  <button id="cam" type="button" class="round" disabled><span class="icon"></span></button>
+  <button id="settings" type="button" class="round" aria-expanded="false" aria-controls="panel"><span class="icon"></span></button>
+</nav>
 <script type="module">
-import { connect, startCall, toggleMic } from './call.js';
+import { connect, startCall } from './call.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
+import { initControls, initSmall, endCall, setIcon } from './ui.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!room) location.href = './';
 const link = `${location.origin}/customer.html?room=${room}`;
 const $ = id => document.getElementById(id);
-$('link').href = $('link').textContent = link;
-$('copy').onclick = () => navigator.clipboard.writeText(link);
-// a localhost link can't be opened from the phone; the page has to be opened via the PC's LAN IP
-if (['localhost', '127.0.0.1'].includes(location.hostname)) $('link').textContent = '폰에서 열 수 없어요: 이 페이지를 PC의 IP 주소(https://<IP>:8443)로 다시 여세요';
+let call = null;
+const withStream = initControls({ $, leave: () => endCall({ sock, call, home: './' }) });
+const small = initSmall({ $ });
+
+const showPanel = on => {
+  $('panel').classList.toggle('hidden', !on);
+  $('settings').setAttribute('aria-expanded', on);
+};
+setIcon($('settings'), 'settings', '설정');
+$('settings').onclick = () => showPanel($('panel').classList.contains('hidden'));
+$('panel').onclick = e => { if (e.target.closest('.tile')) showPanel(false); };
+
+setIcon($('copy'), 'link', '초대 링크 복사');
+$('copy').onclick = async () => {
+  // a localhost link can't be opened from the phone; the page has to be opened via the PC's LAN IP
+  if (['localhost', '127.0.0.1'].includes(location.hostname)) return cb.showToast('이 주소의 링크는 폰에서 열 수 없어요. 이 페이지를 https://<PC의 IP>:8443 으로 다시 열어 주세요.');
+  try { await navigator.clipboard.writeText(link); cb.showToast('초대 링크를 복사했어요'); }
+  catch { prompt('초대 링크를 복사해 주세요', link); }
+};
+
 const handlers = [];
 let customerPresent = false, sharing = false, starting = false;
-const updateBtn = () => {
+const updateShare = () => {
   $('share').disabled = !customerPresent || starting;
-  $('share').textContent = sharing ? '공유 종료' : starting ? '시작 중…' : '화면 공유';
+  $('share').classList.toggle('off', sharing);
+  setIcon($('share'), 'screen', sharing ? '공유 종료' : starting ? '시작 중…' : '화면 공유');
 };
+updateShare();
 const sock = connect({ room, role: 'agent', onMessage: async m => {
-  if (m.type === 'peer-joined' || (m.type === 'joined' && m.peerPresent)) { customerPresent = true; $('status').textContent = '고객 접속'; }
-  if (m.type === 'peer-left') { customerPresent = false; $('status').textContent = '고객 나감'; }
-  updateBtn();
+  if (m.type === 'peer-joined' || (m.type === 'joined' && m.peerPresent)) customerPresent = true;
+  if (m.type === 'peer-left') customerPresent = false;
+  updateShare();
   for (const h of handlers) await h(m);
 } });
-const cb = initCobrowse({ send: sock.send, role: 'agent', root: $('phone'), onSharing: on => {
+const cb = initCobrowse({ send: sock.send, role: 'agent', root: $('stage'), onSharing: on => {
   sharing = on; starting = false;
-  document.body.classList.toggle('sharing', on);
-  $('phone').classList.toggle('hidden', !on);
-  updateBtn();
+  $('stage').classList.toggle('hidden', !on);
+  small.setSharing(on);
+  updateShare();
 } });
 handlers.push(cb.onMessage);
 const input = initInput({ send: sock.send, overlay: cb.overlay, role: 'agent' });
@@ -49,17 +73,10 @@ handlers.push(m => {
 });
 $('share').onclick = () => {
   if (sharing) sock.send({ type: 'share-stop' });
-  else { starting = true; sock.send({ type: 'share-start' }); }
-  updateBtn();
+  else { starting = true; sock.send({ type: 'share-start' }); cb.showToast('화면 공유를 시작하고 있어요'); }
+  updateShare();
 };
-const micBtn = $('mic');
-const callReady = startCall({ send: sock.send, localVideo: $('local'), remoteVideo: $('remote') })
-  .then(call => {
-    handlers.push(call.onMessage);
-    micBtn.disabled = false;
-    micBtn.onclick = () => { const on = toggleMic(call.stream); micBtn.textContent = on ? '🎤 마이크 끄기' : '🔇 마이크 켜기'; micBtn.classList.toggle('off', !on); };
-  })
-  .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); });
-sock.hold(callReady);
-window.cobrowseCtx = { sock, handlers, $, cb };
+sock.hold(startCall({ send: sock.send, localVideo: $('local'), remoteVideo: $('remote') })
+  .then(c => { call = c; handlers.push(c.onMessage); withStream(c.stream); })
+  .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); }));
 </script>

@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceInfo, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed, pointerPath, keyMods, ownsKeys, touchId, uaMeta } from '../lib.js';
+import { deviceInfo, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed, pointerPath, keyMods, ownsKeys, touchId, uaMeta, keepInside } from '../lib.js';
 
 test('deviceInfo carries the screen size and the browser identity', () => {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   assert.deepEqual(deviceInfo({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3, navigator: { userAgent: 'UA' } }),
     { w: 390, h: 844, dpr: 3, ua: 'UA', tz });
+  assert.equal(deviceInfo({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3, navigator: { userAgent: 'UA' } }, null, 760).h, 760);
   const nav = { userAgent: 'UA', platform: 'iPhone', languages: ['ko-KR', 'en-US'] };
   assert.deepEqual(deviceInfo({ innerWidth: 390, innerHeight: 844, devicePixelRatio: 3, navigator: nav }, { mobile: true }),
     { w: 390, h: 844, dpr: 3, ua: 'UA', platform: 'iPhone', langs: ['ko-KR', 'en-US'], tz, uaData: { mobile: true } });
@@ -29,7 +30,9 @@ test('hitEditable', () => {
   assert.equal(hitEditable([], 0.5, 0.5), null);
 });
 test('keyboard (height-only change) does not resend device', () => {
-  assert.equal(shouldResendDevice({ w: 390, h: 756 }, { w: 390, h: 400 }), false);
+  assert.equal(shouldResendDevice({ w: 390, h: 756 }, { w: 390, h: 400 }, true), false); // the keyboard
+  assert.equal(shouldResendDevice({ w: 390, h: 756 }, { w: 390, h: 812 }), true); // the address bar slid away
+  assert.equal(shouldResendDevice({ w: 390, h: 756 }, { w: 390, h: 756 }), false);
   assert.equal(shouldResendDevice({ w: 390, h: 756 }, { w: 756, h: 302 }), true);
   assert.equal(shouldResendDevice(null, { w: 390, h: 756 }), true);
 });
@@ -91,4 +94,12 @@ test('touchId: always 0-9, also for Safari\'s negative identifiers', () => {
   assert.equal(touchId(1234567), 7);
   assert.equal(touchId(-3), 7);
   assert.equal(touchId(-1394766431), 9);
+});
+
+test('the small picture can be dragged anywhere above the buttons, and no further', () => {
+  const tile = { left: 12, top: 12, width: 100, height: 80 }, area = { width: 400, height: 700 };
+  assert.deepEqual(keepInside({ x: 50, y: 60 }, tile, area), { x: 50, y: 60 });
+  assert.deepEqual(keepInside({ x: -99, y: -99 }, tile, area), { x: -2, y: -2 });
+  assert.deepEqual(keepInside({ x: 999, y: 999 }, tile, area), { x: 278, y: 598 });
+  assert.deepEqual(keepInside({ x: 5, y: 300 }, tile, { width: 400, height: 60 }), { x: 5, y: -2 }); // no room: top left wins
 });

@@ -69,15 +69,17 @@ test('call video is capped under 1Mbps (audio untouched)', async () => {
   assert.deepEqual(a.params.encodings, [{ active: true }]);
 });
 
-test('mic toggle mutes and unmutes the outgoing audio only', async () => {
-  const { toggleMic } = await import('../call.js');
+test('the mic and camera buttons each switch only their own track', async () => {
+  const { toggleTrack } = await import('../call.js');
   const audio = { kind: 'audio', enabled: true }, video = { kind: 'video', enabled: true };
-  const stream = { getAudioTracks: () => [audio] };
-  assert.equal(toggleMic(stream), false);
+  const stream = { getTracks: () => [audio, video] };
+  assert.equal(toggleTrack(stream, 'audio'), false);
   assert.equal(audio.enabled, false);
   assert.equal(video.enabled, true);
-  assert.equal(toggleMic(stream), true);
+  assert.equal(toggleTrack(stream, 'audio'), true);
   assert.equal(audio.enabled, true);
+  assert.equal(toggleTrack(stream, 'video'), false);
+  assert.deepEqual([audio.enabled, video.enabled], [true, false]);
 });
 
 // ---- the call through Janus: a send-only "pub" connection and a receive-only "sub" connection ----
@@ -100,7 +102,7 @@ globalThis.navigator = { mediaDevices: { getUserMedia: async () => ({ getTracks:
 async function call() {
   FakePC.all = [];
   const sent = [];
-  const remoteVideo = { srcObject: null, play: async () => {} };
+  const remoteVideo = { srcObject: null, play: async () => {}, classList: { add() {}, remove() {} } };
   const c = await startCall({ send: m => sent.push(m), localVideo: {}, remoteVideo });
   return { c, sent, remoteVideo };
 }

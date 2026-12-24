@@ -16,7 +16,7 @@ NVIDIA 드라이버 560 이상(`nvidia-drm.modeset=1`), Docker Engine, NVIDIA Co
    docker compose --profile image build browser-image
    docker compose up -d --build
    ```
-5. PC: `https://<HOST_IP>:8443/` → 새 상담 (`localhost`로 열면 고객 링크도 localhost가 돼서 폰에서 안 열려요). 폰(같은 Wi-Fi): 상담사 화면에 나오는 고객 링크 `https://<HOST_IP>:8443/customer.html?room=...` 열기 → 인증서 경고에서 "계속".
+5. PC: `https://<HOST_IP>:8443/` → 새 상담 (`localhost`로 열면 고객 링크도 localhost가 돼서 폰에서 안 열려요). 폰(같은 Wi-Fi): 상담사 화면의 **설정 → 초대 링크 복사**로 복사한 링크(`https://<HOST_IP>:8443/customer.html?room=...`)를 보내서 열기 → 인증서 경고에서 "계속".
 
 `browser/`를 고쳤으면 이미지를 다시 빌드하고 `docker compose restart server`로 대기 컨테이너를 새로 띄운다. PC의 IP가 바뀌면 `.env`의 `HOST_IP`를 고치고 2번과 `docker compose up -d`, `docker compose restart server`를 다시 실행한다.
 

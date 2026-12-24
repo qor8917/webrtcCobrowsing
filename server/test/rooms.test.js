@@ -66,3 +66,15 @@ test('second connection for the same role replaces and closes the old one', asyn
   mock.timers.tick(30_000);
   assert.equal(a.sent.some(m => m.type === 'peer-left'), false);
 });
+
+test('leave: the peer is told at once, and the closing socket does not count again', async () => {
+  await rooms.onClientMessage(c, { type: 'leave' });
+  assert.deepEqual(a.sent.at(-1), { type: 'peer-left' });
+  const n = a.sent.length;
+  await rooms.onClientClose(c);
+  mock.timers.tick(30_000);
+  assert.equal(a.sent.length, n);
+  const c2 = fakeConn(); // they can come back
+  await rooms.onClientMessage(c2, { type: 'join', room: 'r1', role: 'customer' });
+  assert.deepEqual(a.sent.at(-1), { type: 'peer-joined' });
+});

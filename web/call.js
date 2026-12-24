@@ -16,6 +16,7 @@ export function connect({ room, role, onMessage }) {
   open();
   return {
     send(obj) { const s = JSON.stringify(obj); ws.readyState === 1 ? ws.send(s) : queue.push(s); },
+    close() { ws.onclose = null; ws.close(); }, // for good: no reconnect
     // hold incoming messages until `promise` settles (e.g. the camera permission prompt), so an early offer isn't lost
     hold(promise) { chain = chain.then(() => promise).catch(() => {}); },
   };
@@ -52,9 +53,9 @@ export async function capVideoBitrate(pc) {
   }
 }
 
-// Mute = disable the track: the call keeps flowing (silence), no renegotiation. Returns true when the mic is on.
-export function toggleMic(stream) {
-  const [t] = stream.getAudioTracks();
+// Off = disable the track: the call keeps flowing (silence, a black picture), no renegotiation. Returns true when on.
+export function toggleTrack(stream, kind) {
+  const t = stream.getTracks().find(t => t.kind === kind);
   t.enabled = !t.enabled;
   return t.enabled;
 }
@@ -88,6 +89,7 @@ export async function startCall({ send, localVideo, remoteVideo }) {
       remote.addTrack(e.track);
       if (remoteVideo.srcObject === remote) return; // fires once per track
       remoteVideo.srcObject = remote;
+      remoteVideo.classList.add('live');
       playRemote(remoteVideo, askTapToUnmute);
     };
     await sub.setRemoteDescription(offer);
@@ -97,12 +99,13 @@ export async function startCall({ send, localVideo, remoteVideo }) {
 
   return {
     stream,
+    close() { stream.getTracks().forEach(t => t.stop()); pub?.close(); sub?.close(); },
     async onMessage(m) {
       // a socket-only reconnect keeps the media flowing: the server says we're still published
       if (m.type === 'joined' && !m.published) return publish();
       if (m.type === 'call-pub-answer') return pub?.setRemoteDescription(m.jsep);
       if (m.type === 'call-offer') return watch(m.jsep);
-      if (m.type === 'peer-left') { sub?.close(); sub = null; remoteVideo.srcObject = null; }
+      if (m.type === 'peer-left') { sub?.close(); sub = null; remoteVideo.srcObject = null; remoteVideo.classList.remove('live'); }
     },
   };
 }

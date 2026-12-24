@@ -248,3 +248,11 @@ test('a file picker goes to whoever clicked, not to whose mouse passed over the 
   assert.equal(c.sent.at(-1).type, 'filechooser');
   assert.notEqual(a.sent.at(-1).type, 'filechooser');
 });
+
+test('leave ends the share for both', async () => {
+  await startReady();
+  await rooms.onClientMessage(c, { type: 'leave' });
+  assert.ok(a.sent.some(m => m.type === 'share-stopped'));
+  assert.deepEqual(a.sent.at(-1), { type: 'peer-left' });
+  assert.deepEqual(docker.removed, ['c1']);
+});

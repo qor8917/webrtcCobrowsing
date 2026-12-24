@@ -1,38 +1,51 @@
 <!doctype html><html lang="ko"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>상담</title><link rel="stylesheet" href="style.css">
-<body class="customer">
+<body class="call customer">
+<video id="remote" autoplay playsinline></video>
+<p id="status">상담사를 기다리는 중이에요</p>
 <section id="stage" class="hidden"></section>
-<video id="remote" class="face" autoplay playsinline></video>
-<video id="local" class="self" autoplay playsinline muted></video>
-<button id="mic" class="mic" disabled>🎤 마이크 끄기</button>
+<video id="local" autoplay playsinline muted></video>
+<button id="more" type="button" aria-controls="bar"><span class="icon"></span></button>
+<nav id="bar">
+  <button id="leave" type="button" class="round leave"><span class="icon"></span></button>
+  <button id="mic" type="button" class="round" disabled><span class="icon"></span></button>
+  <button id="cam" type="button" class="round" disabled><span class="icon"></span></button>
+</nav>
 <script type="module">
-import { connect, startCall, toggleMic } from './call.js';
+import { connect, startCall } from './call.js';
 import { deviceInfo, shouldResendDevice, isRoomId, UA_HINTS, uaMeta } from './lib.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
+import { initControls, initSmall, endCall } from './ui.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!isRoomId(room)) {
   document.body.textContent = '상담 링크가 잘못됐어요. 상담사가 보낸 링크를 그대로 한 번만 붙여넣어 주세요.';
   throw new Error('bad room id');
 }
 const $ = id => document.getElementById(id);
+let call = null;
+const withStream = initControls({ $, leave: () => endCall({ sock, call }) });
+const small = initSmall({ $ });
 // Chromium only (Safari has none): the client hints the shared browser should send as this device
 const uaData = uaMeta(await navigator.userAgentData?.getHighEntropyValues(UA_HINTS).catch(() => null));
-const device = () => deviceInfo(window, uaData);
+// the shared screen gets the whole screen (#stage has no size while hidden; the buttons end where the screen does)
+const device = () => deviceInfo(window, uaData, Math.max(200, Math.floor($('bar').getBoundingClientRect().bottom)));
 const handlers = [];
 let lastDev = null;
 const sendDevice = d => { lastDev = d; sock.send({ type: 'device', ...d }); };
-// the server ignores a same-size device, so resending on every (re)join is harmless
-addEventListener('resize', () => { const d = device(); if (shouldResendDevice(lastDev, d)) sendDevice(d); });
+const changed = d => shouldResendDevice(lastDev, d, document.activeElement?.className === 'cb-ime');
+// Once it has settled: turning or unfolding a phone, or its address bar sliding away, goes through sizes in between.
+let settle;
+addEventListener('resize', () => { clearTimeout(settle); settle = setTimeout(() => { const d = device(); if (changed(d)) sendDevice(d); }, 250); });
 const sock = connect({ room, role: 'customer', onMessage: async m => {
-  if (m.type === 'joined') sendDevice(lastDev ?? device());
+  // the server ignores a same-size device, so resending on every (re)join is harmless
+  if (m.type === 'joined') { const d = device(); sendDevice(changed(d) ? d : lastDev); }
   for (const h of handlers) await h(m);
 } });
 const cb = initCobrowse({ send: sock.send, role: 'customer', root: $('stage'), onSharing: on => {
-  document.body.classList.toggle('sharing', on);
   $('stage').classList.toggle('hidden', !on);
-  if (!on) { faceOff = { x: 0, y: 0 }; $('remote').style.translate = ''; } // back to full screen
+  small.setSharing(on);
 } });
 handlers.push(cb.onMessage);
 const input = initInput({ send: sock.send, overlay: cb.overlay, role: 'customer' });
@@ -40,31 +53,7 @@ handlers.push(m => {
   if (m.type === 'editables') input.setEditables(m.items);
   if (m.type === 'focus') input.onFocus(m);
 });
-const micBtn = $('mic');
-const callReady = startCall({ send: sock.send, localVideo: $('local'), remoteVideo: $('remote') })
-  .then(call => {
-    handlers.push(call.onMessage);
-    micBtn.disabled = false;
-    micBtn.onclick = () => { const on = toggleMic(call.stream); micBtn.textContent = on ? '🎤 마이크 끄기' : '🔇 마이크 켜기'; micBtn.classList.toggle('off', !on); };
-  })
-  .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); });
-sock.hold(callReady);
-// During a share the agent's face floats over the page: drag it out of the way (kept inside the screen).
-let faceOff = { x: 0, y: 0 }, faceDrag = null;
-$('remote').addEventListener('pointerdown', e => {
-  if (!document.body.classList.contains('sharing')) return;
-  const r = $('remote').getBoundingClientRect();
-  faceDrag = { x: e.clientX - faceOff.x, y: e.clientY - faceOff.y, l: r.left - faceOff.x, t: r.top - faceOff.y, w: r.width, h: r.height };
-  $('remote').setPointerCapture(e.pointerId);
-  e.preventDefault();
-});
-$('remote').addEventListener('pointermove', e => {
-  if (!faceDrag) return;
-  const d = faceDrag, clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
-  const m = 10; // same gap as its resting spot (style.css), so it never touches the screen edge
-  faceOff = { x: clamp(e.clientX - d.x, m - d.l, innerWidth - m - d.l - d.w), y: clamp(e.clientY - d.y, m - d.t, innerHeight - m - d.t - d.h) };
-  $('remote').style.translate = `${faceOff.x}px ${faceOff.y}px`;
-});
-for (const t of ['pointerup', 'pointercancel']) $('remote').addEventListener(t, () => { faceDrag = null; });
-window.cobrowseCtx = { sock, handlers, $, cb };
+sock.hold(startCall({ send: sock.send, localVideo: $('local'), remoteVideo: $('remote') })
+  .then(c => { call = c; handlers.push(c.onMessage); withStream(c.stream); })
+  .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); }));
 </script>

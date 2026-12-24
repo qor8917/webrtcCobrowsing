@@ -185,6 +185,9 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       if (!room || room.conns[conn.role] !== conn) return;
       const share = room.share;
       switch (msg.type) {
+        case 'leave':
+          room.conns[conn.role] = null; // its socket closing later finds nothing to do
+          return leave(room, conn.role);
         case 'call-publish': return callOp(room, () => publish(room, conn.role, msg.jsep));
         case 'call-answer': {
           const h = room.call?.sub[conn.role]?.h;

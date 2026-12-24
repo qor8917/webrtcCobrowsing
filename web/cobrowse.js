@@ -16,12 +16,12 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
   const screen = h('div', { className: 'cb-screen' }, video, overlay);
   const toast = h('div', { className: 'cb-toast hidden' });
   const sheet = h('div', { className: 'cb-sheet hidden' });
-  const box = h('div', { className: 'cb' }, screen, sheet, toast);
+  const box = h('div', { className: 'cb' }, screen, sheet);
   root.append(box);
+  document.body.append(toast); // seen without a share too: why one could not start
 
   video.addEventListener('resize', () => {
-    screen.style.setProperty('--ar', `${video.videoWidth} / ${video.videoHeight}`);
-    screen.style.setProperty('--arn', video.videoWidth / video.videoHeight); // a number, for calc() (agent page on a phone)
+    screen.style.setProperty('--ar', video.videoWidth / video.videoHeight);
   });
 
   function showToast(text) {

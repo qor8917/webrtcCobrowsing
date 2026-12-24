@@ -5,35 +5,59 @@ button:disabled { background: #555; cursor: default; }
 .hidden { display: none !important; }
 .landing { display: grid; place-content: center; height: 100vh; gap: 16px; text-align: center; }
 
-.agent header { padding: 10px 16px; background: #1c1c1c; display: flex; gap: 10px; align-items: center; }
-.agent header a { color: #8ab4f8; }
-.agent main { display: flex; gap: 16px; padding: 16px; height: calc(100vh - 52px); }
-.agent aside { display: flex; flex-direction: column; gap: 10px; width: 360px; }
-.agent aside video { width: 100%; background: #000; border-radius: 8px; }
-.agent .phone { flex: 1; display: flex; flex-direction: column; align-items: center; }
+/* the call: the other side fills the screen, our own picture is small at the top left, the buttons are at the bottom */
+.call { --bar: calc(84px + env(safe-area-inset-bottom)); height: 100dvh; overflow: hidden; }
+#remote { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #111; }
+#local, .sharing #remote, #more { --w: clamp(96px, 24vw, 220px); }
+#local, .sharing #remote { position: fixed; inset: calc(12px + env(safe-area-inset-top)) auto auto 12px; width: var(--w); height: auto; max-height: 35vh;
+  object-fit: cover; border-radius: 12px; background: #000; z-index: 20; box-shadow: 0 2px 10px rgba(0,0,0,.4);
+  translate: var(--dx, 0) var(--dy, 0); touch-action: none; cursor: grab; }
+#local.dark { opacity: .6; }
+#status { position: fixed; inset: 0; margin: auto; width: min(320px, 80%); height: fit-content; text-align: center; line-height: 1.5; word-break: keep-all; }
+#remote.live + #status, .sharing #status { display: none; }
+#bar { position: fixed; inset: auto 0 0 0; height: var(--bar); padding-bottom: env(safe-area-inset-bottom); z-index: 30;
+  display: flex; align-items: center; justify-content: center; gap: 16px; background: linear-gradient(transparent, rgba(0,0,0,.6)); }
+/* a share has the whole screen: the buttons lie over it only when asked for (web/ui.js initSmall) */
+.sharing.quiet #bar { visibility: hidden; opacity: 0; }
+.icon svg { width: 26px; height: 26px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.round { width: 56px; height: 56px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: #3a3d42; }
+.round:hover:enabled, .tile:hover:enabled { filter: brightness(1.2); }
+.call button:focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }
+.call button:disabled { opacity: .5; }
+.round.leave, .round.off, .tile.off { background: #d93025; }
+.round[aria-expanded=true] { background: #2d6cdf; }
+/* settings: from the middle of the screen down to the buttons */
+#panel { position: fixed; top: 50%; bottom: var(--bar); left: 50%; transform: translateX(-50%); width: min(520px, calc(100% - 24px)); z-index: 29;
+  display: flex; flex-wrap: wrap; gap: 16px; align-content: flex-start; justify-content: center; padding: 24px 16px; overflow: auto;
+  background: rgba(32,33,36,.96); border-radius: 20px; }
+.tile { width: 132px; padding: 18px 8px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; background: #3a3d42; font-size: 15px; }
+.ended { height: 100%; display: grid; place-content: center; gap: 14px; text-align: center; }
+.ended h1 { font-size: 22px; }
+/* a phone's camera picture is tall: whole on a wide window, not a strip out of its middle */
+@media (min-width: 701px) { #remote { object-fit: contain; } }
+@media (max-height: 500px) { .call { --bar: calc(60px + env(safe-area-inset-bottom)); } .round { width: 46px; height: 46px; } #panel { padding: 12px; } }
 
-.customer { height: 100vh; overflow: hidden; }
-.customer .face { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
-.customer .self { position: fixed; right: 10px; bottom: 10px; width: 28vw; border-radius: 8px; background: #000; }
-.customer.sharing .face { inset: auto 10px 10px auto; width: 28vw; height: auto; border-radius: 8px; z-index: 20; touch-action: none; cursor: grab; }
-.customer.sharing .self { display: none; }
+/* during a share the shared browser takes the whole screen and the small picture shows the other side */
+.sharing #local, .call:not(.sharing) #more { display: none; }
+#more { position: fixed; top: calc(16px + env(safe-area-inset-top)); left: calc(12px + var(--w) - 32px); width: 28px; height: 28px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; background: rgba(32,33,36,.75); z-index: 21; translate: var(--dx, 0) var(--dy, 0); }
+#more svg { width: 18px; height: 18px; fill: #fff; stroke: none; }
 
 /* shared browser */
 .cb { display: flex; flex-direction: column; position: relative; background: #fff; color: #202124; }
 .cb button { background: transparent; color: #3c4043; padding: 4px 8px; border-radius: 6px; font-size: 18px; line-height: 1; }
 .cb button:hover { background: #dadce0; }
-.cb-screen { position: relative; flex: 1 1 auto; min-height: 0; background: #000; }
+.cb-screen { position: relative; flex: none; background: #000; }
 .cb-screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
 .cb-overlay { position: absolute; inset: 0; touch-action: none; }
-.cb-toast { position: absolute; left: 50%; top: 60px; transform: translateX(-50%); background: rgba(32,33,36,.92); color: #fff;
-  padding: 10px 16px; border-radius: 8px; z-index: 40; font-size: 14px; max-width: 90%; }
+.cb-toast { position: fixed; left: 50%; top: 60px; transform: translateX(-50%); background: rgba(32,33,36,.92); color: #fff;
+  padding: 10px 16px; border-radius: 8px; z-index: 60; font-size: 14px; max-width: 90%; }
 
-.customer #stage { position: fixed; inset: 0; z-index: 10; }
-.customer #stage .cb { width: 100%; height: 100%; }
-
-.agent .phone { justify-content: center; }
-.agent .cb { height: 100%; width: fit-content; border: 10px solid #2a2a2a; border-radius: 22px; overflow: hidden; }
-.agent .cb-screen { flex: none; height: 100%; aspect-ratio: var(--ar, 9 / 16); }
+/* The picture keeps its own shape in the room there is, whatever size the customer's device is at the moment. */
+#stage { position: fixed; inset: 0; z-index: 10; container-type: size; display: grid; place-items: center; background: #111; }
+.cb { --edge: 0px; border: var(--edge) solid #2a2a2a; }
+.cb-screen { width: min(100cqw - 2 * var(--edge), (100cqh - 2 * var(--edge)) * var(--ar, .5625)); aspect-ratio: var(--ar, .5625); }
+@media (min-width: 701px) { .agent .cb { --edge: 10px; border-radius: 22px; overflow: hidden; } }
 .cb-ime { position: absolute; left: 0; top: 40%; width: 80%; height: 40px; opacity: 0; font-size: 16px; caret-color: transparent;
   pointer-events: none; border: 0; padding: 0; z-index: 1; }
 .cb .cb-kbd { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 5; background: #2d6cdf; color: #fff;
@@ -50,25 +74,3 @@ button:disabled { background: #555; cursor: default; }
 .cb-filebtn input { display: none; }
 .cb-unmute { position: fixed; left: 50%; top: 40%; transform: translateX(-50%); z-index: 50; background: #2d6cdf; color: #fff;
   border: 0; border-radius: 24px; font-size: 16px; padding: 12px 20px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
-button.off { background: #d93025; }
-.customer .mic { position: fixed; left: 10px; bottom: 10px; z-index: 30; }
-
-/* agent page on a phone: the customer page's layout (full-screen face, small self view, floating mic)
-   plus a thin top bar for the agent's own controls; the PC layout above is unchanged */
-@media (max-width: 700px) {
-  .agent { height: 100dvh; overflow: hidden; }
-  .agent header { position: fixed; inset: 0 0 auto 0; height: 48px; z-index: 25; padding: 6px 112px 6px 10px; gap: 8px;
-    font-size: 13px; white-space: nowrap; }
-  .agent header a { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; }
-  .agent main, .agent aside { display: contents; }
-  .agent #remote { position: fixed; inset: 48px 0 0 0; width: 100%; height: calc(100dvh - 48px); object-fit: cover; border-radius: 0; }
-  .agent #local { position: fixed; right: 10px; bottom: 10px; width: 28vw; z-index: 5; }
-  .agent #mic { position: fixed; left: 10px; bottom: 10px; z-index: 30; }
-  .agent #share { position: fixed; top: 6px; right: 8px; z-index: 26; padding: 6px 12px; }
-  .agent .phone { position: fixed; inset: 48px 0 0 0; z-index: 10; background: #000; }
-  .agent .cb { height: auto; border: 0; border-radius: 0; }
-  /* keep the customer's aspect: as wide as the phone allows, or as tall as what's left under the bar */
-  .agent .cb-screen { height: auto; width: min(100vw, calc((100dvh - 48px) * var(--arn, 0.5625))); }
-  .agent.sharing #remote { inset: auto 10px 10px auto; width: 28vw; height: auto; border-radius: 8px; z-index: 20; }
-  .agent.sharing #local { display: none; }
-}

@@ -1,0 +1,121 @@
+// What both call pages share: the round buttons at the bottom, the small picture that can be dragged, and leaving.
+import { toggleTrack } from './call.js';
+import { keepInside } from './lib.js';
+
+const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const SLASH = '<path d="M4 4l16 16"/>';
+const MIC = '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>';
+const CAM = '<rect x="3" y="6" width="12" height="12" rx="2"/><path d="M15 10.5l6-3.5v10l-6-3.5z"/>';
+const ICONS = {
+  leave: svg('<path d="M9 4H5v16h4M10 12h10M16 8l4 4-4 4"/>'),
+  mic: svg(MIC), 'mic-off': svg(MIC + SLASH),
+  cam: svg(CAM), 'cam-off': svg(CAM + SLASH),
+  settings: svg('<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>'),
+  link: svg('<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/>'),
+  more: svg('<circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/>'),
+  screen: svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 13V8M9.5 10L12 7.5l2.5 2.5"/>'),
+};
+export function setIcon(button, icon, label) {
+  button.querySelector('.icon').innerHTML = ICONS[icon];
+  const text = button.querySelector('.label');
+  if (text) text.textContent = label;
+  else { button.setAttribute('aria-label', label); button.title = label; }
+}
+
+// The mic and camera buttons work once the call has its stream.
+export function initControls({ $, leave }) {
+  setIcon($('leave'), 'leave', '나가기');
+  setIcon($('mic'), 'mic', '마이크 끄기');
+  setIcon($('cam'), 'cam', '비디오 끄기');
+  $('leave').onclick = leave;
+  return stream => {
+    for (const [id, kind, name] of [['mic', 'audio', '마이크'], ['cam', 'video', '비디오']]) {
+      $(id).disabled = false;
+      $(id).onclick = () => {
+        const on = toggleTrack(stream, kind);
+        setIcon($(id), on ? id : id + '-off', `${name} ${on ? '끄기' : '켜기'}`);
+        $(id).classList.toggle('off', !on);
+        if (kind === 'video') $('local').classList.toggle('dark', !on);
+      };
+    }
+  };
+}
+
+// The one small picture. It can be dragged from the start, and a share adds no other: the shared screen covers the
+// big face, so the same small picture, where it stands, shows the other side instead of us.
+// The shared screen also covers the place of the buttons: a tap on the small picture (or its dots) brings them up over it.
+export function initSmall({ $ }) {
+  const both = [$('local'), $('remote')];
+  const { classList } = document.body;
+  let timer;
+  const showBar = on => {
+    clearTimeout(timer);
+    classList.toggle('quiet', !on);
+    $('more').setAttribute('aria-expanded', on);
+    if (on) timer = setTimeout(() => showBar(settingsOpen()), 3000);
+  };
+  const settingsOpen = () => $('settings')?.getAttribute('aria-expanded') === 'true';
+  const toggleBar = () => {
+    if (settingsOpen()) $('settings').click();
+    showBar(classList.contains('quiet'));
+  };
+  setIcon($('more'), 'more', '버튼 보기');
+  $('more').onclick = toggleBar;
+  // still in use: start the wait again
+  for (const t of ['pointerdown', 'pointermove', 'click', 'keydown']) $('bar').addEventListener(t, () => { if (classList.contains('sharing')) showBar(true); });
+  const shown = () => $(classList.contains('sharing') ? 'remote' : 'local');
+  let off = { x: 0, y: 0 }, drag = null;
+  const move = to => {
+    const r = shown()?.getBoundingClientRect(); // none once the call has ended
+    if (!r?.width) return;
+    off = keepInside(to, { left: r.left - off.x, top: r.top - off.y, width: r.width, height: r.height },
+      { width: innerWidth, height: $('bar').getBoundingClientRect().top });
+    document.body.style.setProperty('--dx', off.x + 'px');
+    document.body.style.setProperty('--dy', off.y + 'px');
+  };
+  const fit = () => move(off);
+  for (const el of both) {
+    el.addEventListener('pointerdown', e => {
+      if (el !== shown()) return;
+      drag = { x: e.clientX - off.x, y: e.clientY - off.y, from: e, moved: false };
+      el.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    el.addEventListener('pointermove', e => {
+      if (!drag) return;
+      drag.moved ||= Math.hypot(e.clientX - drag.from.clientX, e.clientY - drag.from.clientY) > 6; // a tap is never quite still
+      if (drag.moved) move({ x: e.clientX - drag.x, y: e.clientY - drag.y });
+    });
+    el.addEventListener('pointerup', () => {
+      const tapped = drag && !drag.moved;
+      drag = null;
+      if (tapped && classList.contains('sharing')) toggleBar();
+    });
+    el.addEventListener('pointercancel', () => { drag = null; });
+    el.addEventListener('resize', fit); // the picture itself changed shape
+  }
+  addEventListener('resize', fit);
+  return {
+    setSharing(on) {
+      if (on === classList.contains('sharing')) return;
+      drag = null;
+      classList.toggle('sharing', on);
+      showBar(!on || settingsOpen()); // a share starts without the buttons; a call always has them
+      if (!on) clearTimeout(timer);
+      fit();
+    },
+  };
+}
+
+// Out of the call: the camera light goes off and the other side is told at once.
+export function endCall({ sock, call, home }) {
+  sock.send({ type: 'leave' });
+  sock.close();
+  call?.close();
+  const button = (textContent, onclick) => Object.assign(document.createElement('button'), { type: 'button', textContent, onclick });
+  const box = Object.assign(document.createElement('main'), { className: 'ended' });
+  box.append(Object.assign(document.createElement('h1'), { textContent: '상담에서 나왔어요' }), button('다시 들어가기', () => location.reload()));
+  if (home) box.append(button('새 상담 만들기', () => { location.href = home; }));
+  document.body.className = 'call';
+  document.body.replaceChildren(box);
+}

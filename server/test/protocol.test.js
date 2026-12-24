@@ -93,6 +93,7 @@ test('unknown types and garbage rejected', () => {
   assert.equal(parseClientMessage('null', 'agent'), null);
   assert.equal(parseClientMessage('[1]', 'agent'), null);
   assert.deepEqual(parseClientMessage('{"type":"share-stop"}', 'agent'), { type: 'share-stop' });
+  for (const role of ['agent', 'customer']) assert.deepEqual(parseClientMessage('{"type":"leave"}', role), { type: 'leave' });
 });
 test('FORWARD_TYPES', () => {
   assert.deepEqual([...FORWARD_TYPES].sort(),

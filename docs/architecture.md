@@ -40,8 +40,8 @@
 
 | 구성 요소 | 실행 위치 | 역할 | 주요 파일 |
 |---|---|---|---|
-| 상담사 페이지 | 상담사 PC 크롬 (폰에서도 열림) | 통화, 공유 시작/종료, 폰 모양 프레임 안에 공유화면, 마우스 입력 전달. 폭 700px 이하(폰)에서는 고객 페이지와 같은 배치(전체 화면 얼굴, 공유 중엔 공유화면 + 작은 얼굴) + 위에 링크·공유 버튼 줄 | `web/agent.html`, `web/cobrowse.js`, `web/input.js`, `web/call.js` |
-| 고객 페이지 | 고객 폰 크롬 | 통화, 공유화면 표시, 터치 전달, 숨은 입력칸으로 키보드·한글 입력 | `web/customer.html` (나머지는 상담사와 공유) |
+| 상담사 페이지 | 상담사 PC 크롬 (폰에서도 열림) | 통화, 공유 시작/종료, 폰 모양 프레임 안에 공유화면, 마우스 입력 전달. 상대 얼굴은 크게, 내 얼굴은 왼쪽 위에 작게(끌어서 옮길 수 있음). 공유 중에는 그 작은 화면이 같은 자리에서 상대 얼굴로 바뀜. 공유화면은 전체 화면을 쓰고, 버튼은 처음부터 숨어 있다가 작은 화면(또는 `⋯`)을 누르면 공유화면 위에 겹쳐 나타나고, 3초 동안 안 쓰면 다시 숨음. 아래 가운데에 나가기·마이크·카메라·설정 버튼이 있고, 설정을 누르면 화면 중앙부터 버튼 위까지 초대 링크 복사·화면 공유 메뉴가 열림 | `web/agent.html`, `web/ui.js`, `web/cobrowse.js`, `web/input.js`, `web/call.js` |
+| 고객 페이지 | 고객 폰 크롬 | 통화, 공유화면 표시, 터치 전달, 숨은 입력칸으로 키보드·한글 입력. 배치와 버튼은 상담사와 같고 설정 버튼만 없음 | `web/customer.html` (나머지는 상담사와 공유) |
 | Node WAS 서버 | Docker (`cobrowse-server`) | HTTPS 정적 파일, 시그널링 웹소켓, 방·공유 상태, Janus 클라이언트, 대기 코브라우징 인스턴스 풀·헬스체크 | `server/index.js`, `server/rooms.js`, `server/pool.js`, `server/sockets.js`, `server/janus.js`, `server/docker.js`, `server/protocol.js` |
 | janus | Docker (`cobrowse-janus`) | 통화 중계 (VideoRoom 플러그인), 인스턴스가 보낸 RTP를 받아 시청자마다 WebRTC로 전달 (Streaming 플러그인) | `janus/janus.jcfg.tmpl`, `janus/entrypoint.sh` |
 | 코브라우징 인스턴스 | Docker 컨테이너 (`cobrowse-browser-gpu` 이미지, 대기 풀에서 꺼내 공유 1건에 1개) | Google Chrome (안정판) + 컴포지터·인코더(GStreamer) + 소리용 ffmpeg + 에이전트 | `browser/agent.js`, `browser/chrome.js`, `browser/compositor.js`, `browser/gpu/`, `browser/audio.js`, `browser/input.js`, `browser/inject.js`, `browser/tabs.js`, `browser/natives.js`, `browser/policy.json` |
@@ -64,6 +64,7 @@
 **클라이언트 → Node WAS 서버**
 - 방: `join`, `device` (고객만, 화면 크기·배율·UA·플랫폼·언어·시간대, 크롬 계열이면 클라이언트 힌트)
 - 통화: `call-publish` (내 카메라 offer), `call-answer` (상대 피드 offer에 대한 answer), `call-ice` (`target: pub|sub`)
+- 나가기: `leave` (30초 재접속 대기 없이 상대에게 바로 알리고, 공유 중이면 공유도 끝냄)
 - 공유: `share-start`, `share-stop` (상담사만), `share-answer`, `share-ice`
 - 공유 브라우저로 전달: `touch`, `mouse`, `wheel`, `key`, `text`, `file-reply`, `geo-reply` (고객만, 고객 기기 위치 또는 거부)
 
