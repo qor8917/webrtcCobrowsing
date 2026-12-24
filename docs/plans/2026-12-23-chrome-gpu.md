@@ -16,7 +16,7 @@
 ## 현재 상황 (2026-12-24)
 - 개발 PC: MSI Bravo 17 D7VF (RTX 4060 Laptop + AMD 내장 GPU), Windows 11 Home에 **Ubuntu 26.04.1 LTS 듀얼부팅 설치 완료**. NVIDIA 드라이버 620.73.04, `nvidia-drm.modeset=Y`, Docker 29.10.2, NVIDIA Container Toolkit 1.20.3.
 - Windows 쪽 코브라우징(안드로이드·크롬 타깃)은 브랜치 `feat/android-emulator`에 커밋돼 있어요.
-- 0단계 스파이크 통과 (아래 결과), 1단계 이미지 작성. 다음 할 일: 2단계 파이프라인 제어.
+- 0단계 스파이크 통과 (아래 결과), 1단계 이미지 작성. 2단계 파이프라인 제어 완료. 다음 할 일: 3단계 크롬 실행 옵션.
 - 리눅스에는 `.env`(HOST_IP, JANUS_SECRET)와 `certs/`가 없어요(git에 안 올림). 새로 만들어야 해요.
 
 ## 구조
@@ -57,10 +57,12 @@ gst-wayland-display가 실제로 되는지 확인해요. 안 되면 대안으로
 - gst-wayland-display는 Rust 빌더 스테이지에서 `cargo build --release --features cuda`로 빌드해 `.so`만 복사 (커밋 고정, `cargo-c` 불필요).
 - `COPY . .`로 기존 browser 코드를 그대로 씀.
 
-### 2. 파이프라인 제어 — `browser/gpu/pipeline.py` + `browser/compositor.js` (새 파일)
-- `pipeline.py`: PyGObject로 위 파이프라인을 띄우고, stdin JSON 한 줄씩 받음: `{"size":[w,h]}`(capsfilter 변경), `{"dest":[host,port]}`(udpsink 설정 후 valve 열기). Wayland 소켓이 생기면 stdout에 `ready`.
+### 2. 파이프라인 제어 — `browser/gpu/pipeline.py` + `browser/compositor.js` (새 파일) — 완료 (2026-12-24)
+- `pipeline.py`: PyGObject로 위 파이프라인을 띄우고, stdin JSON 한 줄씩 받음: `{"size":[w,h]}`(capsfilter 변경), `{"dest":[host,port]}`(udpsink 설정 후 valve 열기). Wayland 소켓이 생기면 stdout에 `ready <소켓 이름>`.
 - 렌더 노드: `/sys/class/drm/renderD*/device/vendor == 0x10de`인 것 (노트북은 AMD 내장 GPU 노드도 있어서 골라야 함).
-- `compositor.js`: `startCompositor({width,height})` → `{ start({host,port}), resize(w,h), stop() }`. 죽으면 컨테이너 종료(크롬이 Wayland 연결을 잃으므로) — `browser.on('disconnected')`와 같은 방식.
+- `compositor.js`: `startCompositor({width,height})` → `{ display, start({host,port}), resize(w,h), stop() }` (`display`는 크롬의 `WAYLAND_DISPLAY`). 죽으면 컨테이너 종료(크롬이 Wayland 연결을 잃으므로) — `browser.on('disconnected')`와 같은 방식.
+- 인코더 설정은 `stream.js`의 x264 설정에 맞춤: VBR 품질 28, 최대 1.5Mbps, 버퍼 500kbit, 1초마다 키프레임. x264의 CRF 28과 화질이 같다는 뜻은 아니라서, 화질은 검증 4에서 같이 비교.
+- `test/pipeline.gpu.test.js`는 실제 GPU로 RTP(크기, 키프레임 간격, 패킷 크기)를 확인하고, GPU 이미지가 아니면 건너뜀.
 
 ### 3. 크롬 실행 — `browser/chrome.js` `launchChrome`
 - `gpu` 옵션: `--ozone-platform=wayland`, `--enable-gpu-rasterization`, `--ignore-gpu-blocklist`, `--enable-zero-copy`, `WAYLAND_DISPLAY`/`XDG_RUNTIME_DIR` 환경변수. `--enable-unsafe-swiftshader`와 `DISPLAY`는 GPU일 때 뺌.

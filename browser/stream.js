@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 
-const even = v => Math.round(v / 2) * 2;
+export const even = v => Math.round(v / 2) * 2;
 
 export function ffmpegArgs({ width, height, dpr, host, port }) {
   const w = even(Math.round(width * dpr)), h = even(Math.round(height * dpr));
