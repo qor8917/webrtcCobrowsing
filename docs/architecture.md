@@ -71,7 +71,7 @@
 **Node WAS 서버 → 클라이언트**
 - 방: `joined` (`published`: Janus에 내 카메라가 아직 올라가 있는지. 소켓만 다시 붙었으면 true라 다시 보내지 않아요), `peer-joined`, `peer-left`
 - 통화: `call-pub-answer`, `call-offer` (상대 피드. 상대 미디어가 Janus에 실제로 연결된 뒤(`webrtcup`) 보내요)
-- 공유: `share-offer`, `share-error` (`busy`, `no-customer`, `failed` 등), `share-stopped`
+- 공유: `share-offer`, `share-error` (`busy`, `failed` 등), `share-stopped`
 - 공유 브라우저에서 옴: `editables` (입력칸 위치, 주소창 포함), `focus`, `clipboard`, `filechooser`, `notice`, `geo-request` (고객에게만, 사이트가 위치를 요청)
 
 **대기 코브라우징 인스턴스 (warm pool)**
@@ -117,7 +117,7 @@ sequenceDiagram
   S->>J: Streaming 채널 생성 (RTP 포트)
   S->>B: 대기 인스턴스 꺼냄 → health 확인
   S->>B: claim (고객 화면 크기, UA, 영상·소리 RTP 포트)
-  Note over B: 탭마다 고객 UA 적용, google.com 열기
+  Note over B: 탭마다 고객 UA 적용, naver.com 열기
   B->>J: RTP 송출 시작 (영상 1개 + 소리 1개, 소리는 PulseAudio 가상 출력에서 녹음)
   B->>S: ready
   S->>J: 상담사·고객용 watch
@@ -163,8 +163,9 @@ sequenceDiagram
 | 크롬에서 막은 것 | `file://`, `javascript:`, 소스 보기, 개발자 도구, 파일 열기 창, 다운로드, 인쇄, 확장 프로그램, 시크릿 창, 로그인, 비밀번호·자동완성 저장, 번역 | [browser/policy.json](../browser/policy.json) (관리 정책) |
 | 컴포지터 | gst-wayland-display 커밋 고정 + 우리 패치: 창 최대화, 팝업에도 입력 전달, 마우스 커서 숨김 | [browser/gpu/compositor.patch](../browser/gpu/compositor.patch) |
 | 위치 권한 | 사이트가 위치를 물으면 고객 화면에 허용/차단 창(사이트별·공유별 한 번). 허용하면 고객 기기 위치를 `setGeolocationOverride`로 넣고 그 사이트만 권한 허용, 차단·60초 무응답이면 거부 | browser/natives.js, inject.js, web/cobrowse.js |
+| 상담사 혼자 공유 | 고객이 없어도 시작할 수 있음. 412×780 화면의 일반 안드로이드 폰(한국어)으로 뜨고, 고객이 들어오면 그 폰의 크기로 바로 바뀜. 브라우저 정보는 다음 페이지부터 고객 것(열린 페이지는 새로 고치지 않음). 고객이 없을 때 온 위치 요청은 바로 거부. 고객이 나가면 공유는 끝남 | server/rooms.js `ALONE`, `syncDevice`, [browser/phone.js](../browser/phone.js) | |
 | 고객 브라우저 정보 | 크롬은 고객을 모를 때 떠서, `claim` 때 탭마다 CDP로 적용: UA·플랫폼·Accept-Language (`setUserAgentOverride`), 시간대 (`setTimezoneOverride`), 언어 (`setLocaleOverride`). 크롬 계열 고객은 클라이언트 힌트도 고객 것, Safari 고객은 Safari처럼 힌트 없음(`navigator.userAgentData`도 없음). 실행 옵션 UA는 일반 안드로이드 크롬 | [browser/tabs.js](../browser/tabs.js), chrome.js |
-| 시작 페이지 | `https://www.google.com` (`claim` 받은 뒤 열기) | docker.js `START_URL` |
+| 시작 페이지 | `https://www.naver.com` (`claim` 받은 뒤 열기) | docker.js `START_URL` |
 
 ### 입력
 
@@ -173,7 +174,7 @@ sequenceDiagram
 | 마우스·터치·휠 | 컴포지터에 **진짜 입력**으로 넣음. 페이지뿐 아니라 탭, 메뉴, 알림 창, 목록도 눌려요. 왼쪽 버튼 드래그 = 글자 선택. 상담사의 터치스크린·펜은 손가락으로 전달 | [web/lib.js](../web/lib.js) `pointerPath`, [browser/input.js](../browser/input.js) | CDP 입력은 페이지 안에만 들어가서 크롬이 띄운 창이 안 눌렸어요 |
 | 마우스 이동 | 버튼을 안 눌러도 30ms 간격으로 전달 | [web/input.js](../web/input.js) | 크롬의 자동완성 목록은 마우스가 목록 위로 움직인 것을 봐야 클릭을 받아요 |
 | 키보드 | 페이지에 포커스가 있으면 CDP로, 크롬 UI(주소창, 알림 창)에 있으면 진짜 키로. 크롬 UI에 넣는 글자는 클립보드에 복사한 뒤 전체 선택 → 붙여넣기 | [browser/input.js](../browser/input.js), [browser/tabs.js](../browser/tabs.js) `focused`, `copy` | 완성된 한글은 키 신호로 보낼 수 없어요. 페이지에 CDP로 보낸 키는 크롬 단축키를 실행하지 않아요. F11·F12는 보내지 않아요 |
-| 터치 재생 | 손가락이 움직인 시각(`t`)대로 간격을 다시 맞춰 재생, 최대 0.1초 대기 | [browser/input.js](../browser/input.js) `MAX_WAIT_MS` | 몰려서 도착한 터치를 크롬이 빠른 튕기기로 읽어 스크롤이 튀던 문제 |
+| 터치 재생 | 손가락이 움직인 시각(`t`)대로 간격을 다시 맞춰 재생, 최대 0.1초 대기. 늦게 온 이벤트가 있으면 드래그를 그만큼(최대 15ms) 늦추고, 통신이 안정되면 서서히 0으로 되돌림(탭은 늦추지 않음). 통신이 고르지 않으면(최근 8ms 넘게 늦음) 한 손가락 드래그는 1초에 60번 고르게 재생하고, 이벤트가 늦는 동안 직전 속도로 최대 50ms 이어 감 | [browser/pace.js](../browser/pace.js) `MAX_WAIT_MS`, `SLACK_MAX_MS`, `AHEAD_MAX_MS`, browser/input.js `playGlide` | 몰려서 도착한 터치를 크롬이 빠른 튕기기로 읽어 스크롤이 튀던 문제, 휴대폰 통신망에서 드래그가 멈칫거리던 문제 |
 | 키보드 열기 | 고객이 입력칸이나 크롬 주소창을 탭할 때만 (아이폰은 탭 안에서만 키보드를 열 수 있어요) | [web/input.js](../web/input.js) | |
 | 키보드 닫기 | 새 페이지가 열리면 공유 브라우저가 "포커스 없음"을 보냄. 고객이 키보드를 내리면(화면 높이가 120px 넘게 늘어나면) 숨은 입력칸 포커스 해제 | [browser/inject.js](../browser/inject.js), [web/lib.js](../web/lib.js) `keyboardClosed` | 엔터 후 키보드가 안 내려가던 문제, 스크롤 때 다시 올라오던 문제 |
 | 키·단축키 | 입력칸 밖에서는 모든 키를 누름/뗌 그대로, Ctrl·Shift·Alt·Meta 상태와 함께 전달 (마우스·휠도 같은 상태 전달). 입력칸 안에서는 숨은 입력칸이 처리하고 선택 범위를 양쪽이 맞춤. 공유 페이지에서 Ctrl+C·X로 복사한 글자는 누른 사람의 클립보드로 | [web/input.js](../web/input.js), [browser/input.js](../browser/input.js), [browser/inject.js](../browser/inject.js) | 원격 화면에서 마우스로 고른 범위가 백스페이스로 안 지워지던 문제 |

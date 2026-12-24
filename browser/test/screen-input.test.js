@@ -56,3 +56,34 @@ test("text for Chrome's own UI is pasted over what is there; a selection-only ch
   const all = [...D(29, 30), ...U(30, 29)];
   assert.deepEqual(got, [['copy', '안녕'], ['keys', [...all, ...D(29, 47), ...U(47, 29)]], ['keys', [...all, ...D(14), ...U(14)]]]);
 });
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// one finger, an event every 16ms that arrives `late(i)` ms behind; not awaited, as in agent.js
+async function dragOver(input, t0, n, late, from = 'customer') {
+  const begin = Date.now(), all = [];
+  for (let i = 0; i <= n; i++) {
+    await sleep(Math.max(0, begin + i * 16 + late(i) - Date.now()));
+    all.push(input({ type: 'touch', from, t: t0 + i * 16, phase: i === 0 ? 'start' : i === n ? 'end' : 'move', points: i === n ? [] : [{ id: 0, x: 0.5, y: 0.8 - i * 0.01 }] }));
+  }
+  return Promise.all(all);
+}
+test('once the network has been uneven a drag keeps moving through a late stretch, and ends with the finger up', async () => {
+  const { got, input } = fake();
+  const late = i => (i >= 8 && i < 11 ? (11 - i) * 16 : 0);
+  await dragOver(input, 1000, 20, late);
+  got.length = 0;
+  await dragOver(input, 9000, 25, late);
+  const ops = got.flatMap(g => g[1]);
+  assert.deepEqual([ops[0][0], ops.at(-1)[0], ops.filter(o => o[0] !== 'move').length], ['down', 'up', 2]);
+  const ys = ops.filter(o => o[0] === 'move').map(o => o[3]);
+  assert.ok(ys.slice(1).every((y, i) => y <= ys[i]) && ys.length > 18, ys.map(y => y.toFixed(3)).join(' '));
+});
+
+test('a second finger takes over from a glide in order', async () => {
+  const { got, input } = fake();
+  const send = (phase, t, ...ids) => input({ type: 'touch', from: 'customer', phase, t, points: ids.map(id => ({ id, x: 0.5, y: 0.5 + id / 10 + t / 1e6 })) });
+  const t0 = 20000;
+  const all = [send('start', t0, 0), send('move', t0 + 16, 0), send('start', t0 + 32, 0, 1), send('move', t0 + 48, 0, 1), send('end', t0 + 64, 1), send('end', t0 + 80)];
+  await Promise.all(all);
+  assert.deepEqual(got.flatMap(g => g[1]).filter(o => o[0] !== 'move').map(o => o.slice(0, 2)), [['down', 0], ['down', 1], ['up', 0], ['up', 1]]);
+});

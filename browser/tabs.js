@@ -122,8 +122,6 @@ export class Tabs {
     const e = { id: `t${++this.seq}`, page, top: TOOLBAR, phone: true };
     e.cdp = await page.createCDPSession();
     await this.#emulate(e);
-    // a Safari customer has no navigator.userAgentData; an overridden UA leaves an empty one behind, so drop it
-    if (this.ua && !this.uaData) await page.evaluateOnNewDocument('delete Navigator.prototype.userAgentData');
     await page.exposeFunction('__cbEmit', json => this.#onPageEvent(e.id, json));
     await page.evaluateOnNewDocument(INJECT_SRC);
     page.evaluate(INJECT_SRC).catch(() => {}); // the document already loading (window.open) missed evaluateOnNewDocument
@@ -144,20 +142,37 @@ export class Tabs {
       screenWidth: this.width, screenHeight: this.height, positionX: 0, positionY: e.top }).catch(err => console.error('metrics', err.message));
   }
 
-  #emulate(e) {
+  // Chrome was launched before the customer was known (warm pool), so their identity goes on every tab here.
+  // Without uaData (Safari) Chrome sends no Sec-CH-UA headers, as Safari doesn't.
+  async #identify(e) {
     const { cdp } = e;
-    return Promise.all([
-      this.#metrics(e),
-      cdp.send('Emulation.setScrollbarsHidden', { hidden: true }), // a phone's take no room
-      cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }),
-      // Chrome was launched before the customer was known (warm pool), so their identity goes on every tab here.
-      // Without uaData (Safari) Chrome sends no Sec-CH-UA headers, as Safari doesn't.
+    // a Safari customer has no navigator.userAgentData; an overridden UA leaves an empty one behind, so drop it
+    const noHints = Boolean(this.ua && !this.uaData);
+    if (noHints && !e.noHints) e.noHints = (await e.page.evaluateOnNewDocument('delete Navigator.prototype.userAgentData')).identifier;
+    else if (!noHints && e.noHints) { await e.page.removeScriptToEvaluateOnNewDocument(e.noHints); e.noHints = null; }
+    await Promise.all([
       this.ua && cdp.send('Emulation.setUserAgentOverride', { userAgent: this.ua,
         ...(this.platform && { platform: this.platform }),
         ...(this.langs?.length && { acceptLanguage: this.langs.join(',') }),
         ...(this.uaData && { userAgentMetadata: this.uaData }) }).catch(e => console.error('ua override', e.message)),
       this.tz && cdp.send('Emulation.setTimezoneOverride', { timezoneId: this.tz }).catch(e => console.error('tz', e.message)),
       this.langs?.length && cdp.send('Emulation.setLocaleOverride', { locale: this.langs[0] }).catch(e => console.error('locale', e.message)),
+    ]);
+  }
+
+  // Another customer's device. Pages already open are not reloaded (someone may be typing): it counts from the next one.
+  async setIdentity({ ua, platform, langs, tz, uaData }) {
+    Object.assign(this, { ua, platform, langs, tz, uaData });
+    await Promise.all([...this.entries.values()].map(e => this.#identify(e)));
+  }
+
+  #emulate(e) {
+    const { cdp } = e;
+    return Promise.all([
+      this.#identify(e),
+      this.#metrics(e),
+      cdp.send('Emulation.setScrollbarsHidden', { hidden: true }), // a phone's take no room
+      cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }),
       this.geo && cdp.send('Emulation.setGeolocationOverride', this.geo).catch(() => {}),
     ]);
   }

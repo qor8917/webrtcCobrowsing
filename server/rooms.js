@@ -9,6 +9,8 @@ const RTP_PORTS = Array.from({ length: 25 }, (_, i) => 5000 + 4 * i); // 4 ports
 const VIDEOROOM = 'janus.plugin.videoroom';
 // each call video is capped at 1Mbps, as the clients' own sender cap (web/call.js MAX_VIDEO_BPS)
 const CALL_BITRATE = 1_000_000;
+const ALONE = { w: 412, h: 780 }; // the shared screen until a customer has been there: a common phone
+const identity = ({ ua, platform, langs, tz, uaData }) => ({ ua, platform, langs, tz, uaData });
 let nextCallId = 1, nextFeed = 1;
 
 export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3 }) {
@@ -120,7 +122,6 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   async function startShare(room) {
     if (room.share) return;
     const agentConn = room.conns.agent;
-    if (!room.conns.customer || !room.device) return send(agentConn, { type: 'share-error', reason: 'no-customer' });
     const port = RTP_PORTS.find(p => !usedPorts.has(p));
     if (activeShares >= maxShares || port === undefined) return send(agentConn, { type: 'share-error', reason: 'busy' });
 
@@ -138,12 +139,22 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       share.agentConn = box.conn;
       box.conn.share = share;
       box.conn.room = room;
-      const d = room.device;
-      send(box.conn, { type: 'claim', w: d.w, h: d.h, ua: d.ua, platform: d.platform, langs: d.langs, tz: d.tz, uaData: d.uaData, rtpPort: port, audioPort: audioPort(port) });
+      const d = share.device = room.device ?? ALONE;
+      send(box.conn, { type: 'claim', w: d.w, h: d.h, ...identity(d), rtpPort: port, audioPort: audioPort(port) });
     } catch (e) {
       console.error('share start', e.message);
       await stopShare(room, share, 'failed');
     }
+  }
+
+  // The shared browser follows the customer's device: turned, unfolded, or only now come in.
+  // Clients resend their device on every (re)join; only a real change restarts the capture.
+  function syncDevice(room) {
+    const share = room.share, was = share?.device, now = room.device;
+    if (!share?.ready || !now || was === now) return;
+    share.device = now;
+    const who = JSON.stringify(identity(was)) !== JSON.stringify(identity(now));
+    if (who || was.w !== now.w || was.h !== now.h) send(share.agentConn, { type: 'resize', w: now.w, h: now.h, ...(who && identity(now)) });
   }
 
   async function stopShare(room, share, errorReason) {
@@ -200,11 +211,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
           return;
         }
         case 'device': {
-          // clients resend their device on every (re)join; only a real size change restarts the capture
-          const changed = !room.device || room.device.w !== msg.w || room.device.h !== msg.h;
           room.device = { w: msg.w, h: msg.h, dpr: msg.dpr, ua: msg.ua, platform: msg.platform, langs: msg.langs, tz: msg.tz, uaData: msg.uaData };
-          if (share?.ready && changed) send(share.agentConn, { type: 'resize', w: msg.w, h: msg.h });
-          return;
+          return syncDevice(room);
         }
         case 'share-start': return startShare(room);
         case 'share-stop': return share && stopShare(room, share);
@@ -241,9 +249,11 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       if (msg.type === 'ready') {
         clearTimeout(share.timer);
         share.ready = true;
+        syncDevice(room); // they may have come in while it was starting
         await Promise.all(ROLES.map(role => watch(room, role)));
       } else if (msg.type === 'geo-request') {
-        send(room.conns.customer, msg); // the customer's location: theirs to allow
+        if (room.conns.customer) send(room.conns.customer, msg); // the customer's location: theirs to allow
+        else send(conn, { type: 'geo-reply', id: msg.id, ok: false });
       } else if (msg.type === 'filechooser' || msg.type === 'clipboard') {
         send(room.conns[room.lastInputFrom ?? 'agent'], msg);
       } else {

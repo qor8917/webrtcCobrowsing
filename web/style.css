@@ -38,7 +38,7 @@ button:disabled { background: #555; cursor: default; }
 @media (max-height: 500px) { .call { --bar: calc(60px + env(safe-area-inset-bottom)); } .round { width: 46px; height: 46px; } #panel { padding: 12px; } }
 
 /* during a share the shared browser takes the whole screen and the small picture shows the other side */
-.sharing #local, .call:not(.sharing) #more { display: none; }
+.sharing:has(#remote.live) #local, .sharing #remote:not(.live), .call:not(.sharing) #more { display: none; }
 #more { position: fixed; top: calc(16px + env(safe-area-inset-top)); left: calc(12px + var(--w) - 32px); width: 28px; height: 28px; padding: 0; border-radius: 50%;
   display: grid; place-items: center; background: rgba(32,33,36,.75); z-index: 21; translate: var(--dx, 0) var(--dy, 0); }
 #more svg { width: 18px; height: 18px; fill: #fff; stroke: none; }

@@ -46,17 +46,15 @@ $('copy').onclick = async () => {
 };
 
 const handlers = [];
-let customerPresent = false, sharing = false, starting = false;
+let joined = false, sharing = false, starting = false;
 const updateShare = () => {
-  $('share').disabled = !customerPresent || starting;
+  $('share').disabled = !joined || starting;
   $('share').classList.toggle('off', sharing);
   setIcon($('share'), 'screen', sharing ? '공유 종료' : starting ? '시작 중…' : '화면 공유');
 };
 updateShare();
 const sock = connect({ room, role: 'agent', onMessage: async m => {
-  if (m.type === 'peer-joined' || (m.type === 'joined' && m.peerPresent)) customerPresent = true;
-  if (m.type === 'peer-left') customerPresent = false;
-  updateShare();
+  if (m.type === 'joined') { joined = true; updateShare(); }
   for (const h of handlers) await h(m);
 } });
 const cb = initCobrowse({ send: sock.send, role: 'agent', root: $('stage'), onSharing: on => {

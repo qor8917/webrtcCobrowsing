@@ -92,11 +92,42 @@ test('a location request goes to the customer only; their reply goes to the cont
   assert.deepEqual(agent.sent.at(-1), { type: 'geo-reply', id: 'g1', ok: true, lat: 37.5, lng: 127, acc: 20 });
 });
 
-test('share-start without customer device -> share-error no-customer', async () => {
-  const [ag] = await joinRoom('r2', false);
+test('the agent can share alone: a phone-sized screen, and nobody\'s identity', async () => {
+  const ag = fakeConn();
+  await rooms.onClientMessage(ag, { type: 'join', room: 'r2', role: 'agent' });
+  const agent = await startReady(ag);
+  assert.deepEqual(agent.sent, [{ type: 'claim', w: 412, h: 780, rtpPort: 5000, audioPort: 5002 }]);
+  assert.equal(ag.sent.at(-1).type, 'share-offer');
+});
+
+test('a customer who comes into a running share sees it, and it becomes their size and browser', async () => {
+  const ag = fakeConn(), cu = fakeConn();
+  await rooms.onClientMessage(ag, { type: 'join', room: 'r2', role: 'agent' });
+  const agent = await startReady(ag);
+  await rooms.onClientMessage(cu, { type: 'join', room: 'r2', role: 'customer' });
+  assert.equal(cu.sent.at(-1).type, 'share-offer');
+  await rooms.onClientMessage(cu, { ...DEVICE, platform: 'iPhone', langs: ['ko-KR'], tz: 'Asia/Seoul' });
+  assert.deepEqual(agent.sent.at(-1), { type: 'resize', w: 390, h: 668, ua: 'UA', platform: 'iPhone', langs: ['ko-KR'], tz: 'Asia/Seoul' });
+});
+
+test('a customer who comes in while the browser is still starting gets their size once it is ready', async () => {
+  const ag = fakeConn(), cu = fakeConn();
+  await rooms.onClientMessage(ag, { type: 'join', room: 'r2', role: 'agent' });
   await rooms.onClientMessage(ag, { type: 'share-start' });
-  assert.deepEqual(ag.sent.at(-1), { type: 'share-error', reason: 'no-customer' });
-  assert.equal(pool.boxes.length, 0);
+  const agent = pool.boxes.at(-1).conn;
+  await rooms.onClientMessage(cu, { type: 'join', room: 'r2', role: 'customer' });
+  await rooms.onClientMessage(cu, DEVICE);
+  assert.equal(agent.sent.length, 1);
+  await rooms.onAgentMessage(agent, { type: 'ready' });
+  assert.deepEqual(agent.sent.at(-1), { type: 'resize', w: 390, h: 668, ua: 'UA' });
+});
+
+test('a location request with no customer there is denied at once', async () => {
+  const ag = fakeConn();
+  await rooms.onClientMessage(ag, { type: 'join', room: 'r2', role: 'agent' });
+  const agent = await startReady(ag);
+  await rooms.onAgentMessage(agent, { type: 'geo-request', id: 'g1', origin: 'https://map.example' });
+  assert.deepEqual(agent.sent.at(-1), { type: 'geo-reply', id: 'g1', ok: false });
 });
 
 test('a container socket no share owns is the pool\'s: messages and close go there', async () => {

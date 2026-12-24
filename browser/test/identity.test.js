@@ -26,3 +26,15 @@ test('requests carry their UA and Accept-Language, and no Sec-CH-UA (as Safari)'
   assert.equal(Object.keys(h).some(k => k.startsWith('sec-ch-ua')), false);
   await page.close();
 });
+
+test('a customer who comes in later: open tabs and new ones become their browser from the next page on', async () => {
+  const uaData = { brands: [{ brand: 'Google Chrome', version: '143' }], mobile: true, platform: 'Android', platformVersion: '', architecture: '', model: '', bitness: '', wow64: false };
+  const look = async page => { await page.goto(t.startUrl); return page.evaluate(() => [navigator.userAgent, navigator.platform, navigator.language, Intl.DateTimeFormat().resolvedOptions().timeZone, navigator.userAgentData?.mobile]); };
+  await t.tabs.setIdentity({ ua: 'ANDROID', platform: 'Linux armv81', langs: ['ko-KR'], tz: 'Asia/Seoul', uaData });
+  assert.deepEqual(await look(t.page()), ['ANDROID', 'Linux armv81', 'ko-KR', 'Asia/Seoul', true]);
+  const page = await newPage();
+  assert.deepEqual(await look(page), ['ANDROID', 'Linux armv81', 'ko-KR', 'Asia/Seoul', true]);
+  await page.close();
+  await t.tabs.setIdentity({ ua: UA, platform: 'iPhone', langs: ['en-US'], tz: 'America/New_York' });
+  assert.deepEqual(await look(t.page()), [UA, 'iPhone', 'en-US', 'America/New_York', null]); // null: no userAgentData
+});

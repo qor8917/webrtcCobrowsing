@@ -113,7 +113,7 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
     onSharing(true);
   }
 
-  const ERRORS = { 'no-customer': '고객이 접속해 있지 않아요', busy: '지금은 공유를 시작할 수 없어요 (동시 공유 한도)', timeout: '공유 브라우저가 시작되지 않았어요', failed: '공유 중 오류가 났어요' };
+  const ERRORS = { busy: '지금은 공유를 시작할 수 없어요 (동시 공유 한도)', timeout: '공유 브라우저가 시작되지 않았어요', failed: '공유 중 오류가 났어요' };
 
   return {
     video, overlay, box, showToast,

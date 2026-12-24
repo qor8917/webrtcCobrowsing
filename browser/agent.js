@@ -5,6 +5,7 @@ import { streamAudio } from './audio.js';
 import { startCompositor, screenSize } from './compositor.js';
 import { handleInput } from './input.js';
 import { attachNatives } from './natives.js';
+import { phoneIdentity } from './phone.js';
 
 // A warm-pool container: boot Chrome on a blank page, report in, answer health checks, and wait for a share to
 // `claim` it with the customer's size, UA and RTP port. One claim per container; the server removes it afterwards.
@@ -28,8 +29,10 @@ async function reopen() {
   await openBrowser();
   await share();
 }
+const identity = ({ ua, platform, langs, tz, uaData }) => ({ ua, platform, langs, tz, uaData });
 async function share() {
-  tabs = await Tabs.create(browser, { ...screenSize(claim.w, claim.h), ua: claim.ua, platform: claim.platform, langs: claim.langs, tz: claim.tz, uaData: claim.uaData, startUrl: env.START_URL, emit });
+  if (!claim.ua) Object.assign(claim, phoneIdentity(await browser.version())); // no customer yet
+  tabs = await Tabs.create(browser, { ...screenSize(claim.w, claim.h), ...identity(claim), startUrl: env.START_URL, emit });
   natives = attachNatives(tabs, emit);
 }
 
@@ -57,7 +60,13 @@ const routes = {
   },
 };
 const shareRoutes = {
-  resize: m => { Object.assign(claim, { w: m.w, h: m.h }); resizeScreen(); },
+  // with ua: a customer came in after the start, or came back with another browser
+  resize: async m => {
+    const sized = m.w !== claim.w || m.h !== claim.h;
+    Object.assign(claim, { w: m.w, h: m.h }, m.ua && identity(m));
+    if (sized) resizeScreen();
+    if (m.ua) await tabs.setIdentity(identity(m));
+  },
   resync: () => tabs.resync(),
   touch: input, wheel: input, mouse: input, key: input, text: input,
   'file-reply': m => natives.fileReply(m),

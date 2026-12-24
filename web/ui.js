@@ -42,7 +42,7 @@ export function initControls({ $, leave }) {
 }
 
 // The one small picture. It can be dragged from the start, and a share adds no other: the shared screen covers the
-// big face, so the same small picture, where it stands, shows the other side instead of us.
+// big face, so the same small picture, where it stands, shows the other side instead of us (once there is one).
 // The shared screen also covers the place of the buttons: a tap on the small picture (or its dots) brings them up over it.
 export function initSmall({ $ }) {
   const both = [$('local'), $('remote')];
@@ -63,7 +63,7 @@ export function initSmall({ $ }) {
   $('more').onclick = toggleBar;
   // still in use: start the wait again
   for (const t of ['pointerdown', 'pointermove', 'click', 'keydown']) $('bar').addEventListener(t, () => { if (classList.contains('sharing')) showBar(true); });
-  const shown = () => $(classList.contains('sharing') ? 'remote' : 'local');
+  const shown = () => $(classList.contains('sharing') && $('remote')?.classList.contains('live') ? 'remote' : 'local');
   let off = { x: 0, y: 0 }, drag = null;
   const move = to => {
     const r = shown()?.getBoundingClientRect(); // none once the call has ended
@@ -91,7 +91,7 @@ export function initSmall({ $ }) {
       drag = null;
       if (tapped && classList.contains('sharing')) toggleBar();
     });
-    el.addEventListener('pointercancel', () => { drag = null; });
+    for (const t of ['pointercancel', 'lostpointercapture']) el.addEventListener(t, () => { drag = null; }); // lost: the other side came or went
     el.addEventListener('resize', fit); // the picture itself changed shape
   }
   addEventListener('resize', fit);
