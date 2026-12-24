@@ -8,7 +8,7 @@ export const TARGETS = {
     image: 'cobrowse-android', memoryGiB: 4, cpus: 8, kvm: true,
     // the emulator draws with the GPU (android/emulator.js): scrolling took 2.5 cores instead of 3.8 at the same 30 fps.
     // ANDROID_GPU=0 on a Docker without WSL GPU support (container create fails there otherwise)
-    gpu: process.env.ANDROID_GPU !== '0',
+    gpu: process.env.ANDROID_GPU !== '0' && 'wsl',
     // one emulator at a time: the warm one is replaced only after its share ends
     poolSize: 1, maxShares: 1, maxContainers: 1,
     // ~33s boot; with no warm one left, share-start waits for a fresh boot instead of failing
@@ -20,10 +20,16 @@ export const TARGETS = {
     image: 'cobrowse-browser', memoryGiB: 2, cpus: 8, kvm: false, shmGiB: 1,
     poolSize: 2, maxShares: 3, startTimeoutMs: MIN, shareTimeoutMs: 15000, maxAgeMs: 30 * MIN,
   },
+  // Chrome drawn, composited and encoded on an NVIDIA GPU (browser/Dockerfile.gpu); a Linux host only.
+  // maxShares: GeForce drivers cap concurrent NVENC sessions; waiting containers don't encode, so they don't count.
+  'chrome-gpu': {
+    image: 'cobrowse-browser-gpu', memoryGiB: 2, cpus: 4, kvm: false, shmGiB: 1, gpu: 'nvidia',
+    poolSize: 2, maxShares: 3, startTimeoutMs: MIN, shareTimeoutMs: 15000, maxAgeMs: 30 * MIN,
+  },
 };
 
 export function resolveTarget(value) {
   if (value === undefined) return 'android';
-  if (!Object.hasOwn(TARGETS, value)) throw new Error(`SHARE_TARGET must be android or chrome, got "${value}"`);
+  if (!Object.hasOwn(TARGETS, value)) throw new Error(`SHARE_TARGET must be one of ${Object.keys(TARGETS).join(', ')}, got "${value}"`);
   return value;
 }

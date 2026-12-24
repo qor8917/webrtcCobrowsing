@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { containerSpec, createDocker } from '../docker.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { containerSpec, createDocker, nvidiaRenderNode } from '../docker.js';
 
 // pool containers start before any customer exists: only the token they report in with
 const opts = { token: 't' };
@@ -24,6 +27,33 @@ test('android containerSpec: its own image, /dev/kvm, the GPU (WSL D3D12), 4GB, 
   assert.deepEqual(s.HostConfig, { NetworkMode: 'cobrowse-net', Memory: 4 * 1073741824, NanoCpus: 8e9, AutoRemove: true,
     Devices: [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }],
     DeviceRequests: [{ Count: -1, Capabilities: [['gpu']] }], Binds: ['/usr/lib/wsl:/usr/lib/wsl:ro'] });
+});
+test('chrome-gpu containerSpec: NVIDIA runtime with NVENC, only the NVIDIA render node, the GPU pipeline switched on', () => {
+  process.env.GPU_RENDER_NODE = '/dev/dri/renderD129';
+  const s = containerSpec({ token: 't', target: 'chrome-gpu' });
+  delete process.env.GPU_RENDER_NODE;
+  assert.equal(s.Image, 'cobrowse-browser-gpu');
+  assert.deepEqual(s.Labels, { cobrowse: '1' });
+  assert.deepEqual([...s.Env].sort(), ['AGENT_WS=ws://server:3001/agent', 'GPU_PIPELINE=1', 'JANUS_HOST=janus',
+    'NVIDIA_DRIVER_CAPABILITIES=all', 'START_URL=https://www.google.com', 'TOKEN=t']);
+  assert.deepEqual(s.HostConfig, { NetworkMode: 'cobrowse-net', Memory: 2 * 1073741824, NanoCpus: 4e9, AutoRemove: true,
+    ShmSize: 1073741824,
+    Devices: [{ PathOnHost: '/dev/dri/renderD129', PathInContainer: '/dev/dri/renderD129', CgroupPermissions: 'rwm' }],
+    DeviceRequests: [{ Count: -1, Capabilities: [['gpu']] }] });
+});
+function drm(nodes) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drm-'));
+  for (const [name, vendor] of Object.entries(nodes)) {
+    fs.mkdirSync(path.join(dir, name, 'device'), { recursive: true });
+    fs.writeFileSync(path.join(dir, name, 'device', 'vendor'), vendor + '\n');
+  }
+  return dir;
+}
+test('the NVIDIA render node is found by vendor: a laptop lists the integrated GPU first', () => {
+  assert.equal(nvidiaRenderNode(drm({ renderD128: '0x1002', renderD129: '0x10de', card1: '0x10de' })), '/dev/dri/renderD129');
+});
+test('without an NVIDIA GPU the error says what to set', () => {
+  assert.throws(() => nvidiaRenderNode(drm({ renderD128: '0x1002' })), /GPU_RENDER_NODE/);
 });
 test('createBrowser uses the target it was made for', async () => {
   let body;

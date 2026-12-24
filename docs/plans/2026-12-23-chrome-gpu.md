@@ -16,7 +16,7 @@
 ## 현재 상황 (2026-12-24)
 - 개발 PC: MSI Bravo 17 D7VF (RTX 4060 Laptop + AMD 내장 GPU), Windows 11 Home에 **Ubuntu 26.04.1 LTS 듀얼부팅 설치 완료**. NVIDIA 드라이버 620.73.04, `nvidia-drm.modeset=Y`, Docker 29.10.2, NVIDIA Container Toolkit 1.20.3.
 - Windows 쪽 코브라우징(안드로이드·크롬 타깃)은 브랜치 `feat/android-emulator`에 커밋돼 있어요.
-- 0단계 스파이크 통과 (아래 결과), 1단계 이미지 작성. 2단계 파이프라인 제어 완료. 3·4단계 크롬 실행 옵션과 에이전트 연결 완료. 다음 할 일: 5단계 서버.
+- 0단계 스파이크 통과 (아래 결과), 1단계 이미지 작성. 2단계 파이프라인 제어 완료. 3·4단계 크롬 실행 옵션과 에이전트 연결 완료. 5단계 서버까지 완료, 로컬에서 두 브라우저로 실제 공유 확인. 다음 할 일: 6단계 문서, 그다음 검증 4(비교 측정).
 - 리눅스에는 `.env`(HOST_IP, JANUS_SECRET)와 `certs/`가 없어요(git에 안 올림). 새로 만들어야 해요.
 
 ## 구조
@@ -77,7 +77,7 @@ gst-wayland-display가 실제로 되는지 확인해요. 안 되면 대안으로
 - 테스트: GPU 이미지에서는 기존 크롬 테스트도 컴포지터 위에서 돌고, `test/agent.gpu.test.js`가 claim → 영상 → 터치 → 회전 → 컴포지터 종료를 확인.
 - 공유를 여는 순간의 첫 프레임은 검은색일 수 있음(크롬이 새 크기로 그리기 전).
 
-### 5. 서버
+### 5. 서버 — 완료 (2026-12-24)
 - `server/targets.js`:
   - `'chrome-gpu'` 추가: image `cobrowse-browser-gpu`, `gpu: 'nvidia'`, memory 2GB, cpus 4, shm 1GB, poolSize 2, maxShares 3, 타임아웃은 chrome과 같음.
   - GeForce NVENC 동시 세션 상한 때문에 maxShares는 작게.
@@ -90,7 +90,9 @@ gst-wayland-display가 실제로 되는지 확인해요. 안 되면 대안으로
     - `Env NVIDIA_DRIVER_CAPABILITIES=all`, `GPU_PIPELINE=1`
     - `Devices`: `/dev/dri` 렌더 노드 (`GPU_RENDER_NODE`, 기본값 없이 vendor `0x10de`로 찾은 값을 넣음: 이 PC는 `renderD129`가 NVIDIA, `renderD128`은 AMD)
 - `server/test/docker.test.js`: nvidia 스펙 테스트 추가, wsl 테스트 유지.
-- `docker-compose.yml`: `browser-gpu-image` 프로필 추가, `SHARE_TARGET` 주석에 `chrome-gpu`.
+- `docker-compose.yml`: `browser-gpu-image` 서비스 추가 (프로필은 `gpu-image`로 따로: 다른 호스트의 `--profile image build`에 끼지 않게), `SHARE_TARGET` 주석에 `chrome-gpu`.
+- 확인: 전체 스택(Janus 포함)에 헤드리스 크롬 두 개를 상담사·고객으로 붙임. 공유 버튼 → 첫 영상 약 1.6초, 24fps, 고객 탭 → 상담사 화면에 알림, 새 탭, 회전(약 0.6초), 공유 종료 정상. 공유 중 컨테이너 CPU 약 21%(정지 화면, 표본 1회), 대기 중 4~11%.
+- 아직 안 한 것: 실제 폰, 소리 듣기, 최대 3개 동시 공유, 지연 측정.
 
 ### 6. 문서 — `docs/architecture.md`
 `chrome-gpu` 섹션: 데이터 경로, 호스트 요구사항, 실측값.

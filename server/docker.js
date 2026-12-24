@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import http from 'node:http';
 import { TARGETS } from './targets.js';
 
@@ -24,22 +25,42 @@ export function dockerApi(method, path, body) {
   });
 }
 
+// The host's NVIDIA render node, by PCI vendor: a laptop's integrated GPU has one too and the numbering varies.
+// Containers see the host's /sys, so this works from the server's.
+export function nvidiaRenderNode(drm = '/sys/class/drm') {
+  const vendor = n => { try { return fs.readFileSync(`${drm}/${n}/device/vendor`, 'utf8').trim(); } catch { return null; } };
+  const names = fs.existsSync(drm) ? fs.readdirSync(drm) : [];
+  const node = names.find(n => n.startsWith('renderD') && vendor(n) === '0x10de');
+  if (!node) throw new Error('no NVIDIA render node on this host; set GPU_RENDER_NODE (e.g. /dev/dri/renderD128)');
+  return `/dev/dri/${node}`;
+}
+
+// What each kind of GPU access (targets.js `gpu`) adds to a container
+const GPU = {
+  // Docker Desktop (WSL2) hands the Windows GPU in as /dev/dxg; Mesa's d3d12 driver needs WSL's DirectX libraries
+  wsl: () => ({ env: ['LD_LIBRARY_PATH=/usr/lib/wsl/lib'], binds: ['/usr/lib/wsl:/usr/lib/wsl:ro'] }),
+  // NVIDIA Container Toolkit brings the driver (all = also EGL and NVENC); the render node is for the compositor
+  nvidia: () => ({ env: ['NVIDIA_DRIVER_CAPABILITIES=all', 'GPU_PIPELINE=1'], device: process.env.GPU_RENDER_NODE || nvidiaRenderNode() }),
+};
+
 // A pool container knows no customer yet: size, UA and RTP port arrive later in the `claim` message.
 // Each target is its own image (browser/ or android/); the shared label lets one cleanup remove either.
 export function containerSpec({ token, target }) {
   const t = TARGETS[target];
+  const gpu = t.gpu && GPU[t.gpu]();
+  // the emulator is unusably slow without hardware virtualization (kvm)
+  const devices = [t.kvm && '/dev/kvm', gpu?.device].filter(Boolean);
   return {
     Image: t.image,
     Labels: { cobrowse: '1' },
     Env: [`TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus', 'START_URL=https://www.google.com',
-      ...(t.gpu ? ['LD_LIBRARY_PATH=/usr/lib/wsl/lib'] : [])],
+      ...(gpu ? gpu.env : [])],
     HostConfig: {
       NetworkMode: 'cobrowse-net', Memory: t.memoryGiB * GiB, NanoCpus: t.cpus * 1e9, AutoRemove: true,
       ...(t.shmGiB && { ShmSize: t.shmGiB * GiB }),
-      // the emulator is unusably slow without hardware virtualization
-      ...(t.kvm && { Devices: [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }] }),
-      // Docker Desktop (WSL2) hands the Windows GPU in as /dev/dxg; Mesa's d3d12 driver needs WSL's DirectX libraries
-      ...(t.gpu && { DeviceRequests: [{ Count: -1, Capabilities: [['gpu']] }], Binds: ['/usr/lib/wsl:/usr/lib/wsl:ro'] }),
+      ...(devices.length && { Devices: devices.map(d => ({ PathOnHost: d, PathInContainer: d, CgroupPermissions: 'rwm' })) }),
+      ...(gpu && { DeviceRequests: [{ Count: -1, Capabilities: [['gpu']] }] }),
+      ...(gpu?.binds && { Binds: gpu.binds }),
     },
   };
 }

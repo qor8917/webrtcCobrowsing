@@ -6,6 +6,10 @@ test('SHARE_TARGET defaults to android and accepts chrome', () => {
   assert.equal(resolveTarget(undefined), 'android');
   assert.equal(resolveTarget('android'), 'android');
   assert.equal(resolveTarget('chrome'), 'chrome');
+  assert.equal(resolveTarget('chrome-gpu'), 'chrome-gpu');
+});
+test('the error for a mistyped SHARE_TARGET lists every target', () => {
+  assert.throws(() => resolveTarget('x'), /android, chrome, chrome-gpu/);
 });
 test('a mistyped SHARE_TARGET stops the server instead of picking one', () => {
   for (const v of ['Android', '', 'toString', 'firefox']) assert.throws(() => resolveTarget(v), /SHARE_TARGET/);
