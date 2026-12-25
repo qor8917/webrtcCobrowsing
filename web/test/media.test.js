@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createWatch } from '../media.js';
+import { createWatch, createNudge } from '../media.js';
 
 let n0 = 0; // our own small picture plays on
 const track = (o = {}) => ({ enabled: true, muted: false, readyState: 'live', ...o });
@@ -41,4 +41,38 @@ test('frames come in but the browser does not play them (an in-app browser waiti
   look({ hidden: false, track: track(), sent: 80, got: 80, shown: .5, mine: n0++ });
   const m = look({ hidden: false, track: track(), sent: 100, got: 100, shown: .5, mine: n0++ });
   assert.deepEqual([m.receiving, m.playing], [true, false]);
+});
+
+// Naver's in-app browser: back on the screen, camera and connection fine, yet both videos stay where they were
+function screen() {
+  const log = [];
+  return { log, currentTime: 5, seen: true, getClientRects() { return this.seen ? [1] : []; }, live: 'stream',
+    get srcObject() { return this.live; }, set srcObject(v) { this.live = v; log.push(v ? 'attach' : 'detach'); } };
+}
+
+test('a video that stands still though its picture is there is played again, then attached anew, less and less often', () => {
+  const v = screen(), nudge = createNudge(v, () => v.log.push('play'));
+  nudge(true);
+  assert.deepEqual(v.log, []);
+  nudge(true);
+  assert.deepEqual(v.log, ['play']);
+  nudge(true); nudge(true);
+  assert.deepEqual(v.log, ['play', 'play', 'detach', 'attach', 'play']);
+  assert.equal(v.srcObject, 'stream');
+  v.log.length = 0;
+  for (let i = 0; i < 60; i++) nudge(true);
+  assert.ok(v.log.filter(x => x === 'attach').length <= 3, 'no flicker for ever');
+  v.currentTime = 6; nudge(true); v.log.length = 0;
+  nudge(true);
+  assert.deepEqual(v.log, ['play'], 'it moved in between: from the start');
+});
+
+test('a video with nothing to show, or that nobody sees, is left alone', () => {
+  const v = screen(), nudge = createNudge(v, () => v.log.push('play'));
+  for (let i = 0; i < 9; i++) nudge(false);
+  v.seen = false;
+  for (let i = 0; i < 9; i++) nudge(true);
+  v.seen = true; v.live = null;
+  for (let i = 0; i < 9; i++) nudge(true);
+  assert.deepEqual(v.log, []);
 });

@@ -1,5 +1,6 @@
 // Says in the server's log why a picture stands still: only this page knows whether the phone took the camera, the
 // person left for another app, or the frames stopped on the way. Sent when something changes, at most once a second.
+import { playRemote, askTapToUnmute } from './call.js';
 
 // Per look: the message, or null when all is as it was. sent/got: frames so far; shown: how far the other side's picture has played, mine: our own small one.
 export function createWatch() {
@@ -22,8 +23,26 @@ export function createWatch() {
   };
 }
 
+// Naver's in-app browser stops the videos of a page in the background and, back again, does not always start them: camera
+// and connection are fine, the pictures stand still. Called once a second; fresh: there are new pictures to show.
+export function createNudge(video, play) {
+  let at = null, still = 0;
+  return fresh => {
+    if (!fresh || !video.srcObject || !video.getClientRects().length) { at = null; still = 0; return; }
+    still = video.currentTime === at ? still + 1 : 0;
+    at = video.currentTime;
+    if (!still) return;
+    if ([3, 10, 30].includes(still)) { const s = video.srcObject; video.srcObject = null; video.srcObject = s; }
+    play();
+  };
+}
+
 export function startMediaWatch({ send, call }) {
   const look = createWatch();
+  const local = document.getElementById('local'), remote = document.getElementById('remote');
+  const own = createNudge(local, () => local.play().catch(() => {}));
+  const other = createNudge(remote, () => playRemote(remote, askTapToUnmute));
+  let gotBefore = 0;
   const frames = async (pc, type, key) => {
     let n = 0;
     if (pc) for (const s of (await pc.getStats()).values()) if (s.type === type && s.kind === 'video') n += s[key] ?? 0;
@@ -32,9 +51,12 @@ export function startMediaWatch({ send, call }) {
   setInterval(async () => {
     const c = call();
     if (!c) return;
-    const m = look({ hidden: document.hidden, track: c.stream.getTracks().find(t => t.kind === 'video'),
-      sent: await frames(c.pub, 'outbound-rtp', 'framesSent'), got: await frames(c.sub, 'inbound-rtp', 'framesDecoded'),
-      shown: document.getElementById('remote').currentTime, mine: document.getElementById('local').currentTime });
+    const track = c.stream.getTracks().find(t => t.kind === 'video'), got = await frames(c.sub, 'inbound-rtp', 'framesDecoded');
+    const m = look({ hidden: document.hidden, track, sent: await frames(c.pub, 'outbound-rtp', 'framesSent'), got,
+      shown: remote.currentTime, mine: local.currentTime });
+    own(!document.hidden && track?.readyState === 'live' && !track.muted);
+    other(!document.hidden && got > gotBefore);
+    gotBefore = got;
     if (m) send(m);
   }, 1000);
 }
