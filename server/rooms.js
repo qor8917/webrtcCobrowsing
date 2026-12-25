@@ -23,6 +23,16 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   let videoCtrl = null; // one handle for VideoRoom create/destroy, attached on first use
   const ctrl = () => (videoCtrl ??= janus.attach(VIDEOROOM).catch(e => { videoCtrl = null; throw e; }));
 
+  // Our ids start over with this process while Janus keeps running: what already has this id is an earlier process's leftover
+  async function createFresh(handle, body, existsError, destroy) {
+    try { await janus.message(handle, body); }
+    catch (e) {
+      if (!e.message.includes(`error ${existsError}:`)) throw e;
+      await janus.message(handle, { request: 'destroy', ...destroy });
+      await janus.message(handle, body);
+    }
+  }
+
   function getRoom(id) {
     if (!rooms.has(id)) {
       rooms.set(id, { id, conns: { agent: null, customer: null }, grace: { agent: null, customer: null }, input: { agent: null, customer: null }, device: null, share: null, lastInputFrom: null });
@@ -77,13 +87,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     room.call ??= { id: nextCallId++, created: false, feed: {}, pub: {}, sub: {} };
     const call = room.call;
     if (!call.created) {
-      const create = async () => janus.message(await ctrl(), { request: 'create', room: call.id, permanent: false, is_private: true, publishers: 4, bitrate: CALL_BITRATE });
-      // ids restart at 1 with this process while Janus keeps running: a room with this id is an earlier process's leftover
-      await create().catch(async e => {
-        if (!/error 427/.test(e.message)) throw e;
-        await janus.message(await ctrl(), { request: 'destroy', room: call.id });
-        await create();
-      });
+      await createFresh(await ctrl(), { request: 'create', room: call.id, permanent: false, is_private: true, publishers: 4, bitrate: CALL_BITRATE },
+        427, { room: call.id });
       call.created = true;
     }
     return call;
@@ -184,7 +189,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     activeShares++;
     share.timer = setTimeout(() => stopShare(room, share, 'timeout'), shareTimeoutMs);
     try {
-      await janus.message(ctrlHandle, mountpointBody(port, port));
+      await createFresh(ctrlHandle, mountpointBody(port, port), 456, { id: port, permanent: false });
       const box = await pool.take();
       share.containerId = box.id;
       // stopped while we waited for a container: stopShare could not remove it yet

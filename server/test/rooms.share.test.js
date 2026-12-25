@@ -82,6 +82,26 @@ test('share-start creates mountpoint and claims a pooled container with the cust
   assert.deepEqual(pool.boxes[0].conn.sent, [{ type: 'claim', w: 390, h: 668, ua: 'UA', rtpPort: 5000, audioPort: 5002 }]);
 });
 
+test('a stream left in Janus by an earlier server process is replaced, and the share starts', async () => {
+  const message = janus.message.bind(janus);
+  let left = true; // the server was restarted during a share: Janus kept running, and kept its stream
+  janus.message = async (h, body, jsep) => {
+    const r = await message(h, body, jsep);
+    if (body.request === 'destroy' && body.id === 5000) left = false;
+    if (body.request === 'create' && body.id === 5000 && left) throw new Error('janus plugin error 456: A stream with the provided ID already exists');
+    return r;
+  };
+  await rooms.onClientMessage(a, { type: 'share-start' });
+  assert.equal(pool.boxes[0]?.conn.sent[0]?.type, 'claim');
+  assert.ok(!a.sent.some(m => m.type === 'share-error'));
+});
+
+test('any other Janus failure is still a failed share', async () => {
+  janus.message = async (h, body) => { if (body.request === 'create') throw new Error('janus plugin error 455: no'); return { data: {} }; };
+  await rooms.onClientMessage(a, { type: 'share-start' });
+  assert.equal(a.sent.at(-1).reason, 'failed');
+});
+
 test('the claim carries the customer browser identity', async () => {
   await rooms.onClientMessage(c, { ...DEVICE, platform: 'iPhone', langs: ['ko-KR'], tz: 'Asia/Seoul' });
   await rooms.onClientMessage(a, { type: 'share-start' });
