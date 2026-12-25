@@ -6,19 +6,33 @@ import path from 'node:path';
 import { containerSpec, createDocker, nvidiaRenderNode } from '../docker.js';
 
 // pool containers start before any customer exists: only the token they report in with
-const opts = { token: 't' };
+const opts = { token: 't', gid: 990 }; // gid: who may open the render node, read from it on a real host
 process.env.GPU_RENDER_NODE = '/dev/dri/renderD129'; // the machine running the tests may have no NVIDIA GPU
 
 test('containerSpec: limits, network, NVIDIA runtime with NVENC, only the NVIDIA render node', () => {
   const s = containerSpec(opts);
   assert.equal(s.Image, 'cobrowse-browser-gpu');
   assert.deepEqual(s.Labels, { cobrowse: '1' });
-  assert.deepEqual([...s.Env].sort(), ['AGENT_WS=ws://server:3001/agent', 'JANUS_HOST=janus',
+  assert.deepEqual([...s.Env].sort(), ['AGENT_WS=ws://server:3001/agent', 'JANUS_HOST=janus', 'MUST_NOT_REACH=172.30.77.1:8443',
     'NVIDIA_DRIVER_CAPABILITIES=all', 'START_URL=https://www.naver.com', 'TOKEN=t']);
-  assert.deepEqual(s.HostConfig, { NetworkMode: 'cobrowse-net', Memory: 2 * 1073741824, NanoCpus: 4e9, AutoRemove: true,
-    ShmSize: 1073741824,
+  const { SecurityOpt, ...host } = s.HostConfig; // see the next test
+  assert.deepEqual(host, { NetworkMode: 'cobrowse-browsers', Memory: 2 * 1073741824, NanoCpus: 4e9, AutoRemove: true,
+    ShmSize: 1073741824, CapDrop: ['ALL'], GroupAdd: ['990'],
     Devices: [{ PathOnHost: '/dev/dri/renderD129', PathInContainer: '/dev/dri/renderD129', CgroupPermissions: 'rwm' }],
     DeviceRequests: [{ Count: -1, Capabilities: [['gpu']] }] });
+});
+
+test("containerSpec: Docker's own syscall rules, plus only what Chrome's sandbox needs", () => {
+  const [noNew, profile, ...rest] = containerSpec(opts).HostConfig.SecurityOpt;
+  assert.equal(noNew, 'no-new-privileges');
+  assert.deepEqual(rest, [], 'nothing unconfined');
+  const { defaultAction, syscalls } = JSON.parse(profile.replace(/^seccomp=/, ''));
+  assert.equal(defaultAction, 'SCMP_ACT_ERRNO');
+  const free = name => syscalls.filter(r => r.names.includes(name) && r.action === 'SCMP_ACT_ALLOW' && !r.includes?.caps && !r.includes?.arches);
+  for (const name of ['mount', 'umount2', 'setns', 'bpf', 'pivot_root', 'keyctl']) assert.deepEqual(free(name), [], name);
+  // mount, cgroup, uts and ipc namespaces stay closed: their flags must be 0
+  assert.deepEqual(free('unshare').map(r => r.args), [[{ index: 0, value: 0x0E020000, valueTwo: 0, op: 'SCMP_CMP_MASKED_EQ' }]]);
+  assert.equal(free('chroot').length, 1);
 });
 function drm(nodes) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drm-'));

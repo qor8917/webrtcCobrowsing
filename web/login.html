@@ -1,0 +1,18 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>상담사 로그인</title><link rel="stylesheet" href="style.css">
+<body class="landing">
+<h1>상담사 로그인</h1>
+<form method="post" action="/login" class="login">
+  <input type="hidden" name="next">
+  <input type="password" name="password" aria-label="비밀번호" placeholder="비밀번호" autocomplete="current-password" required autofocus>
+  <button>들어가기</button>
+  <p id="error" role="alert"></p>
+</form>
+<script>
+const q = new URLSearchParams(location.search);
+document.querySelector('[name=next]').value = q.get('next') ?? '/';
+if (q.has('pin')) document.querySelector('[name=password]').inputMode = 'numeric';
+document.getElementById('error').textContent = {
+  wrong: '비밀번호가 맞지 않아요', locked: '여러 번 틀려서 잠시 막혔어요. 1분 뒤에 다시 해 주세요',
+}[q.get('error')] ?? '';
+</script>

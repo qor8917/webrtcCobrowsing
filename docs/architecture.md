@@ -18,7 +18,7 @@
  └──┬─────────▲─────┘     음성 + 영상 각 최대 1Mbps         └─────▲─────────┬──┘
     │②시그널링 │①통화 ④공유화면                       ①통화 ④공유화면│         │②시그널링
     │wss:8443  │ UDP 20000-20100                 UDP 20000-20100  │         │wss:8443
- ═══╪═════════╪══ 리눅스 PC · NVIDIA GPU · Docker (cobrowse-net) ═════╪═════════╪═══
+ ═══╪═════════╪══ 리눅스 PC · NVIDIA GPU · Docker ═══════════════════╪═════════╪═══
     ▼         │                                                   │         ▼
  ┌───────────────────────────┐   ③ Janus 제어 (ws:8188)   ┌──────────┴────────────┐
  │ Node WAS 서버             │──────────────────────────►│ janus 1.1.2           │
@@ -36,6 +36,8 @@
  └──────────────────────────────────────────────────────────────────────────┘
 ```
 
+Docker 네트워크는 둘이에요. Node WAS 서버와 janus는 `cobrowse-net`(밖과 통신)과 `cobrowse-browsers`(인스턴스와 통신)에 모두 있고, 코브라우징 인스턴스는 `cobrowse-browsers`에만 있어요. 인스턴스가 나갈 수 있는 곳은 인터넷과 그 둘뿐이에요 ([firewall/rules.sh](../firewall/rules.sh)).
+
 ## 3. 구성 요소
 
 | 구성 요소 | 실행 위치 | 역할 | 주요 파일 |
@@ -44,19 +46,20 @@
 | 고객 페이지 | 고객 폰 크롬 | 통화, 공유화면 표시, 터치 전달, 숨은 입력칸으로 키보드·한글 입력. 배치와 버튼은 상담사와 같고 설정 버튼만 없음 | `web/customer.html` (나머지는 상담사와 공유) |
 | Node WAS 서버 | Docker (`cobrowse-server`) | HTTPS 정적 파일, 시그널링 웹소켓, 방·공유 상태, Janus 클라이언트, 대기 코브라우징 인스턴스 풀·헬스체크 | `server/index.js`, `server/rooms.js`, `server/pool.js`, `server/sockets.js`, `server/janus.js`, `server/docker.js`, `server/protocol.js` |
 | janus | Docker (`cobrowse-janus`) | 통화 중계 (VideoRoom 플러그인), 인스턴스가 보낸 RTP를 받아 시청자마다 WebRTC로 전달 (Streaming 플러그인) | `janus/janus.jcfg.tmpl`, `janus/entrypoint.sh` |
+| firewall | Docker (`cobrowse-firewall`, 호스트 네트워크) | 공유 크롬이 이 PC와 내부망에 닿지 못하게 iptables 규칙을 넣고 30초마다 다시 확인 | `firewall/rules.sh` |
 | 코브라우징 인스턴스 | Docker 컨테이너 (`cobrowse-browser-gpu` 이미지, 대기 풀에서 꺼내 공유 1건에 1개) | Google Chrome (안정판) + 컴포지터·인코더(GStreamer) + 소리용 ffmpeg + 에이전트 | `browser/agent.js`, `browser/chrome.js`, `browser/compositor.js`, `browser/gpu/`, `browser/audio.js`, `browser/input.js`, `browser/inject.js`, `browser/tabs.js`, `browser/natives.js`, `browser/policy.json` |
 
 ## 4. 연결과 포트
 
 | 연결 | 프로토콜·포트 | 외부 공개 | 비고 |
 |---|---|---|---|
-| 페이지·시그널링 | HTTPS / WSS `8443` | 예 | 자체 서명 인증서 (`certs/`) |
+| 페이지·시그널링 | HTTPS / WSS `8443` | 예 | 자체 서명 인증서 (`certs/`). 상담사 페이지와 상담사 웹소켓은 로그인 쿠키 필요 |
 | 통화·공유화면 미디어 | UDP `20000-20100` | 예 | Janus `rtp_port_range`. 사람마다 통화 2개(보내기·받기) + 공유 1개 + 조작 1개(데이터 채널) 연결. 10000번대는 이 PC의 다른 컨테이너가 사용 중 |
 | 1:1 통화 | Janus VideoRoom 경유 (브라우저끼리 직접 연결 없음) | - | STUN 안 씀: Janus가 자기 주소(`nat_1_1_mapping`)를 알려줘요. TURN 없음 |
 | 공유 화면 조작 | WebRTC 데이터 채널, 위와 같은 UDP `20000-20100` | 예 | 브라우저 → Janus VideoRoom(데이터만 보내는 참가자, 아무도 구독 안 함) → `rtp_forward` → Node WAS 서버 ([web/input-channel.js](../web/input-channel.js), [server/input-port.js](../server/input-port.js)) |
 | Janus → Node WAS 서버 (조작) | UDP, 사람마다 빈 포트 하나 | 아니요 | 포트로 누구인지 구분하고, Janus가 보낸 것만 받아요 |
 | Node WAS 서버 → Janus 제어 | WS `8188` | 아니요 | `api_secret` 필요 |
-| 코브라우징 인스턴스 → Node WAS 서버 | WS `3001/agent` | 아니요 | 인스턴스마다 만들 때 준 일회용 토큰으로 인증 (`pool-ready`) |
+| 코브라우징 인스턴스 → Node WAS 서버 | WS `3001/agent` | 아니요 | 인스턴스마다 만들 때 준 일회용 토큰으로 인증 (`pool-ready`). `Origin`이 있는 연결(공유 크롬 안의 웹페이지)은 거절 |
 | 코브라우징 인스턴스 → Janus | RTP UDP `5000-5099` | 아니요 | 공유마다 4칸 고정: 영상 p, 영상 RTCP p+1, 소리 p+2, 소리 RTCP p+3 (p = 5000, 5004, …). 채널 ID = p |
 
 ## 5. 시그널링
@@ -77,6 +80,7 @@
 - 카메라 연결과 따로 둬요. 같이 쓰면 상대방 브라우저도 입력한 글자를 받게 되고, 카메라가 없는 사람은 조작할 수 없어요
 
 **Node WAS 서버 → 클라이언트**
+- 입장 거절: `login-required` (로그인하지 않은 상담사. 페이지가 로그인으로 가요), `no-room` (상담사가 열지 않았거나 끝난 방. 고객 페이지가 안내를 보여주고 3초마다 다시 물어요)
 - 방: `joined` (`published`: Janus에 내 카메라가 아직 올라가 있는지. 소켓만 다시 붙었으면 true라 다시 보내지 않아요), `peer-joined`, `peer-left`
 - 조작 채널: `input-answer`
 - 통화: `call-pub-answer`, `call-offer` (상대 피드. 상대 미디어가 Janus에 실제로 연결된 뒤(`webrtcup`) 보내요)
@@ -202,7 +206,12 @@ sequenceDiagram
 | 기기 화면 | 가로·세로 200~2000px, 배율 1~4 |
 | 웹소켓 메시지 | 최대 12MB (파일 첨부 7MB) |
 | Janus | `api_secret` 필수 (공유 브라우저 안의 웹페이지가 Janus를 조작하지 못하게) |
-| 방 ID | 영문·숫자·`-` 1~64자. 잘못된 고객 링크는 안내 문구 표시 |
+| 방 ID | 영문·숫자·`-` 1~64자, 새 상담은 UUID 전체. 잘못된 고객 링크는 안내 문구 표시 |
+| 방 열기 | 상담사만. 고객은 열려 있는 방에만 들어가고, 두 사람이 다 나가면 링크도 끝나요 ([server/rooms.js](../server/rooms.js) `join`) |
+| 상담사 로그인 | 공용 비밀번호 하나(`.env`의 `AGENT_PASSWORD`). 서명한 쿠키로 12시간. 1분에 10번 틀리면 로그인만 잠시 막혀요. 숫자로만 된 비밀번호면 폰에 숫자 키패드가 떠요. 비밀번호를 바꾸면 모두 로그아웃돼요 ([server/auth.js](../server/auth.js)) |
+| 공유 크롬의 권한 | 크롬 샌드박스 켜짐, 일반 사용자(uid 10001), capability 없음, `no-new-privileges`, Docker 기본 seccomp 규칙에 샌드박스용 두 줄만 추가 ([server/docker.js](../server/docker.js), [server/seccomp-chrome.json](../server/seccomp-chrome.json)) |
+| 공유 크롬이 갈 수 없는 곳 | 이 PC(공개한 포트 포함), 사설 대역, Tailscale(100.64/10), 169.254/16, 멀티캐스트. 크롬 정책이 아니라 네트워크에서 막아서, 내부 IP를 가리키는 도메인도 막혀요 |
+| 규칙이 없을 때 | Node WAS 서버는 firewall이 정상이어야 켜져요. 인스턴스도 스스로 이 PC에 닿는지 보고, 닿으면 대기 목록에 들어가지 않아요 ([browser/isolated.js](../browser/isolated.js)) |
 
 ## 7. 최적화 이력과 측정값
 
@@ -233,12 +242,15 @@ sequenceDiagram
 - **공유화면은 네트워크에 맞춰 줄지 않아요.** 인스턴스 → Janus 경로에는 혼잡 제어가 없어요. 회선이 1.5Mbps를 못 받으면 스크롤할 때 화면이 깨지고, 다음 키프레임(최대 1초)에 복구돼요. 같은 회선의 통화 음성에도 영향을 줄 수 있어요. 해결하려면 상한을 낮추거나 화질을 두 벌 보내야 해요(simulcast).
 - **구글 CAPTCHA:** 공유할 때마다 쿠키 없는 새 프로필이라 자주 떠요. 봇 탐지 우회는 하지 않아요.
 - **폰에서 탭·주소창·메뉴가 조금 작아요.** 크롬 창의 최소 폭 때문이고, 페이지만 확대로 보정해요. 배율은 1배라 글자가 덜 선명해요.
-- **격리는 컨테이너뿐이에요.** 크롬을 `--no-sandbox`로 띄우고, 컨테이너에 NVIDIA 드라이버 장치도 보여요. 운영 전에는 일반 사용자 + seccomp가 필요해요.
+- **공유 크롬은 두 겹으로 가둬요. 그래도 GPU 드라이버와 커널은 이 PC와 같이 써요.** 크롬 샌드박스가 켜져 있고, 컨테이너 안은 모두 권한 없는 일반 사용자예요. 다만 샌드박스를 켜려고 사용자·PID·네트워크 네임스페이스 생성을 허용해서, 웹페이지가 아닌 컨테이너 안 프로그램이 닿을 수 있는 커널 기능은 조금 늘었어요. NVIDIA 드라이버나 커널의 구멍은 이 PC로 이어질 수 있으니 업데이트를 미루지 마세요.
+- **지금 상담사 비밀번호가 짧으면 인터넷에 열면 안 돼요.** 네 자리 숫자는 1분 10번 제한이 있어도 길어야 약 17시간이면 뚫려요. 12자보다 짧으면 서버가 켜질 때 로그로 알려줘요.
 - **크롬 UI에 글자를 넣으면 공유 크롬의 클립보드가 그 글자로 바뀌어요.**
 - 공유를 여는 순간 첫 프레임이 검은색일 수 있어요(크롬이 새 크기로 그리기 전).
 - 실제 폰과 소리 듣기는 아직 확인하지 않았어요. 확인은 이 PC의 헤드리스 크롬 두 개로 했어요.
 - **통화도 서버를 거쳐요.** 서버(Janus)가 꺼지거나 재시작하면 통화도 끊겨요. 대신 고객은 서버 주소(UDP 20000-20100)에만 닿으면 되고, 상담사와 고객이 서로 닿을 필요는 없어요. TURN은 여전히 없어서, 고객 쪽 방화벽이 UDP를 막으면 연결되지 않아요.
 - **보류한 작은 문제:** textarea 줄바꿈, Backspace 키, 아이폰 터치 ID 겹침, 공유 시작 중 종료하면 Janus 채널이 남을 수 있음, Janus 연결이 끊기면 Node WAS 서버 재시작 필요, 안드로이드 키보드가 올라오면 공유 영상이 줄어듦.
+- **초대 링크를 가진 사람은 누구나 고객으로 들어와요.** 나중에 들어온 사람이 먼저 있던 고객을 밀어내요.
+- **공유 크롬은 Node WAS 서버와 Janus에는 닿아요.** 각각 로그인·토큰과 `api_secret`이 지켜요.
 
 ## 10. 확인하는 방법
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRooms } from '../rooms.js';
 
 export function fakeConn() {
-  return { sent: [], closed: false, send(s) { this.sent.push(JSON.parse(s)); }, close() { this.closed = true; } };
+  return { isAgent: true, sent: [], closed: false, send(s) { this.sent.push(JSON.parse(s)); }, close() { this.closed = true; } };
 }
 
 let rooms, a, c;
@@ -27,6 +27,39 @@ test('rooms are isolated', async () => {
   await rooms.onClientMessage(other, { type: 'join', room: 'r2', role: 'agent' });
   assert.deepEqual(other.sent.at(-1), { type: 'joined', role: 'agent', peerPresent: false, published: false });
   assert.equal(c.sent.some(m => m.type === 'peer-joined'), false);
+});
+
+test('an agent has to be logged in: without it no room is opened', async () => {
+  const x = Object.assign(fakeConn(), { isAgent: false });
+  await rooms.onClientMessage(x, { type: 'join', room: 'r1', role: 'agent' });
+  assert.deepEqual(x.sent, [{ type: 'login-required' }]);
+  assert.equal(a.closed, false, 'the real agent stays');
+  await rooms.onClientMessage(x, { type: 'join', room: 'r9', role: 'agent' });
+  await rooms.onClientMessage(x, { type: 'share-start' });
+  const cu = fakeConn();
+  await rooms.onClientMessage(cu, { type: 'join', room: 'r9', role: 'customer' });
+  assert.deepEqual(cu.sent, [{ type: 'no-room' }]);
+});
+
+test('a customer only gets into a room an agent has opened, and may ask again on the same connection', async () => {
+  const cu = Object.assign(fakeConn(), { isAgent: false }), ag = fakeConn();
+  await rooms.onClientMessage(cu, { type: 'join', room: 'r2', role: 'customer' });
+  assert.deepEqual(cu.sent, [{ type: 'no-room' }]);
+  await rooms.onClientMessage(ag, { type: 'join', room: 'r2', role: 'agent' });
+  await rooms.onClientMessage(cu, { type: 'join', room: 'r2', role: 'customer' });
+  assert.equal(cu.sent.at(-1).type, 'joined');
+});
+
+test('a finished room stays closed for its old link; one whose agent is briefly away does not', async () => {
+  await rooms.onClientClose(a);
+  const c2 = fakeConn();
+  await rooms.onClientMessage(c2, { type: 'join', room: 'r1', role: 'customer' });
+  assert.equal(c2.sent.at(-1).type, 'joined');
+  mock.timers.tick(30_000);
+  await rooms.onClientMessage(c2, { type: 'leave' });
+  const c3 = fakeConn();
+  await rooms.onClientMessage(c3, { type: 'join', room: 'r1', role: 'customer' });
+  assert.deepEqual(c3.sent, [{ type: 'no-room' }]);
 });
 
 test('messages before join are ignored', async () => {

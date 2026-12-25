@@ -36,6 +36,25 @@ test('join is sent on open, with resume on reconnect', async () => {
   assert.deepEqual(ws.sent[0], { type: 'join', room: 'r', role: 'agent' });
 });
 
+test('a room not open yet (or finished): the page is told, and asks again every 3 seconds on the same connection', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const got = [];
+  connect({ room: 'r', role: 'customer', onMessage: m => { got.push(m.type); } });
+  const ws = FakeWS.last;
+  ws.open();
+  ws.deliver({ type: 'no-room' });
+  t.mock.timers.tick(2900);
+  assert.equal(ws.sent.length, 1);
+  t.mock.timers.tick(200);
+  assert.deepEqual(ws.sent[1], { type: 'join', room: 'r', role: 'customer' });
+  ws.deliver({ type: 'no-room' });
+  ws.readyState = 3; // the connection went away meanwhile: reopening joins by itself
+  t.mock.timers.tick(3100);
+  assert.equal(ws.sent.length, 2);
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.deepEqual(got, ['no-room', 'no-room']);
+});
+
 function fakeVideo({ allowSound }) {
   return { muted: false, playing: false,
     play() { if (!this.muted && !allowSound) return Promise.reject(Object.assign(new Error('blocked'), { name: 'NotAllowedError' }));

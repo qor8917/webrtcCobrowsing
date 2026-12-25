@@ -55,6 +55,8 @@ const updateShare = () => {
 };
 updateShare();
 const sock = connect({ room, role: 'agent', onMessage: async m => {
+  // the login ran out while this page was open
+  if (m.type === 'login-required') { location.href = '/login.html?next=' + encodeURIComponent(location.pathname + location.search); return; }
   if (m.type === 'joined') { joined = true; updateShare(); }
   for (const h of handlers) await h(m);
 } });

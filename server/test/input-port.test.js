@@ -16,7 +16,7 @@ test('each input port hands on what Janus sends to it, as text', async () => {
   await sendTo(p.port, '{"t":"한글"}');
   p.close();
   assert.deepEqual(got, ['{"t":"한글"}']);
-  assert.match(p.host, /^\d+\.\d+\.\d+\.\d+$/);
+  assert.equal(p.host, '127.0.0.1', 'our address on the network Janus is on: the server is on two');
 });
 
 test('packets from anyone but Janus are ignored (browser containers share the network)', async () => {

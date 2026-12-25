@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 
 const AGENT_WS = process.env.AGENT_WS ?? 'ws://server:3001/agent';
+// Docker's default syscall rules (github.com/moby/profiles seccomp/default.json, 2026-12) plus the last two entries, for
+// Chrome's sandbox: new user, pid and network namespaces (the default allows none) and chroot inside them.
+const SECCOMP = JSON.stringify(JSON.parse(fs.readFileSync(new URL('./seccomp-chrome.json', import.meta.url), 'utf8')));
 const GiB = 1024 * 1024 * 1024;
 
 // Docker Engine API over the mounted unix socket; no client library needed for 4 calls.
@@ -35,15 +38,18 @@ export function nvidiaRenderNode(drm = '/sys/class/drm') {
 }
 
 // A pool container (browser/) knows no customer yet: size, UA and RTP port arrive later in the `claim` message.
-export function containerSpec({ token }) {
+export function containerSpec({ token, gid }) {
   const node = process.env.GPU_RENDER_NODE || nvidiaRenderNode();
+  gid ??= fs.statSync(node).gid; // the `render` group, numbered differently on every host; Chrome's user must be in it
   return {
     Image: 'cobrowse-browser-gpu',
     Labels: { cobrowse: '1' },
     // NVIDIA Container Toolkit brings the driver (all = also EGL and NVENC); the render node is for the compositor
-    Env: [`TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus', 'START_URL=https://www.naver.com', 'NVIDIA_DRIVER_CAPABILITIES=all'],
+    Env: [`TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus', 'MUST_NOT_REACH=172.30.77.1:8443', 'START_URL=https://www.naver.com', 'NVIDIA_DRIVER_CAPABILITIES=all'],
+    // MUST_NOT_REACH: our own page by this PC's address on that network (docker-compose.yml), see browser/isolated.js
     HostConfig: {
-      NetworkMode: 'cobrowse-net', Memory: 2 * GiB, NanoCpus: 4e9, ShmSize: GiB, AutoRemove: true,
+      NetworkMode: 'cobrowse-browsers', Memory: 2 * GiB, NanoCpus: 4e9, ShmSize: GiB, AutoRemove: true,
+      CapDrop: ['ALL'], GroupAdd: [String(gid)], SecurityOpt: ['no-new-privileges', 'seccomp=' + SECCOMP],
       Devices: [{ PathOnHost: node, PathInContainer: node, CgroupPermissions: 'rwm' }],
       DeviceRequests: [{ Count: -1, Capabilities: [['gpu']] }],
     },

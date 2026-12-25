@@ -4,6 +4,9 @@ button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; backgr
 button:disabled { background: #555; cursor: default; }
 .hidden { display: none !important; }
 .landing { display: grid; place-content: center; height: 100vh; gap: 16px; text-align: center; }
+.login { display: grid; gap: 12px; width: min(300px, 80vw); }
+.login input { font: inherit; padding: 12px 14px; border-radius: 8px; border: 1px solid #555; background: #222; color: #eee; }
+.login p { margin: 0; min-height: 1.5em; color: #f28b82; word-break: keep-all; }
 
 /* the call: the other side fills the screen, our own picture is small at the top left, the buttons are at the bottom */
 .call { --bar: calc(84px + env(safe-area-inset-bottom)); height: 100dvh; overflow: hidden; }

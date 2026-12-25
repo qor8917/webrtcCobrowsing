@@ -6,11 +6,14 @@ import { startCompositor, screenSize } from './compositor.js';
 import { handleInput } from './input.js';
 import { attachNatives } from './natives.js';
 import { phoneIdentity } from './phone.js';
+import { reaches } from './isolated.js';
 
 // A warm-pool container: boot Chrome on a blank page, report in, answer health checks, and wait for a share to
 // `claim` it with the customer's size, UA and RTP port. One claim per container; the server removes it afterwards.
 const env = process.env;
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), ms))]);
+
+const exposed = env.MUST_NOT_REACH && reaches(env.MUST_NOT_REACH);
 
 // Chrome's screen and the video encoder in one; the size is a placeholder until a share claims the container
 const screen = await startCompositor(screenSize(390, 668));
@@ -75,7 +78,10 @@ const shareRoutes = {
 
 ws.on('message', async raw => {
   let m; try { m = JSON.parse(raw); } catch { return; }
-  if (m.type === 'touch') console.log('touch', m.from, m.phase, JSON.stringify(m.points.map(p => p.id)), m.t); // shortcut: temporary iPad touch debug, remove after
   try { await routes[m.type]?.(m); } catch (e) { console.error(m.type, e.message); }
 });
+if (env.MUST_NOT_REACH && await exposed) {
+  console.error('this PC is within reach of the shared Chrome: is the firewall service running?');
+  process.exit(1); // never offered to a share; the pool tries again with a new one
+}
 emit({ type: 'pool-ready', token: env.TOKEN });

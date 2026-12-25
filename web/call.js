@@ -4,13 +4,19 @@ export function connect({ room, role, onMessage }) {
   const queue = [];
   function open() {
     ws = new WebSocket(`wss://${location.host}/ws`);
+    const mine = ws, join = () => mine.send(JSON.stringify({ type: 'join', room, role, ...(resume && { resume: true }) }));
     ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'join', room, role, ...(resume && { resume: true }) }));
+      join();
       resume = true;
       queue.splice(0).forEach(s => ws.send(s));
     };
     // handlers are async (SDP/ICE); run them in arrival order
-    ws.onmessage = e => { const m = JSON.parse(e.data); chain = chain.then(() => onMessage(m)).catch(console.error); };
+    ws.onmessage = e => {
+      const m = JSON.parse(e.data);
+      // not open yet, finished, or the server restarted and the agent isn't back: keep asking
+      if (m.type === 'no-room') { resume = false; setTimeout(() => { if (mine === ws && ws.readyState === 1) join(); }, 3000); }
+      chain = chain.then(() => onMessage(m)).catch(console.error);
+    };
     ws.onclose = e => { if (e.code !== 4000) setTimeout(open, 1000); };
   }
   open();

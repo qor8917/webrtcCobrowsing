@@ -45,7 +45,8 @@ COPY --from=plugin /src/target/release/libgstwaylanddisplaysrc.so /usr/lib/x86_6
 RUN ! ldd /usr/lib/x86_64-linux-gnu/gstreamer-1.0/libgstwaylanddisplaysrc.so | grep 'not found'
 # the Wayland socket lives here (compositor and Chrome)
 ENV XDG_RUNTIME_DIR=/run/cobrowse
-RUN mkdir -m 700 /run/cobrowse
+# An ordinary user, needed for Chrome's own sandbox. Not 1000: that is the usual person's account on the host.
+RUN useradd --uid 10001 --create-home chrome && install -d -m 700 -o chrome -g chrome /run/cobrowse
 # Chrome plays into and ffmpeg records from this PulseAudio socket (chrome.js startAudio)
 ENV PULSE_SERVER=unix:/tmp/pulse.sock
 WORKDIR /app
@@ -55,4 +56,6 @@ COPY . .
 # What people may do with Chrome's own UI: no container files (file:, open/save dialogs), no developer tools.
 # DeveloperToolsAvailability would also cut off puppeteer, so devtools: is blocked as an address instead.
 COPY policy.json /etc/opt/chrome/policies/managed/cobrowse.json
+# running it takes the rights in server/docker.js containerSpec: the syscall rules and the render node's group
+USER chrome
 CMD ["node", "agent.js"]

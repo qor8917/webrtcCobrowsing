@@ -42,6 +42,9 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   const present = (room, role) => Boolean(room.conns[role] || room.grace[role]);
 
   async function join(conn, { room: id, role, resume }) {
+    if (role === 'agent' && !conn.isAgent) return send(conn, { type: 'login-required' });
+    // only an agent opens a room: a finished one's link leads nowhere, and nobody can make up their own
+    if (role === 'customer' && !rooms.has(id)) return send(conn, { type: 'no-room' });
     const room = getRoom(id);
     const old = room.conns[role];
     if (old && old !== conn) { old.replaced = true; old.close(); }

@@ -6,7 +6,7 @@ import { mountpointBody } from '../janus.js';
 const CTRL = 1;
 const flush = () => new Promise(r => setImmediate(r));
 function fakeConn() {
-  return { sent: [], closed: false, send(s) { this.sent.push(JSON.parse(s)); }, close() { this.closed = true; } };
+  return { isAgent: true, sent: [], closed: false, send(s) { this.sent.push(JSON.parse(s)); }, close() { this.closed = true; } };
 }
 function fakeJanus() {
   let h = 100;

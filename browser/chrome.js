@@ -31,9 +31,6 @@ export function launchChrome({ ua = FALLBACK_UA, wayland }) {
     ignoreDefaultArgs: ['--enable-automation'],
     env,
     args: [
-      // shortcut: no sandbox, the container is the isolation boundary; use a non-root user + seccomp before production
-      // (--test-type hides the warning bar about it)
-      '--no-sandbox', '--test-type',
       '--force-device-scale-factor=1', `--user-agent=${ua}`,
       '--deny-permission-prompts', '--no-first-run', '--no-default-browser-check', '--password-store=basic',
       '--disable-dev-shm-usage', '--noerrdialogs', '--disable-session-crashed-bubble',

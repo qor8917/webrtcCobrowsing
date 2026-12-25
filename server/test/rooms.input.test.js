@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRooms } from '../rooms.js';
 
 // What people do on the shared screen comes over a data channel: browser -> Janus -> UDP port -> rooms.
-const conn = () => ({ sent: [], send(s) { this.sent.push(JSON.parse(s)); }, close() {} });
+const conn = () => ({ isAgent: true, sent: [], send(s) { this.sent.push(JSON.parse(s)); }, close() {} });
 const OFFER = { type: 'offer', sdp: 'o' };
 const KEY = { type: 'key', key: 'a' };
 let rooms, calls, ports, a, c, box, failForward;

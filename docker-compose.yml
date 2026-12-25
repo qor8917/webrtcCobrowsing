@@ -8,6 +8,10 @@ services:
       - JANUS_SECRET=${JANUS_SECRET:?set JANUS_SECRET in .env}
     ports:
       - "20000-20100:20000-20100/udp"
+    networks: &both
+      default:
+        gw_priority: 1 # published ports and the way out are here
+      browsers:
     restart: unless-stopped
   server:
     build:
@@ -19,13 +23,35 @@ services:
       - AGENT_WS=ws://server:3001/agent
       # empty = found by itself; set it only to pick another one (/dev/dri/renderD...)
       - GPU_RENDER_NODE=${GPU_RENDER_NODE:-}
+      # the agents' login (server/auth.js)
+      - AGENT_PASSWORD=${AGENT_PASSWORD:?set AGENT_PASSWORD in .env}
+      - SESSION_SECRET=${SESSION_SECRET:?set SESSION_SECRET in .env}
     ports:
       - "8443:8443"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./certs:/app/certs:ro
+      - /dev/dri:/dev/dri:ro # only to read which group owns the render node (docker.js); this gives no access to the GPU
+    networks: *both
     depends_on:
-      - janus
+      janus:
+        condition: service_started
+      firewall:
+        condition: service_healthy
+    restart: unless-stopped
+  # keeps the shared Chrome away from this PC and its network (firewall/rules.sh)
+  firewall:
+    build: ./firewall
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    environment:
+      - BRIDGE=cb-browsers
+    healthcheck:
+      test: ["CMD", "sh", "/rules.sh", "check"]
+      interval: 30s
+      start_period: 15s
+      start_interval: 1s
     restart: unless-stopped
   browser-image:
     build:
@@ -37,3 +63,13 @@ services:
 networks:
   default:
     name: cobrowse-net
+  # the shared browsers (server/docker.js). A fixed address range: it is also in janus.jcfg.tmpl and docker.js
+  browsers:
+    name: cobrowse-browsers
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: cb-browsers
+    ipam:
+      config:
+        - subnet: 172.30.77.0/24
+          gateway: 172.30.77.1

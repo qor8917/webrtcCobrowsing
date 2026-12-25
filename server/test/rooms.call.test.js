@@ -5,7 +5,7 @@ import { createRooms } from '../rooms.js';
 // The 1:1 call goes through the Janus VideoRoom plugin: each side publishes its camera and subscribes to the other's.
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r)); };
 function fakeConn() {
-  return { sent: [], closed: false, send(s) { this.sent.push(JSON.parse(s)); }, close() { this.closed = true; } };
+  return { isAgent: true, sent: [], closed: false, send(s) { this.sent.push(JSON.parse(s)); }, close() { this.closed = true; } };
 }
 function fakeJanus() {
   let h = 100;

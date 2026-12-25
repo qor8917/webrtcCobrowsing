@@ -4,5 +4,5 @@
 <h1>코브라우징 데모</h1>
 <button id="new">새 상담 만들기</button>
 <script>
-document.getElementById('new').onclick = () => { location.href = 'agent.html?room=' + crypto.randomUUID().slice(0, 8); };
+document.getElementById('new').onclick = () => { location.href = 'agent.html?room=' + crypto.randomUUID(); };
 </script>
