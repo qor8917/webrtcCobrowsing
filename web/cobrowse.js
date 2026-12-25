@@ -117,6 +117,7 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
 
   return {
     video, overlay, box, showToast,
+    get pc() { return pc; },
     async onMessage(m) {
       switch (m.type) {
         case 'share-offer': return onOffer(m.jsep);

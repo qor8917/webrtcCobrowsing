@@ -47,6 +47,8 @@ const RULES = {
     && m.files.every(f => isObj(f) && isStr(f.name, 255) && typeof f.data === 'string')
     && m.files.reduce((n, f) => n + f.data.length, 0) <= MAX_FILE_B64],
   // only the customer's device answers a site's location request, with its own position
+  // how their line does (web/net.js), or that they stopped measuring
+  net: [ANY, m => m.off === true || (isNum(m.loss, 0, 100) && (m.delay === undefined || isNum(m.delay, 0, 60000)))],
   'geo-reply': [['customer'], m => isStr(m.id, 16) && typeof m.ok === 'boolean'
     && (!m.ok || (isNum(m.lat, -90, 90) && isNum(m.lng, -180, 180) && isNum(m.acc, 0, 1e7)))],
 };

@@ -108,3 +108,11 @@ test('mouse: a PC pointer as a real mouse (selects text), normalized point, 1-3 
   assert.equal(validateClient({ type: 'mouse', phase: 'down', x: 1.2, y: 0.5 }, 'agent'), false);
   assert.equal(validateClient({ type: 'mouse', phase: 'down', x: 0.5, y: 0.5, clicks: 9 }, 'agent'), false);
 });
+
+test('net: how a line does, in percent and milliseconds, or that nobody measures', () => {
+  for (const role of ['agent', 'customer']) {
+    for (const m of [{ loss: 0 }, { loss: 100, delay: 0 }, { loss: 3.5, delay: 420 }, { off: true }]) assert.equal(validateClient({ type: 'net', ...m }, role), true, JSON.stringify(m));
+    for (const m of [{}, { loss: -1 }, { loss: 101 }, { loss: '5' }, { loss: NaN }, { loss: 1, delay: -1 }, { loss: 1, delay: 1e9 }, { off: 1 }]) assert.equal(validateClient({ type: 'net', ...m }, role), false, JSON.stringify(m));
+  }
+  assert.equal(validateClient({ type: 'net', loss: 0 }, null), false);
+});

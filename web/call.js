@@ -21,6 +21,8 @@ export function connect({ room, role, onMessage }) {
   }
   open();
   return {
+    // for what is stale in a second: dropped, not queued, while the line is down or full
+    sendNow(obj) { if (ws.readyState === 1 && !ws.bufferedAmount) ws.send(JSON.stringify(obj)); },
     send(obj) { const s = JSON.stringify(obj); ws.readyState === 1 ? ws.send(s) : queue.push(s); },
     close() { ws.onclose = null; ws.close(); }, // for good: no reconnect
     // hold incoming messages until `promise` settles (e.g. the camera permission prompt), so an early offer isn't lost
@@ -105,6 +107,7 @@ export async function startCall({ send, localVideo, remoteVideo }) {
 
   return {
     stream,
+    get sub() { return sub; },
     close() { stream.getTracks().forEach(t => t.stop()); pub?.close(); sub?.close(); },
     async onMessage(m) {
       // a socket-only reconnect keeps the media flowing: the server says we're still published

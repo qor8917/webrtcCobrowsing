@@ -3,6 +3,7 @@
 usage: pipeline.py WIDTH HEIGHT  (started by ../compositor.js)
 stdout: "ready <wayland socket>" once Chrome can connect
 stdin, one JSON per line: {"size": [w, h]} resizes the screen, {"dest": [host, port]} starts encoding to that RTP port,
+{"kbps": n} changes the most it sends,
 {"mouse": ["down"|"move"|"up", x, y]}, {"wheel": [x, y, dy]} (pixels), {"keys": [[evdev code, pressed], ...]},
 {"touch": [["down"|"move", id, x, y], ["up", id], ["cancel"]]} (0-1)
 """
@@ -33,15 +34,15 @@ def caps(w, h):
 
 
 Gst.init(None)
-# Constant quality: spend only what the picture needs. Capped at 1.5Mbps so that scrolling doesn't queue on a weak
-# customer link (it also carries the 1Mbps call; no congestion control on this path), with a 500kbit burst on top.
+# Constant quality: spend only what the picture needs. Capped at 1.5Mbps (a customer's link also carries the 1Mbps call),
+# with a burst of a third of a second on top. On a weak link the server lowers the cap (server/quality.js).
 # A keyframe every 60 frames = 1s: a viewer whose packet loss NACK couldn't repair stays frozen until the next one. The profile is what server/janus.js announces.
 pipe = Gst.parse_launch(
     f'waylanddisplaysrc name=src render-node={nvidia_node()} cuda-device-id=0 ! capsfilter name=size ! valve name=valve drop=true'
-    ' ! nvh264enc preset=p4 tune=ultra-low-latency zerolatency=true rc-mode=vbr const-quality=28 max-bitrate=1500'
+    ' ! nvh264enc name=enc preset=p4 tune=ultra-low-latency zerolatency=true rc-mode=vbr const-quality=28 max-bitrate=1500'
     ' vbv-buffer-size=500 gop-size=60 ! video/x-h264,profile=constrained-baseline'
     ' ! rtph264pay pt=96 mtu=1200 config-interval=-1 aggregate-mode=zero-latency ! udpsink name=udp sync=false async=false')
-size, valve, udp = (pipe.get_by_name(n) for n in ('size', 'valve', 'udp'))
+size, valve, enc, udp = (pipe.get_by_name(n) for n in ('size', 'valve', 'enc', 'udp'))
 
 
 def watch():
@@ -96,6 +97,9 @@ for line in sys.stdin:  # ends when the agent goes away
         udp.set_property('host', m['dest'][0])
         udp.set_property('port', m['dest'][1])
         valve.set_property('drop', False)
+    if 'kbps' in m:
+        enc.set_property('max-bitrate', m['kbps'])
+        enc.set_property('vbv-buffer-size', m['kbps'] // 3)
     if 'mouse' in m:
         mouse(*m['mouse'])
     if 'wheel' in m:

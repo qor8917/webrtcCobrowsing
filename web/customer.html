@@ -18,7 +18,8 @@ import { deviceInfo, shouldResendDevice, isRoomId, UA_HINTS, uaMeta } from './li
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
 import { createInputChannel } from './input-channel.js';
-import { initControls, initSmall, endCall } from './ui.js';
+import { initControls, initSmall, endCall, initNet } from './ui.js';
+import { startNet } from './net.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!isRoomId(room)) {
   document.body.textContent = '상담 링크가 잘못됐어요. 상담사가 보낸 링크를 그대로 한 번만 붙여넣어 주세요.';
@@ -52,6 +53,8 @@ const cb = initCobrowse({ send: sock.send, role: 'customer', root: $('stage'), o
   small.setSharing(on);
 } });
 handlers.push(cb.onMessage);
+handlers.push(initNet());
+startNet({ send: sock.sendNow, pcs: () => [cb.pc, call?.sub] });
 const channel = createInputChannel({ send: sock.send });
 handlers.push(channel.onMessage);
 const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'customer' });

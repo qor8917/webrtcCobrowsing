@@ -36,6 +36,7 @@ export function startCompositor({ width, height }, { spawnFn = spawn, onExit = (
         display,
         start: ({ host, port }) => send({ dest: [host, port] }),
         resize: (w, h) => send({ size: [even(w), even(h)] }),
+        bitrate: kbps => send({ kbps }), // the most the picture may take from now on
         // real input on the screen, as from a mouse, touchscreen and keyboard plugged into it (input.js)
         mouse: (phase, x, y) => send({ mouse: [phase, x, y] }),
         touch: ops => send({ touch: ops }),

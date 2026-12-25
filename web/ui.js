@@ -12,6 +12,7 @@ const ICONS = {
   cam: svg(CAM), 'cam-off': svg(CAM + SLASH),
   settings: svg('<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>'),
   link: svg('<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/>'),
+  weak: svg('<path d="M5 19v-3M10 19v-6"/><path d="M15 19v-9M20 19V6" opacity=".35"/>'),
   more: svg('<circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="12" r="2.2"/>'),
   screen: svg('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 13V8M9.5 10L12 7.5l2.5 2.5"/>'),
 };
@@ -38,6 +39,23 @@ export function initControls({ $, leave }) {
         if (kind === 'video') $('local').classList.toggle('dark', !on);
       };
     }
+  };
+}
+
+// Why the picture got worse. In words for a moment, then only a sign for as long as it lasts; never in the way of a touch.
+export function initNet() {
+  const el = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'net', hidden: true, innerHTML: ICONS.weak + '<span role="status"></span>' }));
+  const text = el.querySelector('span');
+  let timer;
+  return m => {
+    if (m.type !== 'net-state') return;
+    const words = m.faceOff ? '통신이 약해서 얼굴 영상을 잠시 껐어요' : m.self ? '통신이 약해서 화질을 낮췄어요' : m.peer ? '상대방 통신이 약해요' : '';
+    el.hidden = !words;
+    if (words === text.textContent) return;
+    text.textContent = words;
+    el.classList.remove('brief');
+    clearTimeout(timer);
+    timer = setTimeout(() => el.classList.add('brief'), 4000);
   };
 }
 
