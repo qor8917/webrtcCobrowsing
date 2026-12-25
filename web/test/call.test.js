@@ -175,3 +175,79 @@ test('one tap unmutes every blocked player (call + shared browser), behind a sin
   assert.deepEqual([done, body.length], [['call', 'share'], 0]);
   delete globalThis.document;
 });
+
+// ---- front and back camera ----
+async function cameras(open) {
+  const log = [];
+  const track = (kind, facing) => ({ kind, facing, enabled: true, live: true, stop() { this.live = false; log.push(`stop ${facing ?? kind}`); } });
+  const list = [track('audio'), track('video', 'user')];
+  const stream = { getTracks: () => [...list], addTrack: t => list.push(t), removeTrack: t => list.splice(list.indexOf(t), 1) };
+  let asked = 0;
+  navigator.mediaDevices.getUserMedia = async c => {
+    if (!asked++) return stream;
+    const facing = c.video.facingMode.exact ?? c.video.facingMode;
+    assert.equal(c.audio, undefined, 'the microphone is not asked for again');
+    log.push(`open ${facing}`);
+    await open?.(facing);
+    const t = track('video', facing);
+    return { getTracks: () => [t] };
+  };
+  FakePC.all = [];
+  const added = FakePC.prototype.addTransceiver, senders = FakePC.prototype.getSenders;
+  FakePC.prototype.addTransceiver = function (t, init) { added.call(this, t, init); (this.senders ??= []).push({ track: t, async replaceTrack(n) { this.track = n; }, getParameters: () => ({}), async setParameters() {} }); };
+  FakePC.prototype.getSenders = function () { return this.senders ?? []; };
+  const sent = [];
+  const c = await startCall({ send: m => sent.push(m), localVideo: {}, remoteVideo: {} });
+  await c.onMessage({ type: 'joined', published: false });
+  const undo = () => { FakePC.prototype.addTransceiver = added; FakePC.prototype.getSenders = senders; };
+  const out = (pc = FakePC.all[0]) => pc.senders.map(s => s.track.facing ?? s.track.kind);
+  return { c, list, log, sent, out, undo, video: () => list.find(t => t.kind === 'video') };
+}
+
+test('switching the camera closes one before opening the other, on the same connection, and leaves the sound alone', async t => {
+  const { c, list, log, sent, out, undo } = await cameras(); t.after(undo);
+  const before = sent.length;
+  assert.equal(await c.switchCamera(), true);
+  assert.deepEqual(log, ['stop user', 'open environment']);
+  assert.deepEqual(out(), ['audio', 'environment']);
+  assert.ok(list.find(t => t.kind === 'audio').live);
+  assert.equal(sent.length, before);
+  assert.equal(FakePC.all.length, 1);
+  await c.switchCamera();
+  assert.deepEqual(out(), ['audio', 'user']);
+  // connected again later: the camera in use then
+  await c.switchCamera();
+  await c.onMessage({ type: 'joined', published: false });
+  assert.deepEqual(out(FakePC.all.at(-1)), ['audio', 'environment']);
+});
+
+test('a camera that is off stays off when switched, also if turned off meanwhile', async t => {
+  let meanwhile;
+  const { c, video, undo } = await cameras(() => meanwhile?.()); t.after(undo);
+  video().enabled = false;
+  await c.switchCamera();
+  assert.deepEqual([video().facing, video().enabled], ['environment', false]);
+  video().enabled = true;
+  meanwhile = () => { video().enabled = false; };
+  await c.switchCamera();
+  assert.deepEqual([video().facing, video().enabled], ['user', false]);
+});
+
+test('the other camera does not open: back to the one before', async t => {
+  const { c, out, video, undo } = await cameras(f => { if (f === 'environment') throw new Error('in use'); }); t.after(undo);
+  assert.equal(await c.switchCamera(), false);
+  assert.deepEqual(out(), ['audio', 'user']);
+  assert.ok(video().live);
+});
+
+test('pressed twice: one switch; left meanwhile: the new camera does not stay on', async t => {
+  let go;
+  const { c, log, video, undo } = await cameras(() => new Promise(r => { go = r; })); t.after(undo);
+  const first = c.switchCamera();
+  await c.switchCamera();
+  assert.deepEqual(log, ['stop user', 'open environment']);
+  c.close();
+  go();
+  await first;
+  assert.equal(log.at(-1), 'stop environment');
+});

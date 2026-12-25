@@ -43,7 +43,7 @@ Docker 네트워크는 둘이에요. Node WAS 서버와 janus는 `cobrowse-net`(
 | 구성 요소 | 실행 위치 | 역할 | 주요 파일 |
 |---|---|---|---|
 | 상담사 페이지 | 상담사 PC 크롬 (폰에서도 열림) | 통화, 공유 시작/종료, 폰 모양 프레임 안에 공유화면, 마우스 입력 전달. 상대 얼굴은 크게, 내 얼굴은 왼쪽 위에 작게(끌어서 옮길 수 있음). 공유 중에는 그 작은 화면이 같은 자리에서 상대 얼굴로 바뀜. 공유화면은 전체 화면을 쓰고, 버튼은 처음부터 숨어 있다가 작은 화면(또는 `⋯`)을 누르면 공유화면 위에 겹쳐 나타나고, 3초 동안 안 쓰면 다시 숨음. 아래 가운데에 나가기·마이크·카메라·설정 버튼이 있고, 설정을 누르면 화면 중앙부터 버튼 위까지 초대 링크 복사·화면 공유 메뉴가 열림 | `web/agent.html`, `web/ui.js`, `web/cobrowse.js`, `web/input.js`, `web/call.js` |
-| 고객 페이지 | 고객 폰 크롬 | 통화, 공유화면 표시, 터치 전달, 숨은 입력칸으로 키보드·한글 입력. 배치와 버튼은 상담사와 같고 설정 버튼만 없음 | `web/customer.html` (나머지는 상담사와 공유) |
+| 고객 페이지 | 고객 폰 크롬 | 통화, 공유화면 표시, 터치 전달, 숨은 입력칸으로 키보드·한글 입력. 배치와 버튼은 상담사와 같고 설정 버튼만 없음. 카메라가 둘 이상인 폰·태블릿에서는 앞뒤 카메라 전환 버튼이 있음 (연결은 그대로 두고 영상만 바꿔서 음성과 공유가 안 끊김) | `web/customer.html` (나머지는 상담사와 공유) |
 | Node WAS 서버 | Docker (`cobrowse-server`) | HTTPS 정적 파일, 시그널링 웹소켓, 방·공유 상태, Janus 클라이언트, 대기 코브라우징 인스턴스 풀·헬스체크 | `server/index.js`, `server/rooms.js`, `server/pool.js`, `server/sockets.js`, `server/janus.js`, `server/docker.js`, `server/protocol.js` |
 | janus | Docker (`cobrowse-janus`) | 통화 중계 (VideoRoom 플러그인), 인스턴스가 보낸 RTP를 받아 시청자마다 WebRTC로 전달 (Streaming 플러그인) | `janus/janus.jcfg.tmpl`, `janus/entrypoint.sh` |
 | firewall | Docker (`cobrowse-firewall`, 호스트 네트워크) | 공유 크롬이 이 PC와 내부망에 닿지 못하게 iptables 규칙을 넣고 30초마다 다시 확인 | `firewall/rules.sh` |

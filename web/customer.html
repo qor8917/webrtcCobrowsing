@@ -11,6 +11,7 @@
   <button id="leave" type="button" class="round leave"><span class="icon"></span></button>
   <button id="mic" type="button" class="round" disabled><span class="icon"></span></button>
   <button id="cam" type="button" class="round" disabled><span class="icon"></span></button>
+  <button id="flip" type="button" class="round" hidden><span class="icon"></span></button>
 </nav>
 <script type="module">
 import { connect, startCall } from './call.js';
@@ -63,6 +64,6 @@ handlers.push(m => {
   if (m.type === 'focus') input.onFocus(m);
 });
 sock.hold(startCall({ send: sock.send, localVideo: $('local'), remoteVideo: $('remote') })
-  .then(c => { call = c; handlers.push(c.onMessage); withStream(c.stream); })
+  .then(c => { call = c; handlers.push(c.onMessage); withStream(c.stream, { switchCamera: c.switchCamera, showToast: cb.showToast }); })
   .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); }));
 </script>

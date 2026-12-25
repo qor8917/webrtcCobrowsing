@@ -24,6 +24,7 @@ button:disabled { background: #555; cursor: default; }
 .sharing.quiet #bar { visibility: hidden; opacity: 0; }
 .icon svg { width: 26px; height: 26px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .round { width: 56px; height: 56px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: #3a3d42; }
+.round[hidden] { display: none; }
 .round:hover:enabled, .tile:hover:enabled { filter: brightness(1.2); }
 .call button:focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }
 .call button:disabled { opacity: .5; }

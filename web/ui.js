@@ -10,6 +10,7 @@ const ICONS = {
   leave: svg('<path d="M9 4H5v16h4M10 12h10M16 8l4 4-4 4"/>'),
   mic: svg(MIC), 'mic-off': svg(MIC + SLASH),
   cam: svg(CAM), 'cam-off': svg(CAM + SLASH),
+  flip: svg('<path d="M4 10a8 8 0 0 1 14-3l2 2M20 14a8 8 0 0 1-14 3l-2-2"/><path d="M20 4v5h-5M4 20v-5h5"/>'),
   settings: svg('<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>'),
   link: svg('<path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/>'),
   weak: svg('<path d="M5 19v-3M10 19v-6"/><path d="M15 19v-9M20 19V6" opacity=".35"/>'),
@@ -30,7 +31,8 @@ export function initControls({ $, leave }) {
   setIcon($('mic'), 'mic', '마이크 끄기');
   setIcon($('cam'), 'cam', '비디오 끄기');
   $('leave').onclick = leave;
-  return stream => {
+  return (stream, { switchCamera, showToast } = {}) => {
+    if ($('flip')) initFlip($('flip'), switchCamera, showToast);
     for (const [id, kind, name] of [['mic', 'audio', '마이크'], ['cam', 'video', '비디오']]) {
       $(id).disabled = false;
       $(id).onclick = () => {
@@ -40,6 +42,19 @@ export function initControls({ $, leave }) {
         if (kind === 'video') $('local').classList.toggle('dark', !on);
       };
     }
+  };
+}
+
+// Front and back camera: for what has both, a phone or a tablet.
+async function initFlip(button, switchCamera, showToast) {
+  setIcon(button, 'flip', '카메라 전환');
+  const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  button.hidden = cams.length < 2 || !matchMedia('(pointer: coarse)').matches;
+  button.onclick = async () => {
+    button.disabled = true;
+    const ok = await switchCamera().catch(e => { console.error(e); return false; });
+    button.disabled = false;
+    if (!ok) showToast('카메라를 바꾸지 못했어요');
   };
 }
 

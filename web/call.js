@@ -73,7 +73,7 @@ export function toggleTrack(stream, kind) {
 export async function startCall({ send, localVideo, remoteVideo }) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: 'user' } });
   localVideo.srcObject = stream;
-  let pub = null, sub = null;
+  let pub = null, sub = null, facing = 'user', switching = false, closed = false;
   const newPc = target => {
     const pc = new RTCPeerConnection(); // Janus announces its own reachable address (nat_1_1_mapping): no STUN
     pc.onicecandidate = e => send({ type: 'call-ice', target, candidate: e.candidate });
@@ -105,10 +105,34 @@ export async function startCall({ send, localVideo, remoteVideo }) {
     send({ type: 'call-answer', jsep: { type: 'answer', sdp: sub.localDescription.sdp } });
   }
 
+  const camera = async video => (await navigator.mediaDevices.getUserMedia({ video })).getTracks()[0];
+
+  // Front <-> back, on the same connection: only the picture changes. True when it did.
+  async function switchCamera() {
+    if (switching) return false;
+    switching = true;
+    const old = stream.getTracks().find(t => t.kind === 'video'), to = facing === 'user' ? 'environment' : 'user';
+    try {
+      old.stop(); // many phones can't have both open
+      let next, changed = true;
+      try { next = await camera({ facingMode: { exact: to } }); }
+      catch (e) { console.warn('camera', e.message); changed = false; next = await camera({ facingMode: facing }); }
+      if (closed) { next.stop(); return false; }
+      next.enabled = old.enabled; // off stays off
+      stream.removeTrack(old);
+      stream.addTrack(next);
+      localVideo.srcObject = stream;
+      await pub?.getSenders().find(s => s.track?.kind === 'video')?.replaceTrack(next);
+      if (changed) facing = to;
+      return changed;
+    } finally { switching = false; }
+  }
+
   return {
     stream,
+    switchCamera,
     get sub() { return sub; },
-    close() { stream.getTracks().forEach(t => t.stop()); pub?.close(); sub?.close(); },
+    close() { closed = true; stream.getTracks().forEach(t => t.stop()); pub?.close(); sub?.close(); },
     async onMessage(m) {
       // a socket-only reconnect keeps the media flowing: the server says we're still published
       if (m.type === 'joined' && !m.published) return publish();
