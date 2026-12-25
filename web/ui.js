@@ -154,3 +154,14 @@ export function endCall({ sock, channel, call, home }) {
   document.body.className = 'call';
   document.body.replaceChildren(box);
 }
+
+// The other person is looking at another app: their phone stops the camera, and without a word that looks broken.
+export function initAway() {
+  const el = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'away', hidden: true, textContent: '상대방이 다른 앱을 보고 있어요. 돌아오면 이어져요' }));
+  el.setAttribute('role', 'status');
+  const show = on => { el.hidden = !on; document.body.classList.toggle('peer-away', on); };
+  return m => {
+    if (m.type === 'peer-away') show(m.away);
+    if (m.type === 'peer-left') show(false);
+  };
+}

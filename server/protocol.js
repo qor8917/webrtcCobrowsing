@@ -24,11 +24,11 @@ const RULES = {
     && optStr(m.platform, 64) && (m.tz === undefined || isTz(m.tz)) && (m.langs === undefined || isLangs(m.langs))
     && (m.uaData === undefined || isUaData(m.uaData))],
   // the call: each side publishes to the Janus VideoRoom (offer) and answers the server's offer for the other side's feed
-  'call-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string'],
+  'call-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string' && (m.n === undefined || isInt(m.n, 0, 1e9))],
   'call-answer': [ANY, m => isObj(m.jsep) && m.jsep.type === 'answer' && typeof m.jsep.sdp === 'string'],
   'call-ice': [ANY, m => ['pub', 'sub', 'input'].includes(m.target) && (m.candidate === null || isObj(m.candidate))],
   // the data channel for what they do on the shared screen (web/input-channel.js)
-  'input-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string'],
+  'input-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string' && (m.n === undefined || isInt(m.n, 0, 1e9))],
   leave: [ANY, () => true], // the call's own button: no reconnect grace
   'share-start': [['agent'], () => true],
   'share-stop': [['agent'], () => true],
@@ -54,6 +54,8 @@ const RULES = {
   // only the customer's device answers a site's location request, with its own position
   // how their line does (web/net.js), or that they stopped measuring
   net: [ANY, m => m.off === true || (isNum(m.loss, 0, 100) && (m.delay === undefined || isNum(m.delay, 0, 60000)))],
+  // for the log: why a picture stands still (web/media.js)
+  media: [ANY, m => ['live', 'muted', 'ended', 'off'].includes(m.camera) && ['hidden', 'sending', 'receiving', 'playing', 'self'].every(k => typeof m[k] === 'boolean')],
   'geo-reply': [['customer'], m => isStr(m.id, 16) && typeof m.ok === 'boolean'
     && (!m.ok || (isNum(m.lat, -90, 90) && isNum(m.lng, -180, 180) && isNum(m.acc, 0, 1e7)))],
 };

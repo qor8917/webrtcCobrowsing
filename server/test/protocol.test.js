@@ -132,3 +132,20 @@ test('private: only the customer closes or opens the field they are typing in', 
   assert.equal(validateClient({ type: 'private', on: false }, 'agent'), false);
   assert.equal(validateClient({ type: 'private', on: 1 }, 'customer'), false);
 });
+
+test('media: how their camera and the two pictures do, nothing else', () => {
+  const m = { type: 'media', hidden: false, camera: 'muted', sending: false, receiving: true, playing: true, self: true };
+  assert.equal(validateClient(m, 'customer'), true);
+  assert.equal(validateClient(m, 'agent'), true);
+  assert.equal(validateClient({ ...m, camera: 'x\ny' }, 'agent'), false);
+  assert.equal(validateClient({ ...m, hidden: 'no' }, 'agent'), false);
+});
+
+test('an offer may carry its number', () => {
+  const jsep = { type: 'offer', sdp: 'x' };
+  for (const type of ['call-publish', 'input-publish']) {
+    assert.equal(validateClient({ type, jsep, n: 3 }, 'agent'), true);
+    assert.equal(validateClient({ type, jsep }, 'agent'), true);
+    assert.equal(validateClient({ type, jsep, n: 'x' }, 'agent'), false);
+  }
+});

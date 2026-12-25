@@ -17,9 +17,9 @@ const make = () => { FakePc.all = []; const sent = []; return { sent, ch: create
 test('opens on join, in order and without loss, and takes the answer', async () => {
   const { sent, ch, pc } = make();
   await ch.onMessage({ type: 'joined' });
-  assert.deepEqual(sent, [{ type: 'input-publish', jsep: { type: 'offer', sdp: 'o' } }]);
+  assert.deepEqual(sent, [{ type: 'input-publish', n: 1, jsep: { type: 'offer', sdp: 'o' } }]);
   assert.equal(pc().ch.opts, undefined); // the default: ordered and reliable
-  await ch.onMessage({ type: 'input-answer', jsep: { type: 'answer', sdp: 'x' } });
+  await ch.onMessage({ type: 'input-answer', n: 1, jsep: { type: 'answer', sdp: 'x' } });
   assert.deepEqual(pc().remote, { type: 'answer', sdp: 'x' });
   pc().onicecandidate({ candidate: null });
   assert.deepEqual(sent.at(-1), { type: 'call-ice', target: 'input', candidate: null });
@@ -50,4 +50,15 @@ test('is opened again after the websocket came back or the connection failed (th
   assert.equal(FakePc.all.length, 3, 'closed for good');
   assert.ok(pc().closed);
   mock.timers.reset();
+});
+
+test('two offers under way: the answer to the first is not for the second connection', async () => {
+  const { sent, ch, pc } = make();
+  await ch.onMessage({ type: 'joined' });
+  await ch.onMessage({ type: 'joined' });
+  const [one, two] = sent.filter(m => m.type === 'input-publish');
+  await ch.onMessage({ type: 'input-answer', n: one.n, jsep: { type: 'answer', sdp: 'first' } });
+  assert.equal(pc().remote, undefined);
+  await ch.onMessage({ type: 'input-answer', n: two.n, jsep: { type: 'answer', sdp: 'second' } });
+  assert.equal(pc().remote.sdp, 'second');
 });

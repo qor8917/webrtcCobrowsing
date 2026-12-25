@@ -4,7 +4,7 @@
 const RETRY_MS = 1000;
 
 export function createInputChannel({ send, Pc = globalThis.RTCPeerConnection }) {
-  let pc = null, ch = null, n = 0;
+  let pc = null, ch = null, n = 0, offers = 0; // offers: see call.js
 
   function close() { pc?.close(); pc = ch = null; }
 
@@ -12,13 +12,14 @@ export function createInputChannel({ send, Pc = globalThis.RTCPeerConnection }) 
     close();
     const me = pc = new Pc();
     n = 0;
+    const offer = ++offers;
     ch = me.createDataChannel('input'); // in order, nothing lost: a missing "finger up" would leave Chrome pressing
     me.onicecandidate = e => { if (pc === me) send({ type: 'call-ice', target: 'input', candidate: e.candidate }); };
     me.onconnectionstatechange = () => {
       if (me.connectionState === 'failed') setTimeout(() => { if (pc === me) open().catch(console.error); }, RETRY_MS);
     };
     await me.setLocalDescription(await me.createOffer());
-    send({ type: 'input-publish', jsep: { type: 'offer', sdp: me.localDescription.sdp } });
+    if (pc === me) send({ type: 'input-publish', n: offer, jsep: { type: 'offer', sdp: me.localDescription.sdp } });
   }
 
   return {
@@ -28,7 +29,7 @@ export function createInputChannel({ send, Pc = globalThis.RTCPeerConnection }) 
     async onMessage(m) {
       // also after a websocket-only reconnect: the phone may have changed networks, and this connection with it
       if (m.type === 'joined') return open();
-      if (m.type === 'input-answer') return pc?.setRemoteDescription(m.jsep);
+      if (m.type === 'input-answer') return m.n === offers ? pc?.setRemoteDescription(m.jsep) : undefined;
     },
   };
 }

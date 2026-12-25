@@ -161,3 +161,9 @@ test('a VideoRoom left in Janus by an earlier server process (same id) is replac
   assert.equal(requests(janus, 'create').length, 2);
   assert.equal(of(a, 'call-pub-answer').length, 1);
 });
+
+test('an answer says which offer it is for', async () => {
+  await rooms.onClientMessage(a, { type: 'call-publish', n: 7, jsep: OFFER });
+  await rooms.onClientMessage(a, { type: 'input-publish', n: 3, jsep: OFFER });
+  assert.deepEqual(of(a, 'call-pub-answer').map(m => m.n), [7]);
+});

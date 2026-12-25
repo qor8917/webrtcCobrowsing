@@ -43,7 +43,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
 
   function getRoom(id) {
     if (!rooms.has(id)) {
-      rooms.set(id, { id, conns: { agent: null, customer: null }, grace: { agent: null, customer: null }, input: { agent: null, customer: null }, net: { agent: null, customer: null }, device: null, share: null, lastInputFrom: null });
+      rooms.set(id, { id, conns: { agent: null, customer: null }, grace: { agent: null, customer: null }, away: { agent: false, customer: false }, input: { agent: null, customer: null }, net: { agent: null, customer: null }, device: null, share: null, lastInputFrom: null });
     }
     return rooms.get(id);
   }
@@ -70,6 +70,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     if (!resumed) dropNet(room, role);
     if (!resumed) await callOp(room, async () => { await dropInput(room, role); await dropFeed(room, role); });
     send(conn, { type: 'joined', role, peerPresent: present(room, other(role)), published: Boolean(room.call?.pub[role]) });
+    setAway(room, role, false);
+    if (room.away[other(role)] && present(room, other(role))) send(conn, { type: 'peer-away', away: true });
     if (!resumed) send(room.conns[other(role)], { type: 'peer-joined' });
     applyNet(room);
     // the other side may have (re)published while this one was away
@@ -82,8 +84,16 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
 
   // dropped: the connection went away and did not come back, nobody pressed leave. A phone does that to a page in the
   // background, such as the agent's while the link is being sent: the room stays, so the customer can come in and wait.
+  // their page is in the background: the phone stops its camera, and a picture standing still looks broken
+  function setAway(room, role, away) {
+    if (room.away[role] === away) return;
+    room.away[role] = away;
+    send(room.conns[other(role)], { type: 'peer-away', away });
+  }
+
   async function leave(room, role, { dropped = false } = {}) {
     room.grace[role] = null;
+    room.away[role] = false; // peer-left says it
     dropNet(room, role);
     if (room.share) await stopShare(room, room.share);
     send(room.conns[other(role)], { type: 'peer-left' });
@@ -174,7 +184,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     return call;
   }
 
-  async function publish(room, role, offer) {
+  async function publish(room, role, offer, n) {
     const call = await openCall(room);
     await dropFeed(room, role, { keepSub: true });
     const h = await janus.attach(VIDEOROOM);
@@ -187,7 +197,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     });
     await janus.message(h, { request: 'join', ptype: 'publisher', room: call.id, id: feed });
     const { jsep } = await janus.message(h, { request: 'publish', audio: true, video: true }, offer);
-    send(room.conns[role], { type: 'call-pub-answer', jsep });
+    send(room.conns[role], { type: 'call-pub-answer', n, jsep });
     await fitFace(room, other(role));
     await subscribe(room, role); // this side watches the other, if the other's media is already up
   }
@@ -216,7 +226,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   }
 
   // ---- input: a data channel to Janus, which hands each message on to a UDP port of ours. Nobody subscribes to it. ----
-  async function publishInput(room, role, offer) {
+  async function publishInput(room, role, offer, n) {
     const call = await openCall(room);
     await dropInput(room, role);
     const input = room.input[role] = { h: null, port: null, next: 0 };
@@ -228,7 +238,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       const { jsep } = await janus.message(h, { request: 'publish', audio: false, video: false, data: true }, offer);
       await janus.message(await ctrl(), { request: 'rtp_forward', room: call.id, publisher_id: feed,
         host: input.port.host, host_family: 'ipv4', data_port: input.port.port });
-      send(room.conns[role], { type: 'input-answer', jsep });
+      send(room.conns[role], { type: 'input-answer', n, jsep });
     } catch (e) {
       console.error('input channel', e.message);
       await dropInput(room, role);
@@ -349,8 +359,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
         case 'leave':
           room.conns[conn.role] = null; // its socket closing later finds nothing to do
           return leave(room, conn.role);
-        case 'call-publish': return callOp(room, () => publish(room, conn.role, msg.jsep));
-        case 'input-publish': return callOp(room, () => publishInput(room, conn.role, msg.jsep));
+        case 'call-publish': return callOp(room, () => publish(room, conn.role, msg.jsep, msg.n));
+        case 'input-publish': return callOp(room, () => publishInput(room, conn.role, msg.jsep, msg.n));
         case 'call-answer': {
           const h = room.call?.sub[conn.role]?.h;
           if (h) await janus.message(h, { request: 'start' }, msg.jsep);
@@ -366,6 +376,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
           return syncDevice(room);
         }
         case 'net': return onNet(room, conn.role, msg);
+        case 'media': setAway(room, conn.role, msg.hidden); return console.log('media', conn.role, msg.hidden ? 'page hidden,' : 'page shown,', `camera ${msg.camera},`,
+          msg.sending ? 'sending,' : 'NOT sending,', msg.receiving ? 'receiving,' : 'NOT receiving,', msg.playing ? 'playing' : 'NOT playing', msg.self ? '' : '(own picture stands still)');
         case 'share-start': return startShare(room);
         case 'share-stop': return share && stopShare(room, share);
         case 'share-answer':
@@ -386,6 +398,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       if (!room || conn.replaced || room.conns[conn.role] !== conn) return;
       room.conns[conn.role] = null;
       clearTimeout(room.net[conn.role]?.timer);
+      setAway(room, conn.role, true);
       room.grace[conn.role] = setTimeout(() => leave(room, conn.role, { dropped: true }), graceMs);
     },
 

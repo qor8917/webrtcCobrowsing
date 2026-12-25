@@ -130,8 +130,8 @@ test('a fresh join publishes the camera send-only to Janus', async () => {
   const { c, sent } = await call();
   await c.onMessage({ type: 'joined', published: false });
   assert.deepEqual(FakePC.all[0].transceivers, [{ kind: 'audio', direction: 'sendonly' }, { kind: 'video', direction: 'sendonly' }]);
-  assert.deepEqual(sent, [{ type: 'call-publish', jsep: { type: 'offer', sdp: 'local-offer' } }]);
-  await c.onMessage({ type: 'call-pub-answer', jsep: { type: 'answer', sdp: 'janus' } });
+  assert.deepEqual(sent, [{ type: 'call-publish', n: 1, jsep: { type: 'offer', sdp: 'local-offer' } }]);
+  await c.onMessage({ type: 'call-pub-answer', n: 1, jsep: { type: 'answer', sdp: 'janus' } });
   assert.deepEqual(FakePC.all[0].remote, { type: 'answer', sdp: 'janus' });
 });
 
@@ -250,4 +250,122 @@ test('pressed twice: one switch; left meanwhile: the new camera does not stay on
   go();
   await first;
   assert.equal(log.at(-1), 'stop environment');
+});
+
+// ---- a phone takes the camera from a page in the background, and does not always give it back ----
+async function phone(open) {
+  const opened = [], ears = {};
+  const doc = { hidden: false, addEventListener: (n, f) => { ears[n] = f; } };
+  const track = (kind, facing) => ({ kind, facing, enabled: true, muted: false, readyState: 'live', stop() { this.readyState = 'ended'; } });
+  const list = [track('audio'), track('video', 'user')];
+  const stream = { getTracks: () => [...list], addTrack: t => list.push(t), removeTrack: t => list.splice(list.indexOf(t), 1) };
+  navigator.mediaDevices.getUserMedia = async () => stream;
+  FakePC.all = [];
+  const added = FakePC.prototype.addTransceiver, senders = FakePC.prototype.getSenders;
+  FakePC.prototype.addTransceiver = function (t) { (this.senders ??= []).push({ track: t, async replaceTrack(n) { this.track = n; }, getParameters: () => ({}), async setParameters() {} }); };
+  FakePC.prototype.getSenders = function () { return this.senders ?? []; };
+  const sent = [];
+  const c = await startCall({ send: m => sent.push(m), localVideo: {}, remoteVideo: {}, doc });
+  await c.onMessage({ type: 'joined', published: false });
+  navigator.mediaDevices.getUserMedia = async q => {
+    const kind = q.video ? 'video' : 'audio';
+    opened.push(q.video ? q.video.facingMode : 'mic');
+    await open?.();
+    const t = track(kind, q.video?.facingMode);
+    return { getTracks: () => [t] };
+  };
+  return { c, doc, opened, sent, of: kind => list.find(t => t.kind === kind), sends: kind => FakePC.all.at(-1).senders.find(s => s.track.kind === kind).track,
+    undo() { FakePC.prototype.addTransceiver = added; FakePC.prototype.getSenders = senders; },
+    see(on) { doc.hidden = !on; ears.visibilitychange?.(); } };
+}
+const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+test('back from another app: a camera and microphone that did not come back are opened again and sent', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = await phone(); t.after(p.undo);
+  p.of('video').enabled = false; // turned off by the person: stays off
+  p.see(false);
+  p.of('video').readyState = 'ended'; p.of('audio').muted = true;
+  t.mock.timers.tick(5000); await settle();
+  assert.deepEqual(p.opened, [], 'not from the background');
+  p.see(true);
+  t.mock.timers.tick(1500); await settle();
+  assert.deepEqual(p.opened.sort(), ['mic', 'user']);
+  for (const kind of ['audio', 'video']) {
+    assert.equal(p.sends(kind), p.of(kind));
+    assert.deepEqual([p.of(kind).readyState, p.of(kind).muted], ['live', false]);
+  }
+  assert.equal(p.of('video').enabled, false);
+});
+
+test('back from another app with everything running: nothing is opened', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = await phone(); t.after(p.undo);
+  p.see(false); p.see(true);
+  t.mock.timers.tick(1500); await settle();
+  assert.deepEqual(p.opened, []);
+});
+
+test('a camera lost in front of our eyes (a phone unfolded) is opened again, and again while something else has it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let busy = true;
+  const p = await phone(() => { if (busy) throw Object.assign(new Error('in use'), { name: 'NotReadableError' }); }); t.after(p.undo);
+  p.of('video').readyState = 'ended'; p.of('video').onended();
+  await settle();
+  assert.equal(p.opened.length, 1);
+  busy = false;
+  t.mock.timers.tick(3000); await settle();
+  assert.equal(p.sends('video').readyState, 'live');
+  t.mock.timers.tick(30_000); await settle();
+  assert.equal(p.opened.length, 2);
+});
+
+test('the camera is no longer allowed: not asked for over and over', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = await phone(() => { throw Object.assign(new Error('no'), { name: 'NotAllowedError' }); }); t.after(p.undo);
+  p.of('video').readyState = 'ended'; p.of('video').onended();
+  await settle(); t.mock.timers.tick(30_000); await settle();
+  assert.equal(p.opened.length, 1);
+});
+
+test('the connection that sends our camera fails: a new one a second later, not after the call', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = await phone(); t.after(p.undo);
+  const publishes = () => p.sent.filter(m => m.type === 'call-publish').length;
+  const fail = async () => { const pc = FakePC.all.at(-1); pc.connectionState = 'failed'; pc.onconnectionstatechange(); await settle(); };
+  await fail();
+  t.mock.timers.tick(1000); await settle();
+  assert.equal(publishes(), 2);
+  await fail();
+  p.c.close();
+  t.mock.timers.tick(1000); await settle();
+  assert.equal(publishes(), 2);
+});
+
+// back from another app: an offer that waited for the connection goes out right before the one made on joining again
+test('two offers under way: the answer to the first is not for the second connection', async () => {
+  const { c, sent } = await call();
+  await c.onMessage({ type: 'joined', published: false });
+  await c.onMessage({ type: 'joined', published: false });
+  const [one, two] = sent.filter(m => m.type === 'call-publish'), [old, now] = FakePC.all;
+  assert.notEqual(one.n, two.n);
+  await c.onMessage({ type: 'call-pub-answer', n: one.n, jsep: { type: 'answer', sdp: 'first' } });
+  assert.equal(now.remote, null);
+  await c.onMessage({ type: 'call-pub-answer', n: two.n, jsep: { type: 'answer', sdp: 'second' } });
+  assert.equal(now.remote.sdp, 'second');
+  const before = sent.length;
+  old.onicecandidate({ candidate: { candidate: 'x' } });
+  assert.equal(sent.length, before, 'a closed connection has nothing more to say');
+});
+
+test('back from another app: both pictures play on (a browser may have paused them)', async () => {
+  const ears = {}, doc = { hidden: true, addEventListener: (n, f) => { ears[n] = f; } }, played = [];
+  navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => tracks });
+  const video = name => ({ srcObject: {}, paused: true, play: async () => { played.push(name); } });
+  const c = await startCall({ send() {}, localVideo: video('own'), remoteVideo: video('other'), doc });
+  ears.visibilitychange();
+  assert.deepEqual(played, []);
+  doc.hidden = false; ears.visibilitychange();
+  assert.deepEqual(played, ['own', 'other']);
+  c.close = null;
 });

@@ -71,6 +71,8 @@ Docker 네트워크는 둘이에요. Node WAS 서버와 janus는 `cobrowse-net`(
 - 통화: `call-publish` (내 카메라 offer), `call-answer` (상대 피드 offer에 대한 answer), `call-ice` (`target: pub|sub|input`)
 - 나가기: `leave` (30초 재접속 대기 없이 상대에게 바로 알리고, 공유 중이면 공유도 끝냄)
 - 통신 상태: `net` (1초마다 손실률과 늘어난 지연. 화면이 백그라운드로 가면 `off`)
+- 영상 상태: `media` (카메라와 두 영상이 멈추거나 다시 움직일 때만. 서버 로그에 `media customer ...`로 남겨 영상이 멈춘 이유를 찾는 데 써요)
+- 연결 요청(`call-publish`, `input-publish`)과 답(`call-pub-answer`, `input-answer`)에는 같은 번호 `n`이 붙어요. 다른 앱에서 돌아오면 요청 두 개가 겹칠 수 있는데, 먼저 온 답을 나중 연결에 쓰면 12초 뒤 연결이 실패해요
 - 공유: `share-start`, `share-stop` (상담사만), `share-answer`, `share-ice`
 - 조작 채널 열기: `input-publish` (데이터 채널 offer). 입장할 때와 웹소켓이 다시 붙을 때마다 새로 열어요
 - 공유 브라우저로 전달: `file-reply` (최대 7MB라 데이터 채널로 못 보냄), `geo-reply` (고객만, 고객 기기 위치 또는 거부)
@@ -84,6 +86,7 @@ Docker 네트워크는 둘이에요. Node WAS 서버와 janus는 `cobrowse-net`(
 
 **Node WAS 서버 → 클라이언트**
 - 통신 상태: `net-state` (`self`, `peer`: 두 사람의 단계 0~4, `faceOff`: 얼굴 영상을 껐는지. 바뀔 때만)
+- 상대가 자리를 비움: `peer-away` (상대 페이지가 백그라운드로 가거나 연결이 끊기면 `away: true`. 멈춘 영상 위에 안내를 보여줘요)
 - 입장 거절: `login-required` (로그인하지 않은 상담사. 페이지가 로그인으로 가요), `taken` (다른 브라우저가 먼저 고객으로 들어간 방), `no-room` (상담사가 열지 않았거나 끝난 방. 고객 페이지가 안내를 보여주고 3초마다 다시 물어요)
 - 방: `joined` (`published`: Janus에 내 카메라가 아직 올라가 있는지. 소켓만 다시 붙었으면 true라 다시 보내지 않아요), `peer-joined`, `peer-left`
 - 조작 채널: `input-answer`

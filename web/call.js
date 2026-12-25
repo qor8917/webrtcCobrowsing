@@ -70,23 +70,27 @@ export function toggleTrack(stream, kind) {
 
 // No direct browser-to-browser link: each side sends its camera to Janus ("pub", send-only) and receives the
 // other side's feed from Janus ("sub", receive-only). The server drives both through the VideoRoom plugin.
-export async function startCall({ send, localVideo, remoteVideo }) {
+export async function startCall({ send, localVideo, remoteVideo, doc = globalThis.document }) {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: 'user' } });
   localVideo.srcObject = stream;
+  let offers = 0; // each offer has a number and its answer the same one: back from another app, two can be under way at once
   let pub = null, sub = null, facing = 'user', switching = false, closed = false;
   const newPc = target => {
     const pc = new RTCPeerConnection(); // Janus announces its own reachable address (nat_1_1_mapping): no STUN
-    pc.onicecandidate = e => send({ type: 'call-ice', target, candidate: e.candidate });
+    pc.onicecandidate = e => { if (pc === (target === 'pub' ? pub : sub)) send({ type: 'call-ice', target, candidate: e.candidate }); };
     return pc;
   };
 
   async function publish() {
     pub?.close();
-    pub = newPc('pub');
+    const me = pub = newPc('pub'), n = ++offers;
+    me.onconnectionstatechange = () => {
+      if (me.connectionState === 'failed') setTimeout(() => { if (pub === me && !closed) publish().catch(console.error); }, 1000);
+    };
     stream.getTracks().forEach(t => pub.addTransceiver(t, { direction: 'sendonly', streams: [stream] }));
-    await pub.setLocalDescription(await pub.createOffer());
-    await capVideoBitrate(pub); // encodings exist only after setLocalDescription
-    send({ type: 'call-publish', jsep: { type: 'offer', sdp: pub.localDescription.sdp } });
+    await me.setLocalDescription(await me.createOffer());
+    await capVideoBitrate(me); // encodings exist only after setLocalDescription
+    if (pub === me) send({ type: 'call-publish', n, jsep: { type: 'offer', sdp: me.localDescription.sdp } });
   }
 
   async function watch(offer) {
@@ -105,6 +109,39 @@ export async function startCall({ send, localVideo, remoteVideo }) {
     send({ type: 'call-answer', jsep: { type: 'answer', sdp: sub.localDescription.sdp } });
   }
 
+  // A phone takes the camera, and a little later the microphone, from a page in the background or for another app. They
+  // do not always come back by themselves: the other side then keeps looking at a picture that stands still.
+  const lost = t => t.readyState === 'ended' || t.muted;
+  async function revive() {
+    if (closed || switching || doc?.hidden) return;
+    switching = true;
+    try {
+      for (const old of stream.getTracks().filter(lost)) {
+        const { kind } = old;
+        old.stop(); // many phones can't have it open twice
+        const next = kind === 'video' ? await camera({ facingMode: facing }) : (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks()[0];
+        if (closed) return next.stop();
+        next.enabled = old.enabled; // off stays off
+        stream.removeTrack(old);
+        stream.addTrack(next);
+        guard(next);
+        if (kind === 'video') localVideo.srcObject = stream;
+        await pub?.getSenders().find(s => s.track?.kind === kind)?.replaceTrack(next);
+      }
+    } catch (e) {
+      console.warn('camera back', e.message);
+      if (e.name !== 'NotAllowedError') setTimeout(revive, 3000); // something else still has it
+    } finally { switching = false; }
+  }
+  const guard = t => { t.onended = revive; }; // not called for our own stop()
+  stream.getTracks().forEach(guard);
+  // what does come back by itself needs a moment
+  doc?.addEventListener?.('visibilitychange', () => {
+    if (doc.hidden) return;
+    for (const v of [localVideo, remoteVideo]) if (v.paused && v.srcObject) v.play().catch(() => {});
+    setTimeout(revive, 1500);
+  });
+
   const camera = async video => (await navigator.mediaDevices.getUserMedia({ video })).getTracks()[0];
 
   // Front <-> back, on the same connection: only the picture changes. True when it did.
@@ -121,6 +158,7 @@ export async function startCall({ send, localVideo, remoteVideo }) {
       next.enabled = old.enabled; // off stays off
       stream.removeTrack(old);
       stream.addTrack(next);
+      guard(next);
       localVideo.srcObject = stream;
       await pub?.getSenders().find(s => s.track?.kind === 'video')?.replaceTrack(next);
       if (changed) facing = to;
@@ -131,12 +169,13 @@ export async function startCall({ send, localVideo, remoteVideo }) {
   return {
     stream,
     switchCamera,
+    get pub() { return pub; },
     get sub() { return sub; },
     close() { closed = true; stream.getTracks().forEach(t => t.stop()); pub?.close(); sub?.close(); },
     async onMessage(m) {
       // a socket-only reconnect keeps the media flowing: the server says we're still published
       if (m.type === 'joined' && !m.published) return publish();
-      if (m.type === 'call-pub-answer') return pub?.setRemoteDescription(m.jsep);
+      if (m.type === 'call-pub-answer') return m.n === offers ? pub?.setRemoteDescription(m.jsep) : undefined;
       if (m.type === 'call-offer') return watch(m.jsep);
       if (m.type === 'peer-left') { sub?.close(); sub = null; remoteVideo.srcObject = null; remoteVideo.classList.remove('live'); }
     },

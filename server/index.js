@@ -39,7 +39,7 @@ const httpsServer = https.createServer({
   cert: fs.readFileSync(path.join(CERT_DIR, 'cert.pem')),
 }, (statik => async (req, res) => {
   // page loads only (not every asset): enough to see whether a phone reaches the server
-  if (/\.html|\/$/.test(req.url.split('?')[0])) console.log('page', req.url, req.headers['user-agent']?.slice(0, 80));
+  if (/\.html|\/$/.test(req.url.split('?')[0])) console.log('page', req.url, req.headers['user-agent']?.slice(0, 300));
   try { if (!await auth.gate(req, res)) statik(req, res); }
   catch (e) { console.error('request', e.message); res.destroy(); } // e.g. gone in the middle of a login
 })(serveStatic(WEB_DIR)));

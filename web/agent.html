@@ -23,8 +23,9 @@ import { connect, startCall } from './call.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
 import { createInputChannel } from './input-channel.js';
-import { initControls, initSmall, endCall, setIcon, initNet } from './ui.js';
+import { initControls, initSmall, endCall, setIcon, initNet, initAway } from './ui.js';
 import { startNet } from './net.js';
+import { startMediaWatch } from './media.js';
 import { initDrawing } from './marks.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!room) location.href = './';
@@ -73,7 +74,9 @@ const cb = initCobrowse({ send: sock.send, role: 'agent', root: $('stage'), onSh
 } });
 handlers.push(cb.onMessage);
 handlers.push(initNet());
+handlers.push(initAway());
 startNet({ send: sock.sendNow, pcs: () => [cb.pc, call?.sub] });
+startMediaWatch({ send: sock.sendNow, call: () => call });
 const channel = createInputChannel({ send: sock.send });
 handlers.push(channel.onMessage);
 const drawing = initDrawing({ layer: cb.layer, draw: cb.draw, send: channel.send, onChange: on => {

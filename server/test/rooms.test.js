@@ -54,7 +54,7 @@ test('a finished room stays closed for its old link; one whose agent is briefly 
   await rooms.onClientClose(a);
   const c2 = fakeConn();
   await rooms.onClientMessage(c2, { type: 'join', room: 'r1', role: 'customer' });
-  assert.equal(c2.sent.at(-1).type, 'joined');
+  assert.equal(c2.sent.at(0).type, 'joined');
   mock.timers.tick(30_000);
   await rooms.onClientMessage(c2, { type: 'leave' });
   const c3 = fakeConn();
@@ -160,4 +160,29 @@ test('an invite link is for the first browser that opens it; the customer comes 
   await rooms.onClientMessage(reload, { type: 'leave' });
   await join(other);
   assert.deepEqual(other.sent.at(-1), { type: 'taken' }, 'nor after they left');
+});
+
+// a picture standing still looks broken: the other side is told that the person went to another app
+test('the other side is told when someone leaves the page for another app, and when they are back', async () => {
+  const media = hidden => ({ type: 'media', hidden, camera: 'live', sending: true, receiving: true, playing: true, self: true });
+  const away = x => x.sent.filter(m => m.type === 'peer-away').map(m => m.away);
+  await rooms.onClientMessage(c, media(false));
+  assert.deepEqual(away(a), [], 'nothing new');
+  await rooms.onClientMessage(c, media(true));
+  await rooms.onClientMessage(c, media(true));
+  assert.deepEqual(away(a), [true]);
+  await rooms.onClientMessage(c, media(false));
+  assert.deepEqual(away(a), [true, false]);
+  assert.deepEqual(away(c), []);
+});
+
+test('an in-app browser cuts the connection at once: away too, also for who comes in meanwhile; back on joining', async () => {
+  const away = x => x.sent.filter(m => m.type === 'peer-away').map(m => m.away);
+  await rooms.onClientClose(a);
+  assert.deepEqual(away(c), [true]);
+  const c2 = fakeConn();
+  await rooms.onClientMessage(c2, { type: 'join', room: 'r1', role: 'customer' });
+  assert.deepEqual(away(c2), [true]);
+  await rooms.onClientMessage(fakeConn(), { type: 'join', room: 'r1', role: 'agent', resume: true });
+  assert.deepEqual(away(c2), [true, false]);
 });
