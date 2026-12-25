@@ -94,6 +94,9 @@ async function realText(tabs, screen, { value }) {
 
 async function keyboard(tabs, screen, msg) {
   const page = await tabs.focused();
+  if (msg.type === 'private') return page && toPage(page.cdp, 'Runtime.evaluate', { expression: `window.__cbPrivate && window.__cbPrivate(${msg.on === true})` });
+  // a private field is the customer's alone (alone: there is no customer who could open it)
+  if (page && msg.from === 'agent' && !msg.alone && await page.page.evaluate('Boolean(window.__cbClosed && window.__cbClosed())').catch(() => true)) return;
   if (msg.type === 'key') return page ? pageKey(page.cdp, msg) : realKey(screen, msg);
   if (!page) return realText(tabs, screen, msg);
   toPage(page.cdp, 'Runtime.evaluate', { expression: `window.__cbSetValue && window.__cbSetValue(${JSON.stringify(msg.value)}, ${msg.selStart}, ${msg.selEnd})` });

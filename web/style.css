@@ -54,11 +54,12 @@ button:disabled { background: #555; cursor: default; }
 .cb-screen { position: relative; flex: none; background: #000; }
 .cb-screen video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
 .cb-overlay { position: absolute; inset: 0; touch-action: none; }
-.cb-marks { position: absolute; inset: 0; overflow: hidden; pointer-events: none; touch-action: none; }
+.cb-marks { --u: 1px; container-type: size; position: absolute; inset: 0; overflow: hidden; pointer-events: none; touch-action: none; }
 .cb-marks.drawing { pointer-events: auto; cursor: crosshair; }
 .cb-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.cb-marks polyline { fill: none; stroke: #ffd600; stroke-opacity: .5; stroke-width: 22px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.cb-ring { position: absolute; width: 52px; height: 52px; margin: -26px; border: 5px solid #f4511e; border-radius: 50%; box-shadow: 0 0 0 2px #fff, inset 0 0 0 2px #fff;
+.cb-marks polyline { fill: none; stroke: #ffd600; stroke-opacity: .5; stroke-width: calc(22 * var(--u)); stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.cb-ring { position: absolute; width: calc(52 * var(--u)); height: calc(52 * var(--u)); margin: calc(-26 * var(--u)); border: calc(5 * var(--u)) solid #f4511e; border-radius: 50%;
+  box-shadow: 0 0 0 calc(2 * var(--u)) #fff, inset 0 0 0 calc(2 * var(--u)) #fff;
   background: rgba(244,81,30,.18); animation: cb-ring .5s ease-out 3; }
 @keyframes cb-ring { from { transform: scale(1.6); opacity: .4; } }
 @media (prefers-reduced-motion: reduce) { .cb-ring { animation: none; } }
@@ -86,6 +87,12 @@ button:disabled { background: #555; cursor: default; }
   pointer-events: none; border: 0; padding: 0; z-index: 1; }
 .cb .cb-kbd { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 5; background: #2d6cdf; color: #fff;
   font-size: 15px; padding: 10px 16px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
+.cb-lock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 8px 12px; pointer-events: none; }
+.cb-lock[hidden] { display: none; }
+.cb-lock.on { background: #202124; pointer-events: auto; }
+.cb-lock span { flex: 1; min-width: 0; overflow: hidden; white-space: pre; color: #fff; font-size: 17px; }
+.cb-lock button { flex: none; pointer-events: auto; font-size: 15px; padding: 9px 14px; border-radius: 18px; background: #202124; color: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+.cb-lock.on button { background: #3a3d42; box-shadow: none; }
 .cb-sheet { position: absolute; inset: 0; z-index: 35; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
 .cb-sheet-card { background: #fff; color: #202124; width: 100%; max-width: 480px; max-height: 80%; overflow: auto; border-radius: 16px 16px 0 0;
   padding: 18px 16px 16px; display: flex; flex-direction: column; gap: 12px; }

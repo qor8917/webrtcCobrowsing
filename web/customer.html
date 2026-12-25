@@ -44,6 +44,7 @@ addEventListener('resize', () => { clearTimeout(settle); settle = setTimeout(() 
 const waiting = $('status').textContent;
 const sock = connect({ room, role: 'customer', onMessage: async m => {
   if (m.type === 'no-room') $('status').textContent = '아직 열리지 않았거나 끝난 상담이에요. 상담사가 열면 자동으로 들어가요.';
+  if (m.type === 'taken') $('status').textContent = '이미 다른 기기나 브라우저로 들어간 상담이에요. 처음 연 곳에서 이어서 하거나, 상담사에게 새 링크를 받아 주세요.';
   if (m.type === 'joined') $('status').textContent = waiting;
   // the server ignores a same-size device, so resending on every (re)join is harmless
   if (m.type === 'joined') { const d = device(); sendDevice(changed(d) ? d : lastDev); }

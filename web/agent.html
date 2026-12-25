@@ -83,7 +83,7 @@ const drawing = initDrawing({ layer: cb.layer, draw: cb.draw, send: channel.send
 setIcon($('draw'), 'draw', '화면에 그려서 설명');
 $('draw').onclick = drawing.toggle;
 $('drawing').onclick = () => drawing.set(false);
-const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'agent' });
+const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'agent', showToast: cb.showToast });
 handlers.push(m => {
   if (m.type === 'editables') input.setEditables(m.items);
   if (m.type === 'focus') input.onFocus(m);

@@ -97,3 +97,15 @@ test('a password of digits only asks for the number keys; any other for the usua
     assert.equal(pinOf(await fetch(base + '/login', { method: 'POST', body: 'password=no', redirect: 'manual' })), pin, 'after a wrong one too');
   }
 });
+
+test('the customer page gives a browser its own secret, and leaves one it has', async () => {
+  const auth = createAuth({ password: 'p', secret: 's' });
+  const visit = async cookie => { let set; assert.equal(await auth.gate({ method: 'GET', url: '/customer.html?room=x', headers: { cookie } }, { setHeader: (k, v) => { set = v; } }), false); return set; };
+  const set = await visit();
+  assert.match(set, /^guest=[0-9a-f-]{36}; .*HttpOnly; Secure; SameSite=Lax$/);
+  const mine = set.split(';')[0];
+  assert.equal(auth.guestOf(mine), mine.slice(6));
+  assert.equal((await visit('a=1; ' + mine)).split(';')[0], mine);
+  assert.notEqual((await visit()).split(';')[0], mine);
+  assert.notEqual(auth.guestOf(''), auth.guestOf(''), 'without one: nobody else');
+});

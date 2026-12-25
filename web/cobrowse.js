@@ -126,6 +126,7 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
     async onMessage(m) {
       switch (m.type) {
         case 'share-offer': return onOffer(m.jsep);
+        case 'share-size': return marks.setWidth(m.w);
         case 'share-stopped': return stop();
         case 'share-error': stop(); return showToast(ERRORS[m.reason] ?? '공유 오류');
         case 'mark': return marks.draw(m);

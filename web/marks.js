@@ -74,7 +74,9 @@ export function createMarks(layer) {
       m.timer = setTimeout(remove, 400, id);
     }, STAY_MS);
   }
-  return { draw, clear() { for (const id of [...marks.keys()]) remove(id); } };
+  // --u: one pixel of the shared page as this screen shows it (style.css), so a mark covers the same on both screens
+  const setWidth = w => layer.style.setProperty('--u', `calc(100cqw / ${w})`);
+  return { draw, setWidth, clear() { for (const id of [...marks.keys()]) remove(id); } };
 }
 
 // The agent's side: while it is on, the pointer draws instead of using the shared page. The wheel still scrolls it.

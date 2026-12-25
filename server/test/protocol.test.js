@@ -97,7 +97,7 @@ test('unknown types and garbage rejected', () => {
 });
 test('INPUT_TYPES: what may come over the data channel', () => {
   assert.deepEqual([...INPUT_TYPES].sort(),
-    ['key', 'mark', 'mouse', 'text', 'touch', 'wheel']);
+    ['key', 'mark', 'mouse', 'private', 'text', 'touch', 'wheel']);
 });
 
 test('mouse: a PC pointer as a real mouse (selects text), normalized point, 1-3 clicks', () => {
@@ -124,4 +124,11 @@ test('mark: only the agent draws on the shared screen, a few points at a time', 
   assert.equal(validateClient(m, 'customer'), false);
   for (const bad of [{ id: -1 }, { id: 1.5 }, { phase: 'x' }, { points: [[0, 2]] }, { points: [[0]] }, { points: [[0, 0, 0]] }, { points: ['a'] }, { points: null }, { points: Array(51).fill([0, 0]) }])
     assert.equal(validateClient({ ...m, ...bad }, 'agent'), false, JSON.stringify(bad));
+});
+
+test('private: only the customer closes or opens the field they are typing in', () => {
+  assert.equal(validateClient({ type: 'private', on: true }, 'customer'), true);
+  assert.equal(validateClient({ type: 'private', on: false }, 'customer'), true);
+  assert.equal(validateClient({ type: 'private', on: false }, 'agent'), false);
+  assert.equal(validateClient({ type: 'private', on: 1 }, 'customer'), false);
 });

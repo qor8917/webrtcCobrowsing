@@ -14,9 +14,15 @@ const CALL_BITRATE = STEPS[0].face * 1000;
 const NET_GAP_MS = 4000; // a page reports its line every second: silence means the line is stuck
 const ALONE = { w: 412, h: 780 }; // the shared screen until a customer has been there: a common phone
 const identity = ({ ua, platform, langs, tz, uaData }) => ({ ua, platform, langs, tz, uaData });
+// What is in a private field goes to nobody (the shared browser doesn't send it either). An agent alone may type in one
+// (a password), so it is not marked as closed to them.
+const withoutPrivate = (m, alone) => {
+  const field = f => { if (!f.private) return f; const { value, selStart, selEnd, ...rest } = f; return { ...rest, private: !alone }; };
+  return m.type === 'focus' ? field(m) : m.type === 'editables' ? { ...m, items: m.items.map(field) } : m;
+};
 let nextCallId = 1, nextFeed = 1;
 
-export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, shareTimeoutMs = 15000, maxShares = 3, openInput = openInputPort, now = Date.now }) {
+export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, keepMs = 30 * 60000, shareTimeoutMs = 15000, maxShares = 3, openInput = openInputPort, now = Date.now }) {
   const rooms = new Map();
   const usedPorts = new Set();
   let activeShares = 0;
@@ -48,11 +54,14 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     // only an agent opens a room: a finished one's link leads nowhere, and nobody can make up their own
     if (role === 'customer' && !rooms.has(id)) return send(conn, { type: 'no-room' });
     const room = getRoom(id);
+    // the link is for the first browser that opens it (auth.js guestOf): the agent knows it too, and would be the customer
+    if (role === 'customer' && (room.guest ??= conn.guest) !== conn.guest) return send(conn, { type: 'taken' });
     const old = room.conns[role];
     if (old && old !== conn) { old.replaced = true; old.close(); }
     const wasGrace = Boolean(room.grace[role]);
     clearTimeout(room.grace[role]);
     room.grace[role] = null;
+    clearTimeout(room.closing);
     conn.room = room;
     conn.role = role;
     room.conns[role] = conn;
@@ -71,17 +80,25 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     }
   }
 
-  async function leave(room, role) {
+  // dropped: the connection went away and did not come back, nobody pressed leave. A phone does that to a page in the
+  // background, such as the agent's while the link is being sent: the room stays, so the customer can come in and wait.
+  async function leave(room, role, { dropped = false } = {}) {
     room.grace[role] = null;
     dropNet(room, role);
     if (room.share) await stopShare(room, room.share);
     send(room.conns[other(role)], { type: 'peer-left' });
     const empty = !present(room, 'agent') && !present(room, 'customer');
-    if (empty) rooms.delete(room.id);
+    if (empty && dropped) room.closing = setTimeout(() => closeRoom(room), keepMs);
+    else if (empty) rooms.delete(room.id);
     else applyNet(room);
     await callOp(room, async () => { await dropInput(room, role); await dropFeed(room, role); });
+    if (empty && !dropped) await closeRoom(room);
+  }
+
+  async function closeRoom(room) {
+    if (rooms.get(room.id) === room) rooms.delete(room.id);
     const call = room.call;
-    if (empty && call?.created) await safe('destroy videoroom', async () => janus.message(await ctrl(), { request: 'destroy', room: call.id }));
+    if (call?.created) await safe('destroy videoroom', async () => janus.message(await ctrl(), { request: 'destroy', room: call.id }));
   }
 
   // ---- a weak line gets less picture (quality.js) ----
@@ -242,7 +259,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     if (!share?.ready) return;
     // a mouse passing over the screen is not input: a file picker goes to whoever clicked
     if (msg.phase !== 'move') room.lastInputFrom = role;
-    send(share.agentConn, { ...msg, from: role });
+    const alone = role === 'agent' && !present(room, 'customer');
+    send(share.agentConn, { ...msg, from: role, ...(alone && { alone }) });
   }
 
   async function startShare(room) {
@@ -279,9 +297,13 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     const share = room.share, was = share?.device, now = room.device;
     if (!share?.ready || !now || was === now) return;
     share.device = now;
+    if (was.w !== now.w) for (const role of ROLES) sendSize(room, role);
     const who = JSON.stringify(identity(was)) !== JSON.stringify(identity(now));
     if (who || was.w !== now.w || was.h !== now.h) send(share.agentConn, { type: 'resize', w: now.w, h: now.h, ...(who && identity(now)) });
   }
+
+  // how wide the shared page is in its own pixels: marks on it are sized in those (web/marks.js)
+  const sendSize = (room, role) => send(room.conns[role], { type: 'share-size', w: room.share.device.w });
 
   async function stopShare(room, share, errorReason) {
     if (share.stopped) return;
@@ -309,6 +331,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       const h = await janus.attach();
       share.handles[role] = h;
       const { jsep } = await janus.message(h, { request: 'watch', id: share.port });
+      sendSize(room, role);
       send(room.conns[role], { type: 'share-offer', jsep });
     } catch (e) {
       console.error('watch', e.message);
@@ -363,7 +386,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       if (!room || conn.replaced || room.conns[conn.role] !== conn) return;
       room.conns[conn.role] = null;
       clearTimeout(room.net[conn.role]?.timer);
-      room.grace[conn.role] = setTimeout(() => leave(room, conn.role), graceMs);
+      room.grace[conn.role] = setTimeout(() => leave(room, conn.role, { dropped: true }), graceMs);
     },
 
     // a container socket belongs to the pool until a share claims it
@@ -384,7 +407,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       } else if (msg.type === 'filechooser' || msg.type === 'clipboard') {
         send(room.conns[room.lastInputFrom ?? 'agent'], msg);
       } else {
-        for (const role of ROLES) send(room.conns[role], msg);
+        send(room.conns.customer, withoutPrivate(msg));
+        send(room.conns.agent, withoutPrivate(msg, !present(room, 'customer')));
       }
     },
 

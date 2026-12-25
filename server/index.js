@@ -43,7 +43,7 @@ const httpsServer = https.createServer({
   try { if (!await auth.gate(req, res)) statik(req, res); }
   catch (e) { console.error('request', e.message); res.destroy(); } // e.g. gone in the middle of a login
 })(serveStatic(WEB_DIR)));
-attachClientSockets(httpsServer, rooms, { isAgent: auth.isAgent });
+attachClientSockets(httpsServer, rooms, { isAgent: auth.isAgent, guestOf: auth.guestOf });
 
 httpsServer.listen(HTTPS_PORT, () => console.log(`https on ${HTTPS_PORT}`));
 

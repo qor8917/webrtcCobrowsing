@@ -133,7 +133,7 @@ test('a peer away (grace) when the other publishes subscribes when it comes back
   assert.equal(of(a2, 'call-offer').length, 1);
 });
 
-test('grace expiry drops that side\'s handles; the last one out destroys the VideoRoom', async () => {
+test('grace expiry drops that side\'s handles; the VideoRoom goes when nobody came back', async () => {
   await publishBoth();
   const room = requests(janus, 'create')[0][2].room;
   await rooms.onClientClose(c);
@@ -142,6 +142,8 @@ test('grace expiry drops that side\'s handles; the last one out destroys the Vid
   assert.equal(requests(janus, 'destroy').length, 0);
   await rooms.onClientClose(a);
   mock.timers.tick(30_000); await flush();
+  assert.equal(requests(janus, 'destroy').length, 0, 'still open for them');
+  mock.timers.tick(30 * 60_000); await flush();
   const [destroy] = requests(janus, 'destroy');
   assert.equal(destroy[2].room, room);
 });

@@ -6,7 +6,7 @@ import { normalizePoint, hitEditable, shouldApplyRemoteValue, shouldFollowSelect
 const KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const INPUT_MODE = { email: 'email', url: 'url', tel: 'tel', number: 'decimal', search: 'search' };
 
-export function initInput({ send, overlay, role }) {
+export function initInput({ send, overlay, role, showToast }) {
   const screen = overlay.parentElement;
   const rect = () => overlay.getBoundingClientRect();
   // address: typing goes to Chrome's own address bar, not to a field of the page
@@ -19,12 +19,41 @@ export function initInput({ send, overlay, role }) {
   const kbdBtn = Object.assign(document.createElement('button'), { type: 'button', className: 'cb-kbd hidden', textContent: '⌨ 키보드 열기' });
   screen.append(hidden, kbdBtn);
 
+  // The customer's lock, above the keyboard while they type in a field of the page: the agent then sees dots there.
+  // The picture is the same for both, so what they type is shown to them here.
+  let isPrivate = false, field = false, fid;
+  const typedHere = new Map(); // fid -> what they typed in a private field: the shared browser never says it back
+  const keep = () => { if (isPrivate && fid) typedHere.set(fid, hidden.value); };
+  const lock = Object.assign(document.createElement('div'), { className: 'cb-lock', hidden: true });
+  const lockBtn = Object.assign(document.createElement('button'), { type: 'button' });
+  const lockText = document.createElement('span');
+  lock.append(lockText, lockBtn);
+  if (role === 'customer') document.body.append(lock);
+  lock.addEventListener('pointerdown', e => e.preventDefault()); // the keyboard stays
+  lock.addEventListener('mousedown', e => e.preventDefault());
+  lockBtn.addEventListener('click', () => send({ type: 'private', on: !isPrivate })); // shown once the shared browser says so
+  function showLock() {
+    lock.hidden = !field || address || document.activeElement !== hidden;
+    lock.classList.toggle('on', isPrivate);
+    lockBtn.textContent = isPrivate ? '가림 풀기' : '🔒 비공개로 입력';
+    lockText.textContent = !isPrivate ? '' : !hidden.value ? '🔒 상담사에게 안 보여요' : hidden.type === 'password' ? '●'.repeat(hidden.value.length) : hidden.value;
+    lockText.scrollLeft = lockText.scrollWidth; // the end is what is being typed
+  }
+  const placeLock = () => { const v = window.visualViewport; if (v) lock.style.bottom = Math.max(0, innerHeight - v.height - v.offsetTop) + 'px'; };
+  window.visualViewport?.addEventListener('resize', placeLock);
+  window.visualViewport?.addEventListener('scroll', placeLock);
+  for (const ev of ['focus', 'blur', 'input']) hidden.addEventListener(ev, () => { if (ev === 'input') keep(); placeLock(); showLock(); });
+
   function openKeyboard(item) {
+    if (item.private && role === 'agent') return;
+    field = item.inputType !== 'address';
+    isPrivate = Boolean(item.private);
+    fid = item.fid;
     address = item.inputType === 'address';
     hidden.type = item.inputType === 'password' ? 'password' : 'text';
     hidden.inputMode = INPUT_MODE[item.inputType] ?? 'text';
     hidden.enterKeyHint = address ? 'go' : item.inputType === 'search' ? 'search' : 'enter';
-    hidden.value = item.value ?? '';
+    hidden.value = item.value ?? typedHere.get(fid) ?? '';
     if (item.x !== undefined) {
       Object.assign(hidden.style, { left: item.x * 100 + '%', top: item.y * 100 + '%', width: item.w * 100 + '%', height: item.h * 100 + '%' });
     }
@@ -32,6 +61,7 @@ export function initInput({ send, overlay, role }) {
     hidden.focus({ preventScroll: true });
     const end = hidden.value.length;
     try { hidden.setSelectionRange(end, end); } catch {}
+    showLock();
   }
 
   function leaveAddress() { address = false; hidden.blur(); }
@@ -113,6 +143,7 @@ export function initInput({ send, overlay, role }) {
     // inside the tap. An agent's mouse click opens it on the focus reply.
     // The address bar sends no focus reply.
     const hit = click && e.type === 'pointerup' && hitEditable(editables, click.x, click.y);
+    if (hit?.private && role === 'agent') showToast?.('고객이 가린 칸이에요');
     if (hit && (role === 'customer' || click.path === 'finger' || hit.inputType === 'address')) openKeyboard(hit);
     else if (click && address) leaveAddress();
   };
@@ -159,7 +190,13 @@ export function initInput({ send, overlay, role }) {
     setEditables(items) { editables = items; },
     onFocus(m) {
       if (address) { if (m.valueOnly) return; leaveAddress(); } // the page has the keyboard now
-      if (!m.editable) {
+      field = m.editable;
+      isPrivate = Boolean(m.private);
+      fid = m.fid;
+      if (m.valueOnly && document.activeElement === hidden) keep(); // just closed, with something in it
+      showLock();
+      const shut = isPrivate && role === 'agent';
+      if (!m.editable || shut) {
         lastFocus = null;
         kbdBtn.classList.add('hidden');
         if (document.activeElement === hidden) hidden.blur();

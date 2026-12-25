@@ -10,6 +10,19 @@ export const INJECT_SRC = `(() => {
   const kind = el => el.tagName === 'INPUT' ? el.type : el.tagName === 'TEXTAREA' ? 'textarea' : 'contenteditable';
   const valueOf = el => el.type === 'password' ? '' : String(el.isContentEditable ? el.textContent : el.value).slice(0, 1000);
 
+  // Private fields: drawn as dots by Chrome itself, so what is in them never gets into the picture. Passwords from the
+  // start, others when the customer asks (__cbPrivate); they stay so until the customer opens them.
+  const DOTS = '-webkit-text-security', closed = new Set(), opened = new WeakSet();
+  function close(el) {
+    closed.add(el);
+    if (el.style.getPropertyValue(DOTS) !== 'disc' || !el.style.getPropertyPriority(DOTS)) el.style.setProperty(DOTS, 'disc', 'important');
+  }
+  // what is in one is not reported to anybody, only a number the customer's page knows it by (fid)
+  const fids = new WeakMap();
+  const fid = el => { if (!fids.has(el)) fids.set(el, Math.random().toString(36).slice(2)); return fids.get(el); };
+  const content = el => (isClosed(el) ? { private: true, fid: fid(el) } : { private: false, value: valueOf(el) });
+  const isClosed = el => { if (el && el.type === 'password' && !opened.has(el)) close(el); return closed.has(el); };
+
   let last = '';
   function scan() {
     const W = innerWidth, H = innerHeight, items = [];
@@ -19,7 +32,7 @@ export const INJECT_SRC = `(() => {
       if (r.width < 1 || r.height < 1 || r.bottom <= 0 || r.right <= 0 || r.top >= H || r.left >= W) continue;
       if (getComputedStyle(el).visibility === 'hidden') continue;
       const x = Math.max(0, r.left), y = Math.max(0, r.top);
-      items.push({ x: x / W, y: y / H, w: (Math.min(W, r.right) - x) / W, h: (Math.min(H, r.bottom) - y) / H, inputType: kind(el), value: valueOf(el) });
+      items.push({ x: x / W, y: y / H, w: (Math.min(W, r.right) - x) / W, h: (Math.min(H, r.bottom) - y) / H, inputType: kind(el), ...content(el) });
       if (items.length >= 50) break;
     }
     // viewH: how much of the window the page takes, in screen px (tabs.js); innerHeight is in the page's own, zoomed, px
@@ -33,7 +46,12 @@ export const INJECT_SRC = `(() => {
   addEventListener('resize', schedule);
   addEventListener('input', schedule, true);
   addEventListener('load', schedule);
-  new MutationObserver(schedule).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  new MutationObserver(list => {
+    // before the next picture is drawn: a password now shown as text, a style the site took away
+    for (const r of list) if (r.attributeName === 'type' && r.oldValue === 'password' && !opened.has(r.target)) close(r.target);
+    closed.forEach(close);
+    schedule();
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true });
   schedule();
 
   // does the site have a phone layout? (tabs.js #metrics) Chrome's own pages, e.g. the new tab's, fit any width.
@@ -43,7 +61,7 @@ export const INJECT_SRC = `(() => {
   function focusMsg() {
     const el = document.activeElement;
     if (!isEditable(el)) return { type: 'focus', editable: false };
-    const m = { type: 'focus', editable: true, inputType: kind(el), value: valueOf(el) };
+    const m = { type: 'focus', editable: true, inputType: kind(el), ...content(el) };
     try { if (typeof el.selectionStart === 'number') { m.selStart = el.selectionStart; m.selEnd = el.selectionEnd; } } catch (e) {}
     return m;
   }
@@ -63,7 +81,14 @@ export const INJECT_SRC = `(() => {
   addEventListener('input', e => { if (e.target === document.activeElement) reportValue(); }, true);
   document.addEventListener('selectionchange', () => { if (isEditable(document.activeElement)) reportValue(); }, true);
   // Ctrl+C / Ctrl+X on the page: hand the text to the client that pressed it (this Chrome's clipboard is its own)
-  const onCopy = () => { const text = String(getSelection()).slice(0, 100000); if (text) emit({ type: 'clipboard', text }); };
+  // out of a private field nothing is copied, or dragged to where it can be read
+  const fromClosed = e => {
+    const at = getSelection();
+    return [e.target, document.activeElement].some(isClosed) || [...closed].some(el => el.isContentEditable && at.containsNode(el, true));
+  };
+  const keepIn = e => { if (!fromClosed(e)) return false; e.preventDefault(); e.stopImmediatePropagation(); return true; };
+  document.addEventListener('dragstart', keepIn, true);
+  const onCopy = e => { if (keepIn(e)) return; const text = String(getSelection()).slice(0, 100000); if (text) emit({ type: 'clipboard', text }); };
   document.addEventListener('copy', onCopy, true);
   document.addEventListener('cut', onCopy, true);
   // focusout fires before the next element is focused; report the settled state
@@ -93,6 +118,15 @@ export const INJECT_SRC = `(() => {
   }
 
   window.__cbRescan = () => { last = ''; scan(); emit(focusMsg()); };
+  window.__cbClosed = () => isClosed(document.activeElement);
+  window.__cbPrivate = on => {
+    const el = document.activeElement;
+    if (!isEditable(el)) return;
+    if (on) { opened.delete(el); close(el); }
+    else { closed.delete(el); opened.add(el); el.style.removeProperty(DOTS); }
+    scan();
+    emit({ ...focusMsg(), valueOnly: true });
+  };
   window.__cbSetValue = (value, s, e) => {
     const el = document.activeElement;
     if (!isEditable(el)) return false;

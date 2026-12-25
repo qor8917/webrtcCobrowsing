@@ -43,6 +43,8 @@ const RULES = {
   key: [ANY, m => isStr(m.key, 32) && m.key.length > 0 && optStr(m.code, 32) && optMods(m.mods)
     && (m.phase === undefined || m.phase === 'down' || m.phase === 'up')],
   text: [ANY, m => isStr(m.value, 10000) && isInt(m.selStart, 0, 10000) && isInt(m.selEnd, 0, 10000)],
+  // the field the customer is typing in: dots for the agent, or readable again (browser/inject.js)
+  private: [['customer'], m => typeof m.on === 'boolean'],
   // the agent points something out to the customer (web/marks.js)
   mark: [['agent'], m => isInt(m.id, 0, 1e9) && ['start', 'move', 'end'].includes(m.phase) && Array.isArray(m.points) && m.points.length <= 50
     && m.points.every(p => Array.isArray(p) && p.length === 2 && p.every(isUnit))],
@@ -57,7 +59,7 @@ const RULES = {
 };
 
 // what comes over the data channel, and nothing else does (files are too big for it: they stay on the websocket)
-export const INPUT_TYPES = new Set(['touch', 'wheel', 'mouse', 'key', 'text', 'mark']);
+export const INPUT_TYPES = new Set(['touch', 'wheel', 'mouse', 'key', 'text', 'private', 'mark']);
 
 export function validateClient(msg, role) {
   if (!isObj(msg) || !Object.hasOwn(RULES, msg.type)) return false;

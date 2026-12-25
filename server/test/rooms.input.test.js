@@ -146,3 +146,34 @@ test("the agent's marks go to the customer's page, never to the shared browser, 
   await rooms.onAgentMessage(box.conn, { type: 'filechooser', id: 'f' });
   assert.equal(c.sent.at(-1).type, 'filechooser');
 });
+
+test('what is in a private field never leaves the server, not even to whoever is in as the customer', async () => {
+  await share();
+  const secret = { inputType: 'text', value: '1234', private: true };
+  await rooms.onAgentMessage(box.conn, { type: 'focus', editable: true, ...secret, selStart: 4, selEnd: 4 });
+  assert.deepEqual(a.sent.at(-1), { type: 'focus', editable: true, inputType: 'text', private: true });
+  assert.deepEqual(c.sent.at(-1), a.sent.at(-1));
+  await rooms.onAgentMessage(box.conn, { type: 'editables', items: [secret, { inputType: 'text', value: 'open', private: false }] });
+  assert.deepEqual(a.sent.at(-1).items, [{ inputType: 'text', private: true }, { inputType: 'text', value: 'open', private: false }]);
+  assert.deepEqual(c.sent.at(-1), a.sent.at(-1));
+});
+
+test('the shared browser is told when the agent has no customer to ask', async () => {
+  const pa = await publish(a);
+  await share();
+  say(pa, KEY);
+  assert.deepEqual(box.conn.sent.at(-1), { ...KEY, from: 'agent' });
+  await rooms.onClientMessage(c, { type: 'leave' });
+  await share();
+  say(pa, KEY);
+  assert.deepEqual(box.conn.sent.at(-1), { ...KEY, from: 'agent', alone: true });
+});
+
+test('an agent alone may use a private field (a password), but still not read it', async () => {
+  await rooms.onClientMessage(c, { type: 'leave' });
+  await share();
+  await rooms.onAgentMessage(box.conn, { type: 'focus', editable: true, inputType: 'password', value: 'x', private: true });
+  assert.deepEqual(a.sent.at(-1), { type: 'focus', editable: true, inputType: 'password', private: false });
+  await rooms.onAgentMessage(box.conn, { type: 'editables', items: [{ inputType: 'text', value: '1234', private: true }] });
+  assert.deepEqual(a.sent.at(-1).items, [{ inputType: 'text', private: false }]);
+});

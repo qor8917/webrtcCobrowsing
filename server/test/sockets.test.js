@@ -14,7 +14,7 @@ const rooms = {
 // separate HTTP servers, as in index.js (HTTPS for clients, internal HTTP for agents)
 before(async () => {
   for (const [path, attach] of [['/ws', attachClientSockets], ['/agent', attachAgentSockets]]) {
-    const s = http.createServer(); attach(s, rooms, { isAgent: cookie => cookie === 'in=1' });
+    const s = http.createServer(); attach(s, rooms, { isAgent: cookie => cookie === 'in=1', guestOf: cookie => cookie ?? 'none' });
     await new Promise(r => s.listen(0, '127.0.0.1', r));
     servers.push(s); base[path] = `ws://127.0.0.1:${s.address().port}`;
   }
@@ -74,7 +74,7 @@ const rooms = { async onClientMessage(c, m) { if (m.type === 'join') c.send(JSON
   async onClientClose() {}, async onAgentMessage() {}, async onAgentClose() {} };
 const ports = [];
 for (const attach of [attachClientSockets, attachAgentSockets]) {
-  const s = http.createServer(); attach(s, rooms, { isAgent: () => true });
+  const s = http.createServer(); attach(s, rooms, { isAgent: () => true, guestOf: () => 'g' });
   await new Promise(r => s.listen(0, '127.0.0.1', r)); ports.push(s.address().port);
 }
 console.log(JSON.stringify(ports));`;

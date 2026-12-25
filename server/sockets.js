@@ -6,14 +6,14 @@ const MAX_PAYLOAD = 12 * 1024 * 1024;
 
 const typeOf = raw => { try { return JSON.stringify(JSON.parse(raw).type)?.slice(0, 40); } catch { return 'not JSON'; } };
 
-// isAgent(cookie header): the pages ask for the login too, but anyone can open a socket without them
-export function attachClientSockets(server, rooms, { isAgent }) {
+// isAgent, guestOf(cookie header): the pages ask for the login too, but anyone can open a socket without them
+export function attachClientSockets(server, rooms, { isAgent, guestOf }) {
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: MAX_PAYLOAD });
   wss.on('connection', (ws, req) => {
     // 4000 tells the client it was replaced by a newer tab and must not auto-reconnect
     // without an error listener an oversized/bad frame is an uncaught exception that kills the server
     ws.on('error', e => console.error('client ws', e.message));
-    const conn = { send: s => ws.send(s), close: () => ws.close(4000, 'replaced'), isAgent: isAgent(req.headers.cookie) };
+    const conn = { send: s => ws.send(s), close: () => ws.close(4000, 'replaced'), isAgent: isAgent(req.headers.cookie), guest: guestOf(req.headers.cookie) };
     // handlers are async (Janus round-trips); keep each socket's messages in arrival order
     let chain = Promise.resolve();
     ws.on('message', raw => { chain = chain.then(() => onMessage(raw)); });

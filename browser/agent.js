@@ -72,7 +72,7 @@ const shareRoutes = {
   },
   resync: () => tabs.resync(),
   bitrate: m => screen.bitrate(m.kbps), // a viewer's line got weaker or better
-  touch: input, wheel: input, mouse: input, key: input, text: input,
+  touch: input, wheel: input, mouse: input, key: input, text: input, private: input,
   'file-reply': m => natives.fileReply(m),
   'geo-reply': m => natives.geoReply(m),
 };

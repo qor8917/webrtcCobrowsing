@@ -12,7 +12,7 @@ test('editables reported normalized; password value hidden', async () => {
   const ev = await waitFor(() => { const m = t.last('editables'); return m?.items.length >= 6 && m; });
   const types = ev.items.map(i => i.inputType).sort();
   assert.deepEqual(types, ['address', 'contenteditable', 'password', 'search', 'text', 'textarea']);
-  assert.equal(ev.items.find(i => i.inputType === 'password').value, '');
+  assert.equal(ev.items.find(i => i.inputType === 'password').value, undefined);
   for (const i of ev.items) assert.ok(i.x >= 0 && i.y >= 0 && i.x + i.w <= 1.0001 && i.y + i.h <= 1.0001, JSON.stringify(i));
   const name = ev.items.find(i => i.inputType === 'text');
   const c = await t.centerOf('#name');
@@ -50,7 +50,7 @@ test('a remote edit to the focused field is reported as focus with the new value
 test('focus on password never carries the value', async () => {
   await t.tap('#pw');
   const f = await waitFor(() => { const m = t.last('focus'); return m?.inputType === 'password' && m; });
-  assert.equal(f.value, '');
+  assert.equal(f.value, undefined);
 });
 
 test('text works in contenteditable', async () => {

@@ -180,6 +180,17 @@ test('health-ok from a claimed container is not broadcast to clients', async () 
   assert.equal(a.sent.length, before);
 });
 
+// marks are drawn in the shared page's own pixels (web/marks.js): both pages have to know how wide it is
+test('both are told the width of the shared page, with the video and again when the phone is turned', async () => {
+  await startReady();
+  const sizes = x => x.sent.filter(m => m.type === 'share-size').map(m => m.w);
+  const w = sizes(c)[0];
+  assert.ok(w > 0);
+  assert.deepEqual(sizes(a), [w]);
+  await rooms.onClientMessage(c, { type: 'device', w: w + 300, h: 390, dpr: 2, ua: 'x' });
+  assert.deepEqual([sizes(a), sizes(c)], [[w, w + 300], [w, w + 300]]);
+});
+
 test('ready -> watch for both clients and share-offer to each', async () => {
   await startReady();
   assert.deepEqual(a.sent.at(-1), { type: 'share-offer', jsep: { type: 'offer', sdp: 'o' } });
