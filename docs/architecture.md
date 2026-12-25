@@ -184,7 +184,8 @@ sequenceDiagram
 | 마우스·터치·휠 | 컴포지터에 **진짜 입력**으로 넣음. 페이지뿐 아니라 탭, 메뉴, 알림 창, 목록도 눌려요. 왼쪽 버튼 드래그 = 글자 선택. 상담사의 터치스크린·펜은 손가락으로 전달 | [web/lib.js](../web/lib.js) `pointerPath`, [browser/input.js](../browser/input.js) | CDP 입력은 페이지 안에만 들어가서 크롬이 띄운 창이 안 눌렸어요 |
 | 마우스 이동 | 버튼을 안 눌러도 30ms 간격으로 전달 | [web/input.js](../web/input.js) | 크롬의 자동완성 목록은 마우스가 목록 위로 움직인 것을 봐야 클릭을 받아요 |
 | 키보드 | 페이지에 포커스가 있으면 CDP로, 크롬 UI(주소창, 알림 창)에 있으면 진짜 키로. 크롬 UI에 넣는 글자는 클립보드에 복사한 뒤 전체 선택 → 붙여넣기 | [browser/input.js](../browser/input.js), [browser/tabs.js](../browser/tabs.js) `focused`, `copy` | 완성된 한글은 키 신호로 보낼 수 없어요. 페이지에 CDP로 보낸 키는 크롬 단축키를 실행하지 않아요. F11·F12는 보내지 않아요 |
-| 터치 전달 | 받은 즉시, 받은 그대로 크롬에 넣음. 기다리거나 고르게 다듬지 않음. 통신이 끊겼다가 터치가 몰려 오면 크롬이 빠르게 튕긴 것으로 읽어 페이지가 더 멀리 갈 수 있음 | [browser/input.js](../browser/input.js) `handleInput` |
+| 터치 전달 | 받은 즉시, 받은 그대로 크롬에 넣음. 기다리거나 고르게 다듬지 않음 | [browser/input.js](../browser/input.js) `handleInput` |
+| 손을 떼는 순간 | 터치 도착이 12ms 넘게 들쭉날쭉했으면, 실제 손가락 속도로 0.1초 더 움직인 뒤 뗌 | [browser/lift.js](../browser/lift.js) `liftSpeed`, `GLIDE_MS` | 크롬은 터치가 도착한 간격으로 속도를 계산해서, 몰려 온 터치를 빠르게 튕긴 것으로 읽음 (손가락 264px에 페이지 2,070px → 579px). 리눅스 크롬은 컴포지터가 적은 터치 시각을 쓰지 않음 |
 | 키보드 열기 | 고객이 입력칸이나 크롬 주소창을 탭할 때만 (아이폰은 탭 안에서만 키보드를 열 수 있어요) | [web/input.js](../web/input.js) | |
 | 키보드 닫기 | 새 페이지가 열리면 공유 브라우저가 "포커스 없음"을 보냄. 고객이 키보드를 내리면(화면 높이가 120px 넘게 늘어나면) 숨은 입력칸 포커스 해제 | [browser/inject.js](../browser/inject.js), [web/lib.js](../web/lib.js) `keyboardClosed` | 엔터 후 키보드가 안 내려가던 문제, 스크롤 때 다시 올라오던 문제 |
 | 키·단축키 | 입력칸 밖에서는 모든 키를 누름/뗌 그대로, Ctrl·Shift·Alt·Meta 상태와 함께 전달 (마우스·휠도 같은 상태 전달). 입력칸 안에서는 숨은 입력칸이 처리하고 선택 범위를 양쪽이 맞춤. 공유 페이지에서 Ctrl+C·X로 복사한 글자는 누른 사람의 클립보드로 | [web/input.js](../web/input.js), [browser/input.js](../browser/input.js), [browser/inject.js](../browser/inject.js) | 원격 화면에서 마우스로 고른 범위가 백스페이스로 안 지워지던 문제 |

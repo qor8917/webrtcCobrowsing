@@ -4,6 +4,7 @@
 // while Chrome's own UI has it (address bar, an alert), as real keys, and text by paste: no key map types Hangul.
 // KEY_DEFS: KeyboardEvent.code/key -> Windows virtual key code (the same table Puppeteer's keyboard uses)
 import { _keyDefinitions as KEY_DEFS } from 'puppeteer-core/internal/common/USKeyboardLayout.js';
+import { GLIDE_MS, liftSpeed } from './lift.js';
 const NO_TEXT = 1 | 2 | 4; // Alt, Ctrl, Meta held: a shortcut (Ctrl+A selects all), not typing
 
 // KeyboardEvent.code -> evdev key code. Left out on purpose: F11/F12 (hide the bars, developer tools), lone modifiers.
@@ -32,6 +33,30 @@ function touchOps({ phase, points }) {
   }
   fingers = now;
   return ops;
+}
+
+let moves = [], glide = null; // the drag so far (one finger); glide: a finger about to lift (lift.js)
+function touch(screen, msg) {
+  glide?.finish();
+  const at = performance.now(), { phase, points: [p], t = at } = msg;
+  const alone = msg.points.length === 1 && fingers.size <= 1;
+  if (phase === 'end' && !p && fingers.size === 1) {
+    const v = liftSpeed(moves, { t, at }), from = moves.at(-1), id = [...fingers][0];
+    moves = [];
+    if (v) {
+      const timer = setInterval(() => {
+        const ms = performance.now() - at, on = (a, speed) => Math.min(1, Math.max(0, a + speed * ms));
+        if (ms >= GLIDE_MS) return glide.finish();
+        if (v.x || v.y) screen.touch([['move', id, on(from.x, v.x), on(from.y, v.y)]]);
+      }, 16);
+      glide = { finish() { clearInterval(timer); glide = null; screen.touch(touchOps(msg)); } };
+      return;
+    }
+  }
+  if (phase === 'start') moves = [];
+  if (!alone) moves = []; // two fingers: a pinch, which has no speed to keep
+  else moves = [...moves.slice(-30), { t, at, x: p.x, y: p.y }];
+  screen.touch(touchOps(msg));
 }
 
 let heldMods = [];
@@ -79,9 +104,9 @@ const inOrder = fn => { const p = chain.then(fn); chain = p.catch(() => {}); ret
 
 export async function handleInput(tabs, screen, msg) {
   if (msg.type === 'touch') {
-    // as it comes: no waiting, no smoothing (a burst from a bad network can look like a fast swipe to Chrome)
+    // as it comes: no waiting, no smoothing; only the lift may need help (lift.js)
     if (msg.phase === 'start') typed = '';
-    return screen.touch(touchOps(msg));
+    return touch(screen, msg);
   }
   const x = msg.x * tabs.width, y = msg.y * tabs.height;
   if (msg.type === 'mouse') return inOrder(() => { if (msg.phase === 'down') typed = ''; mouse(screen, msg, x, y); });

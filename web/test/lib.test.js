@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deviceInfo, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, keyboardAction, isRoomId, keyboardClosed, pointerPath, keyMods, ownsKeys, touchId, uaMeta, keepInside } from '../lib.js';
+import { deviceInfo, normalizePoint, hitEditable, shouldResendDevice, shouldApplyRemoteValue, shouldFollowSelection, keyboardAction, isRoomId, keyboardClosed, pointerPath, keyMods, ownsKeys, touchId, uaMeta, keepInside } from '../lib.js';
 
 test('deviceInfo carries the screen size and the browser identity', () => {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -46,6 +46,17 @@ test('remote value applies only when the local user is idle and not composing', 
   assert.equal(shouldApplyRemoteValue({ ...base, remote: 'a' }), false);
   assert.equal(shouldApplyRemoteValue({ ...base, inputType: 'password' }), false);
   assert.equal(shouldApplyRemoteValue({ ...base, remote: undefined }), false);
+});
+
+test('the cursor follows the shared page only once Chrome has placed it, and never while typing here', () => {
+  const base = { valueOnly: true, selStart: 2, selEnd: 2, localStart: 5, localEnd: 5, composing: false, lastLocalInput: 0, now: 10000 };
+  assert.equal(shouldFollowSelection(base), true);
+  // the focus event itself comes before Chrome puts the cursor where the tap was: it always says 0
+  assert.equal(shouldFollowSelection({ ...base, valueOnly: undefined, selStart: 0, selEnd: 0 }), false);
+  assert.equal(shouldFollowSelection({ ...base, selStart: 5, selEnd: 5 }), false); // already there
+  assert.equal(shouldFollowSelection({ ...base, selStart: undefined, selEnd: undefined }), false); // e.g. an email field has none
+  assert.equal(shouldFollowSelection({ ...base, composing: true }), false);
+  assert.equal(shouldFollowSelection({ ...base, lastLocalInput: 9800 }), false);
 });
 
 test('a value-only update never grabs focus; a real focus opens (agent) or offers (customer) the keyboard', () => {

@@ -57,13 +57,13 @@ test("text for Chrome's own UI is pasted over what is there; a selection-only ch
   assert.deepEqual(got, [['copy', '안녕'], ['keys', [...all, ...D(29, 47), ...U(47, 29)]], ['keys', [...all, ...D(14), ...U(14)]]]);
 });
 
-test('every touch goes in as it comes: at once, where the finger was, nothing added or left out', () => {
+test('while the finger is down every touch goes in as it comes: at once, where it was, nothing added or left out', () => {
   const { got, input } = fake();
   const ys = [0.8, 0.79, 0.7, 0.71, 0.4];
   // sent 100ms apart, arriving all together: still no waiting (nothing here is awaited)
   ys.forEach((y, i) => input({ type: 'touch', from: 'customer', phase: i ? 'move' : 'start', t: 1000 + i * 100, points: [{ id: 0, x: 0.5, y }] }));
-  input({ type: 'touch', from: 'customer', phase: 'end', t: 1500, points: [] });
-  assert.deepEqual(got.flatMap(g => g[1]), [['down', 0, 0.5, 0.8], ...ys.slice(1).map(y => ['move', 0, 0.5, y]), ['up', 0]]);
+  assert.deepEqual(got.flatMap(g => g[1]), [['down', 0, 0.5, 0.8], ...ys.slice(1).map(y => ['move', 0, 0.5, y])]);
+  input({ type: 'touch', from: 'customer', phase: 'cancel', t: 1500, points: [] }); // the lift: lift.test.js
 });
 
 test('a second finger comes in and the first one lifts, in order', async () => {

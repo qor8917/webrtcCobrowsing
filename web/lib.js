@@ -44,6 +44,12 @@ export function shouldApplyRemoteValue({ composing, lastLocalInput, now, remote,
   return !composing && remote !== undefined && inputType !== 'password' && remote !== local && now - lastLocalInput >= 500;
 }
 
+// Follow a cursor or selection made on the shared page (a tap in the text, a mouse drag), so Backspace/typing acts there.
+// Only from value-only updates: the focus event itself comes before Chrome has placed the cursor and says 0.
+export function shouldFollowSelection({ valueOnly, selStart, selEnd, localStart, localEnd, composing, lastLocalInput, now }) {
+  return !!valueOnly && selStart !== undefined && !composing && now - lastLocalInput >= 500 && (localStart !== selStart || localEnd !== selEnd);
+}
+
 // What a focus message does to the local keyboard. A desktop can focus programmatically; a phone needs a tap.
 export function keyboardAction({ role, hiddenFocused, valueOnly }) {
   if (hiddenFocused) return 'sync';

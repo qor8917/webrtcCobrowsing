@@ -1,7 +1,7 @@
 // Captures input on the overlay above the shared-browser video and sends it as normalized coordinates.
 // Typing goes through a hidden local <input>: the phone's own keyboard and IME (Korean) work on it,
 // and its whole value is mirrored to the focused remote field.
-import { normalizePoint, hitEditable, shouldApplyRemoteValue, keyboardAction, keyboardClosed, pointerPath, keyMods, ownsKeys, touchId } from './lib.js';
+import { normalizePoint, hitEditable, shouldApplyRemoteValue, shouldFollowSelection, keyboardAction, keyboardClosed, pointerPath, keyMods, ownsKeys, touchId } from './lib.js';
 
 const KEYS = new Set(['Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
 const INPUT_MODE = { email: 'email', url: 'url', tel: 'tel', number: 'decimal', search: 'search' };
@@ -171,9 +171,10 @@ export function initInput({ send, overlay, role }) {
       else if (action === 'button') kbdBtn.classList.remove('hidden');
       else if (action === 'sync') {
         if (shouldApplyRemoteValue({ composing, lastLocalInput, now: Date.now(), remote: m.value, local: hidden.value, inputType: m.inputType })) hidden.value = m.value;
-        // follow a selection made on the shared page (mouse drag), so Backspace/typing replaces it; skip while typing here
-        const followSel = m.selStart !== undefined && !composing && Date.now() - lastLocalInput >= 500
-          && (hidden.selectionStart !== m.selStart || hidden.selectionEnd !== m.selEnd);
+        const followSel = shouldFollowSelection({
+          valueOnly: m.valueOnly, selStart: m.selStart, selEnd: m.selEnd,
+          localStart: hidden.selectionStart, localEnd: hidden.selectionEnd, composing, lastLocalInput, now: Date.now(),
+        });
         if (followSel) try { hidden.setSelectionRange(m.selStart, m.selEnd); } catch {}
       }
     },
