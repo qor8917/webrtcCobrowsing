@@ -1,6 +1,7 @@
 // Shared-browser viewer: Janus stream (its own RTCPeerConnection, never the call's). Tabs, address bar, alerts and
 // lists are Chrome's own, in the video.
 import { playRemote, askTapToUnmute } from './call.js';
+import { createMarks } from './marks.js';
 
 const h = (tag, props = {}, ...kids) => {
   const el = Object.assign(document.createElement(tag), props);
@@ -12,7 +13,10 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
   let pc = null;
 
   const video = h('video', { autoplay: true, playsInline: true }); // not muted: the shared Chrome's sound plays here
-  const overlay = h('div', { className: 'cb-overlay' });
+  // in the overlay: what the layer does not take for itself (the wheel) goes on to the shared page
+  const layer = h('div', { className: 'cb-marks' });
+  const marks = createMarks(layer);
+  const overlay = h('div', { className: 'cb-overlay' }, layer);
   const screen = h('div', { className: 'cb-screen' }, video, overlay);
   const toast = h('div', { className: 'cb-toast hidden' });
   const sheet = h('div', { className: 'cb-sheet hidden' });
@@ -86,6 +90,7 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
 
   function stop() {
     closeSheet();
+    marks.clear();
     geoAllowed.clear(); // a new share is a new browser: ask again
     pc?.close();
     pc = null;
@@ -116,13 +121,14 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
   const ERRORS = { busy: '지금은 공유를 시작할 수 없어요 (동시 공유 한도)', timeout: '공유 브라우저가 시작되지 않았어요', failed: '공유 중 오류가 났어요' };
 
   return {
-    video, overlay, box, showToast,
+    video, overlay, box, showToast, layer, draw: marks.draw,
     get pc() { return pc; },
     async onMessage(m) {
       switch (m.type) {
         case 'share-offer': return onOffer(m.jsep);
         case 'share-stopped': return stop();
         case 'share-error': stop(); return showToast(ERRORS[m.reason] ?? '공유 오류');
+        case 'mark': return marks.draw(m);
         case 'notice': return showToast(m.text);
         case 'clipboard': return navigator.clipboard?.writeText(m.text).catch(() => {});
         case 'filechooser': return showFileChooser(m);

@@ -233,6 +233,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     const { n, ...rest } = msg;
     if (n > input.next) console.error(`input: ${n - input.next} lost from ${role}`);
     input.next = n + 1;
+    if (rest.type === 'mark') { if (room.share?.ready) send(room.conns[other(role)], rest); return; } // for the other person, not the page
     toBrowser(room, role, rest);
   }
 

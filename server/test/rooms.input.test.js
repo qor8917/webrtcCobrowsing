@@ -126,3 +126,23 @@ test('a channel that could not be set up leaves nothing open', async () => {
   assert.ok(p.closed);
   assert.equal(c.sent.some(m => m.type === 'input-answer'), false);
 });
+
+test("the agent's marks go to the customer's page, never to the shared browser, and only during a share", async () => {
+  const mark = { type: 'mark', id: 0, phase: 'start', points: [[.5, .5]] };
+  const pa = await publish(a), pc = await publish(c);
+  const marks = conn => conn.sent.filter(m => m.type === 'mark');
+  say(pa, mark);
+  assert.equal(marks(c).length, 0);
+  await share();
+  say(pa, mark);
+  assert.deepEqual(marks(c), [mark]);
+  n = 0;
+  say(pc, mark);
+  assert.equal(marks(a).length, 0);
+  assert.equal(marks(box.conn).length, 0);
+  // drawing is not using the page: a file picker still goes to whoever clicked last
+  n = 0; say(pc, { type: 'touch', phase: 'start', points: [{ x: .1, y: .1, id: 0 }] });
+  say(pa, mark);
+  await rooms.onAgentMessage(box.conn, { type: 'filechooser', id: 'f' });
+  assert.equal(c.sent.at(-1).type, 'filechooser');
+});

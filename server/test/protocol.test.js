@@ -97,7 +97,7 @@ test('unknown types and garbage rejected', () => {
 });
 test('INPUT_TYPES: what may come over the data channel', () => {
   assert.deepEqual([...INPUT_TYPES].sort(),
-    ['key', 'mouse', 'text', 'touch', 'wheel']);
+    ['key', 'mark', 'mouse', 'text', 'touch', 'wheel']);
 });
 
 test('mouse: a PC pointer as a real mouse (selects text), normalized point, 1-3 clicks', () => {
@@ -115,4 +115,13 @@ test('net: how a line does, in percent and milliseconds, or that nobody measures
     for (const m of [{}, { loss: -1 }, { loss: 101 }, { loss: '5' }, { loss: NaN }, { loss: 1, delay: -1 }, { loss: 1, delay: 1e9 }, { off: 1 }]) assert.equal(validateClient({ type: 'net', ...m }, role), false, JSON.stringify(m));
   }
   assert.equal(validateClient({ type: 'net', loss: 0 }, null), false);
+});
+
+test('mark: only the agent draws on the shared screen, a few points at a time', () => {
+  const m = { type: 'mark', id: 3, phase: 'move', points: [[0, 1], [.5, .25]] };
+  assert.equal(validateClient(m, 'agent'), true);
+  assert.equal(validateClient({ ...m, phase: 'end', points: [] }, 'agent'), true);
+  assert.equal(validateClient(m, 'customer'), false);
+  for (const bad of [{ id: -1 }, { id: 1.5 }, { phase: 'x' }, { points: [[0, 2]] }, { points: [[0]] }, { points: [[0, 0, 0]] }, { points: ['a'] }, { points: null }, { points: Array(51).fill([0, 0]) }])
+    assert.equal(validateClient({ ...m, ...bad }, 'agent'), false, JSON.stringify(bad));
 });

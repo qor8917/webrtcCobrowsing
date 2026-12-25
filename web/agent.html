@@ -14,8 +14,10 @@
   <button id="leave" type="button" class="round leave"><span class="icon"></span></button>
   <button id="mic" type="button" class="round" disabled><span class="icon"></span></button>
   <button id="cam" type="button" class="round" disabled><span class="icon"></span></button>
+  <button id="draw" type="button" class="round" aria-pressed="false"><span class="icon"></span></button>
   <button id="settings" type="button" class="round" aria-expanded="false" aria-controls="panel"><span class="icon"></span></button>
 </nav>
+<button id="drawing" type="button" hidden>설명 중이에요. 클릭하거나 드래그하면 고객에게 보여요 <b>끝내기</b></button>
 <script type="module">
 import { connect, startCall } from './call.js';
 import { initCobrowse } from './cobrowse.js';
@@ -23,6 +25,7 @@ import { initInput } from './input.js';
 import { createInputChannel } from './input-channel.js';
 import { initControls, initSmall, endCall, setIcon, initNet } from './ui.js';
 import { startNet } from './net.js';
+import { initDrawing } from './marks.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!room) location.href = './';
 const link = `${location.origin}/customer.html?room=${room}`;
@@ -65,6 +68,7 @@ const cb = initCobrowse({ send: sock.send, role: 'agent', root: $('stage'), onSh
   sharing = on; starting = false;
   $('stage').classList.toggle('hidden', !on);
   small.setSharing(on);
+  if (!on) drawing.set(false);
   updateShare();
 } });
 handlers.push(cb.onMessage);
@@ -72,6 +76,13 @@ handlers.push(initNet());
 startNet({ send: sock.sendNow, pcs: () => [cb.pc, call?.sub] });
 const channel = createInputChannel({ send: sock.send });
 handlers.push(channel.onMessage);
+const drawing = initDrawing({ layer: cb.layer, draw: cb.draw, send: channel.send, onChange: on => {
+  $('draw').setAttribute('aria-pressed', on);
+  $('drawing').hidden = !on;
+} });
+setIcon($('draw'), 'draw', '화면에 그려서 설명');
+$('draw').onclick = drawing.toggle;
+$('drawing').onclick = () => drawing.set(false);
 const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'agent' });
 handlers.push(m => {
   if (m.type === 'editables') input.setEditables(m.items);
