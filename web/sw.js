@@ -2,7 +2,7 @@
 addEventListener('install', () => skipWaiting());
 addEventListener('activate', e => e.waitUntil(clients.claim()));
 
-const RING = { tag: 'call', renotify: true, requireInteraction: true, icon: '/icon-192.png', vibrate: [900, 400, 900, 400, 900],
+const RING = { tag: 'call', renotify: true, requireInteraction: true, icon: '/icon-192.png?v=2', vibrate: [900, 400, 900, 400, 900],
   actions: [{ action: 'accept', title: '받기' }, { action: 'decline', title: '거절' }] };
 
 addEventListener('push', e => e.waitUntil((async () => {
@@ -13,7 +13,7 @@ addEventListener('push', e => e.waitUntil((async () => {
   if (m.type === 'ring') return pages.length ? undefined : registration.showNotification(`📞 ${m.name} 전화`, { ...RING, body: '받으려면 누르세요', data: m });
   for (const n of await registration.getNotifications({ tag: 'call' })) if (n.data?.call === m.call) n.close();
   if (!pages.length) return registration.showNotification(m.reason === 'missed' ? `부재중 전화: ${m.name}` : '전화가 끝났어요',
-    { tag: 'ended', icon: '/icon-192.png', silent: true, body: m.reason === 'missed' ? '' : '다른 기기에서 받았거나 거절했어요', data: { as: m.as } });
+    { tag: 'ended', icon: '/icon-192.png?v=2', silent: true, body: m.reason === 'missed' ? '' : '다른 기기에서 받았거나 거절했어요', data: { as: m.as } });
 })()));
 
 addEventListener('notificationclick', e => {

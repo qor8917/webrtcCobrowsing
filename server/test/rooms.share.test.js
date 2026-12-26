@@ -321,6 +321,6 @@ test('leave ends the share for both', async () => {
   await startReady();
   await rooms.onClientMessage(c, { type: 'leave' });
   assert.ok(a.sent.some(m => m.type === 'share-stopped'));
-  assert.deepEqual(a.sent.at(-1), { type: 'peer-left' });
+  assert.deepEqual(a.sent.at(-1), { type: 'ended' });
   assert.deepEqual(docker.removed, ['c1']);
 });

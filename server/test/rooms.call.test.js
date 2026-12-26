@@ -58,7 +58,7 @@ test('call-publish: one VideoRoom per room, a publisher handle, and the answer b
   await rooms.onClientMessage(a, { type: 'call-publish', jsep: OFFER });
   const [create] = requests(janus, 'create');
   assert.equal(janus.plugins[create[1]], 'janus.plugin.videoroom');
-  assert.equal(create[2].publishers, 4);
+  assert.equal(create[2].publishers, 6); // each side: camera, input, the phone's screen
   assert.equal(create[2].bitrate, 1_000_000);
   const [join] = janus.calls.filter(x => x[2]?.ptype === 'publisher');
   assert.equal(join[2].room, create[2].room);
@@ -166,4 +166,43 @@ test('an answer says which offer it is for', async () => {
   await rooms.onClientMessage(a, { type: 'call-publish', n: 7, jsep: OFFER });
   await rooms.onClientMessage(a, { type: 'input-publish', n: 3, jsep: OFFER });
   assert.deepEqual(of(a, 'call-pub-answer').map(m => m.n), [7]);
+});
+
+// the app sends the phone's screen on a connection of its own; the voice stays on the call's
+const PUB = { type: 'offer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:1\r\n' };
+const feedOf = handle => janus.calls.find(x => x[0] === 'message' && x[1] === handle && x[2].ptype === 'publisher')[2].id;
+const watched = () => janus.calls.filter(x => x[2]?.ptype === 'subscriber').at(-1)[2].streams;
+const screenUp = async conn => {
+  await rooms.onClientMessage(conn, { type: 'screen-publish', n: 3, jsep: OFFER });
+  const h = lastPub(); janus.up(h); await flush(); return h;
+};
+
+test('a phone\'s screen: the other side gets it with the voice of the call, and the face again afterwards', async () => {
+  for (const conn of [a, c]) { await rooms.onClientMessage(conn, { type: 'call-publish', jsep: PUB }); janus.up(lastPub()); await flush(); }
+  const face = feedOf(lastPub());
+  await rooms.onClientMessage(c, { type: 'screen-publish', n: 3, jsep: OFFER });
+  assert.deepEqual(of(c, 'screen-answer'), [{ type: 'screen-answer', n: 3, jsep: { type: 'answer', sdp: 'pub-answer' } }]);
+  assert.equal(of(a, 'peer-screen').length, 0, 'not before it is really there');
+  const h = lastPub(); janus.up(h); await flush();
+  assert.deepEqual(of(a, 'peer-screen'), [{ type: 'peer-screen', on: true, app: true }], 'the app draws the marks on that screen itself');
+  assert.equal(of(c, 'peer-screen').length, 0);
+  assert.deepEqual(watched(), [{ feed: face, mid: '0' }, { feed: feedOf(h) }]);
+  assert.equal(janus.calls.filter(x => x[1] === h && x[2]?.request === 'configure').at(-1)[2].bitrate, 2_500_000);
+  await rooms.onClientMessage(c, { type: 'call-ice', target: 'screen', candidate: null });
+  assert.deepEqual(janus.calls.at(-1), ['trickle', h, null]);
+  await rooms.onClientMessage(c, { type: 'screen', on: false }); await flush();
+  assert.deepEqual(of(a, 'peer-screen').map(m => m.on), [true, false]);
+  assert.ok(janus.calls.some(x => x[0] === 'detach' && x[1] === h));
+  assert.deepEqual(watched(), [{ feed: face }]);
+});
+
+test('a phone\'s screen: a page loaded again ends it, a connection made anew takes its place', async () => {
+  await publishBoth();
+  const first = await screenUp(a), second = await screenUp(a);
+  assert.ok(janus.calls.some(x => x[0] === 'detach' && x[1] === first));
+  assert.equal(watched().at(-1).feed, feedOf(second));
+  assert.deepEqual(of(c, 'peer-screen').map(m => m.on), [true]);
+  await rooms.onClientMessage(fakeConn(), { type: 'join', room: 'r1', role: 'agent' }); await flush();
+  assert.ok(janus.calls.some(x => x[0] === 'detach' && x[1] === second));
+  assert.deepEqual(of(c, 'peer-screen').map(m => m.on), [true, false]);
 });

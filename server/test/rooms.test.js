@@ -59,7 +59,7 @@ test('a finished room stays closed for its old link; one whose agent is briefly 
   await rooms.onClientMessage(c2, { type: 'leave' });
   const c3 = fakeConn();
   await rooms.onClientMessage(c3, { type: 'join', room: 'r1', role: 'customer' });
-  assert.deepEqual(c3.sent, [{ type: 'no-room' }]);
+  assert.deepEqual(c3.sent, [{ type: 'ended' }]);
 });
 
 // on a phone, going to the messenger to send the link cuts the agent's page off the server
@@ -131,16 +131,25 @@ test('second connection for the same role replaces and closes the old one', asyn
   assert.equal(a.sent.some(m => m.type === 'peer-left'), false);
 });
 
-test('leave: the peer is told at once, and the closing socket does not count again', async () => {
-  await rooms.onClientMessage(c, { type: 'leave' });
-  assert.deepEqual(a.sent.at(-1), { type: 'peer-left' });
-  const n = a.sent.length;
-  await rooms.onClientClose(c);
-  mock.timers.tick(30_000);
-  assert.equal(a.sent.length, n);
-  const c2 = fakeConn(); // they can come back
-  await rooms.onClientMessage(c2, { type: 'join', room: 'r1', role: 'customer' });
-  assert.deepEqual(a.sent.at(-1), { type: 'peer-joined' });
+test('either side leaves: over for the other too, who is told once, and the room does not open again', async () => {
+  for (const [id, goes] of [['e1', 'agent'], ['e2', 'customer']]) {
+    const conns = { agent: fakeConn(), customer: fakeConn() }, stays = goes === 'agent' ? 'customer' : 'agent';
+    for (const role of ['agent', 'customer']) await rooms.onClientMessage(conns[role], { type: 'join', room: id, role });
+    await rooms.onClientMessage(conns[goes], { type: 'leave' });
+    assert.deepEqual(conns[stays].sent.at(-1), { type: 'ended' }, goes);
+    const n = conns[stays].sent.length;
+    for (const role of ['agent', 'customer']) await rooms.onClientClose(conns[role]);
+    mock.timers.tick(31_000);
+    assert.equal(conns[stays].sent.length, n);
+    assert.equal(rooms.isOpen(id), false);
+    assert.equal(rooms.isOver(id), true);
+    for (const role of ['agent', 'customer']) for (const resume of [true, undefined]) { // cut off meanwhile, or loaded again
+      const back = fakeConn();
+      await rooms.onClientMessage(back, { type: 'join', room: id, role, resume });
+      assert.deepEqual(back.sent, [{ type: 'ended' }], role);
+    }
+    assert.equal(rooms.isOpen(id), false);
+  }
 });
 
 test('an invite link is for the first browser that opens it; the customer comes back with theirs', async () => {
@@ -159,7 +168,7 @@ test('an invite link is for the first browser that opens it; the customer comes 
   assert.equal(reload.sent.at(0).type, 'joined');
   await rooms.onClientMessage(reload, { type: 'leave' });
   await join(other);
-  assert.deepEqual(other.sent.at(-1), { type: 'taken' }, 'nor after they left');
+  assert.deepEqual(other.sent.at(-1), { type: 'ended' }, 'nor after they left');
 });
 
 // a picture standing still looks broken: the other side is told that the person went to another app
@@ -192,4 +201,50 @@ test('who is in a room right now (a phone call to them is then answered with bus
   assert.equal(rooms.occupied('nowhere', 'agent'), false);
   await rooms.onClientMessage(a, { type: 'leave' });
   assert.equal(rooms.occupied('r1', 'agent'), false);
+});
+
+test('a room is open until one of them presses leave', async () => {
+  assert.equal(rooms.isOpen('nowhere'), false);
+  assert.equal(rooms.isOpen('r1'), true);
+  await rooms.onClientMessage(a, { type: 'leave' });
+  assert.equal(rooms.isOpen('r1'), false);
+});
+
+test('a call goes on while its two only lost sight of the page; ended from outside, the other one is told', async () => {
+  assert.equal(rooms.isOngoing('nowhere'), false);
+  await rooms.onClientClose(c);
+  mock.timers.tick(30_000); await new Promise(r => setImmediate(r));
+  assert.equal(rooms.isOngoing('r1'), true);
+  const c2 = fakeConn();
+  await rooms.onClientMessage(c2, { type: 'join', room: 'r1', role: 'customer' });
+  await rooms.hangUp('r1', 'agent');
+  assert.equal(a.closed, true, 'their page still open somewhere goes out too');
+  assert.equal(rooms.isOngoing('r1'), false);
+  assert.equal(rooms.isOpen('r1'), false);
+  assert.deepEqual(c2.sent.at(-1), { type: 'ended' });
+  await rooms.hangUp('r1', 'agent');
+});
+
+test('ended from the list while the other one is briefly away: over as well', async () => {
+  await rooms.onClientClose(a);
+  await rooms.hangUp('r1', 'customer');
+  assert.equal(rooms.isOver('r1'), true);
+  mock.timers.tick(31_000);
+  assert.equal(rooms.isOpen('r1'), false);
+});
+
+test('the agent shows their own screen: the customer is told, also when they come in later, and it ends with the agent\'s page', async () => {
+  const told = conn => conn.sent.filter(m => m.type === 'peer-screen').map(m => m.on);
+  await rooms.onClientMessage(a, { type: 'screen', on: true });
+  await rooms.onClientMessage(a, { type: 'screen', on: true });
+  assert.deepEqual(told(c), [true]);
+  assert.equal(c.sent.at(-1).app, false, 'from a computer: nothing draws there');
+  const c2 = fakeConn();
+  await rooms.onClientMessage(c2, { type: 'join', room: 'r1', role: 'customer' });
+  assert.deepEqual(told(c2), [true]);
+  await rooms.onClientMessage(a, { type: 'screen', on: false });
+  assert.deepEqual(told(c2), [true, false]);
+  await rooms.onClientMessage(a, { type: 'screen', on: true });
+  await rooms.onClientMessage(fakeConn(), { type: 'join', room: 'r1', role: 'agent' }); // the page was loaded again: its camera now
+  assert.deepEqual(told(c2), [true, false, true, false]);
 });

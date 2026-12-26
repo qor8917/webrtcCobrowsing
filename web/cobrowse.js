@@ -1,5 +1,6 @@
 // Shared-browser viewer: Janus stream (its own RTCPeerConnection, never the call's). Tabs, address bar, alerts and
 // lists are Chrome's own, in the video.
+import { readingTime } from './ui.js';
 import { playRemote, askTapToUnmute } from './call.js';
 import { createMarks } from './marks.js';
 
@@ -12,7 +13,7 @@ const h = (tag, props = {}, ...kids) => {
 export function initCobrowse({ send, role, root, onSharing = () => {} }) {
   let pc = null;
 
-  const video = h('video', { autoplay: true, playsInline: true }); // not muted: the shared Chrome's sound plays here
+  const video = h('video', { poster: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==', autoplay: true, playsInline: true }); // not muted: the shared Chrome's sound plays here
   // in the overlay: what the layer does not take for itself (the wheel) goes on to the shared page
   const layer = h('div', { className: 'cb-marks' });
   const marks = createMarks(layer);
@@ -32,7 +33,7 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
     toast.textContent = text;
     toast.classList.remove('hidden');
     clearTimeout(showToast.t);
-    showToast.t = setTimeout(() => toast.classList.add('hidden'), 3000);
+    showToast.t = setTimeout(() => toast.classList.add('hidden'), readingTime(text));
   }
 
   // What a site asks of this device. Every one needs a tap on this device (iOS won't open pickers from
@@ -118,7 +119,7 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
     onSharing(true);
   }
 
-  const ERRORS = { busy: '지금은 공유를 시작할 수 없어요 (동시 공유 한도)', timeout: '공유 브라우저가 시작되지 않았어요', failed: '공유 중 오류가 났어요' };
+  const ERRORS = { busy: '지금은 코브라우징이 모두 사용 중이에요. 잠시 뒤에 다시 해 주세요', timeout: '코브라우징을 시작하지 못했어요. 다시 눌러 주세요', failed: '코브라우징이 끊겼어요. 다시 시작해 주세요' };
 
   return {
     video, overlay, box, showToast, layer, draw: marks.draw,
@@ -128,8 +129,8 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
         case 'share-offer': return onOffer(m.jsep);
         case 'share-size': return marks.setWidth(m.w);
         case 'share-stopped': return stop();
-        case 'share-error': stop(); return showToast(ERRORS[m.reason] ?? '공유 오류');
-        case 'mark': return marks.draw(m);
+        case 'share-error': stop(); return showToast(ERRORS[m.reason] ?? ERRORS.failed);
+        case 'mark': return marks.draw({ ...m, id: `their ${m.id}` }); // both may be drawing, and both count from 0
         case 'notice': return showToast(m.text);
         case 'clipboard': return navigator.clipboard?.writeText(m.text).catch(() => {});
         case 'filechooser': return showFileChooser(m);

@@ -1,4 +1,4 @@
-// The agent shows the customer where to look: drawn over the shared picture on both pages, never on the page itself.
+// One shows the other where to look: drawn over the shared picture on both pages, never on the page itself.
 // A click is a ring, a drag is a highlighter; each fades by itself, so there is nothing to wipe off.
 const SEND_MS = 40, MAX_POINTS = 50; // server/protocol.js `mark`
 const STILL_PX = 8;
@@ -42,13 +42,13 @@ export function createPen({ emit, size }) {
   };
 }
 
-// Draws the messages, on the agent's own page as they are made and on the customer's as they come.
+// Draws the messages, on one's own page as they are made and on the other's as they come.
 export function createMarks(layer) {
   const SVG = 'http://www.w3.org/2000/svg';
   const marks = new Map(); // id -> { el, points, timer }
   const remove = id => { const m = marks.get(id); clearTimeout(m?.timer); m?.el.remove(); marks.delete(id); };
   function draw({ id, phase, points }) {
-    if (phase === 'start') remove(id); // the agent's page was loaded again and counts from 0
+    if (phase === 'start') remove(id); // their page was loaded again and counts from 0
     let m = marks.get(id);
     if (!m) {
       if (!points.length) return;
@@ -79,7 +79,7 @@ export function createMarks(layer) {
   return { draw, setWidth, clear() { for (const id of [...marks.keys()]) remove(id); } };
 }
 
-// The agent's side: while it is on, the pointer draws instead of using the shared page. The wheel still scrolls it.
+// While it is on, the pointer draws instead of using the shared page. The wheel still scrolls it.
 export function initDrawing({ layer, draw, send, onChange }) {
   const pen = createPen({ size: () => layer.getBoundingClientRect(), emit: m => { draw(m); send(m); } });
   let on = false, pointer = null;
@@ -96,6 +96,8 @@ export function initDrawing({ layer, draw, send, onChange }) {
     e.stopPropagation();
     if (e.pointerId === pointer) { pointer = null; pen.up(); }
   });
+  // fingers also come as touches, which the overlay underneath sends to the shared page (web/input.js)
+  for (const t of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) layer.addEventListener(t, e => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); }, { passive: false });
   function set(v) {
     if (v === on) return;
     on = v;

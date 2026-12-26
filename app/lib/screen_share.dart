@@ -1,0 +1,216 @@
+import 'dart:async';
+import 'dart:math';
+import 'dart:ui';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+/// Capturing the phone's screen and sending it, apart from when to do what.
+abstract interface class PhoneScreen {
+  /// Asks the person; false when they say no. [onEnded]: they ended it outside of the app.
+  Future<bool> capture({required void Function() onEnded});
+
+  /// A new connection for what is captured, in place of the last one. Returns its offer.
+  Future<String> connect({required void Function() onUp, required void Function() onLost});
+  Future<void> answer(String sdp);
+
+  /// What the other side draws, over whatever app is open.
+  Future<void> mark(Map<String, Object?> mark);
+  Future<void> release();
+}
+
+/// The other half of web/app-screen.js: the page carries the offer and the answer, the picture goes from here to Janus.
+class ScreenShare {
+  ScreenShare(this._phone, this._tell, {this.retryDelay = const Duration(seconds: 1)});
+  final PhoneScreen _phone;
+  final void Function(Map<String, Object?> message) _tell;
+  final Duration retryDelay;
+
+  int _run = 0; // which share is on; 0 when none is
+  int _last = 0;
+  int _failures = 0;
+
+  Future<void> onMessage(Map<String, Object?> m) async {
+    switch (m['type']) {
+      case 'screen-start':
+        await _start();
+      case 'screen-answer':
+        if (_run != 0) await _phone.answer(m['sdp']! as String);
+      case 'screen-again':
+        if (_run != 0) await _connect(_run);
+      case 'mark':
+        if (_run != 0) await _phone.mark(m);
+      case 'screen-stop':
+        await _end(_run);
+    }
+  }
+
+  /// The page of the call is gone, and the call with it.
+  Future<void> pageLeft() async {
+    if (_run == 0) return;
+    _run = 0;
+    await _phone.release();
+  }
+
+  Future<void> _start() async {
+    if (_run != 0) return;
+    final run = _run = ++_last;
+    _failures = 0;
+    try {
+      final allowed = await _phone.capture(onEnded: () => _end(run));
+      if (!allowed) return await _end(run, 'denied');
+      if (run != _run) return await _phone.release(); // left while the phone was asking
+      await _connect(run);
+    } catch (e) {
+      await _end(run, 'failed');
+    }
+  }
+
+  Future<void> _connect(int run) async {
+    try {
+      final sdp = await _phone.connect(
+        onUp: () {
+          if (run != _run) return;
+          _failures = 0;
+          _tell({'type': 'on'});
+        },
+        onLost: () => _lost(run),
+      );
+      if (run == _run) _tell({'type': 'offer', 'sdp': sdp});
+    } catch (e) {
+      await _end(run, 'failed');
+    }
+  }
+
+  Future<void> _lost(int run) async {
+    if (run != _run) return;
+    if (++_failures > 10) return _end(run, 'failed');
+    await Future<void>.delayed(retryDelay);
+    if (run == _run) await _connect(run);
+  }
+
+  Future<void> _end(int run, [String? why]) async {
+    if (run == 0 || run != _run) return;
+    _run = 0;
+    await _phone.release();
+    _tell({'type': 'off', 'why': ?why});
+  }
+}
+
+class AndroidScreen implements PhoneScreen {
+  AndroidScreen({required this.explainMarks});
+
+  /// Android's settings page says nothing of why: true when the person wants to go there.
+  final Future<bool> Function() explainMarks;
+  bool _asked = false;
+  static const _android = MethodChannel('cobrowse/share');
+  MediaStream? _stream;
+  RTCPeerConnection? _pc;
+  Timer? _patience;
+
+  @override
+  Future<bool> capture({required void Function() onEnded}) async {
+    await Permission.notification.request(); // for the button that ends it from anywhere; it works without
+    // drawing over other apps is allowed only in the settings; sharing works without. Asked once per start of the app
+    if (!_asked && !await Permission.systemAlertWindow.isGranted) {
+      _asked = true;
+      if (await explainMarks()) await Permission.systemAlertWindow.request();
+    }
+    // every time: Android takes one answer for one share
+    if (!await Helper.requestCapturePermission()) return false;
+    _android.setMethodCallHandler((call) async {
+      if (call.method == 'ended') onEnded();
+    });
+    await _android.invokeMethod<void>('start');
+    final stream = _stream = await navigator.mediaDevices.getDisplayMedia({'video': true, 'audio': false});
+    await _android.invokeMethod<void>('watch', stream.getVideoTracks().first.id);
+    return true;
+  }
+
+  @override
+  Future<String> connect({required void Function() onUp, required void Function() onLost}) async {
+    await _close();
+    final stream = _stream!;
+    final pc = _pc = await createPeerConnection({'sdpSemantics': 'unified-plan'}); // Janus announces its own reachable address: no STUN
+    final gathered = Completer<void>();
+    pc.onIceGatheringState = (s) {
+      if (s == RTCIceGatheringState.RTCIceGatheringStateComplete && !gathered.isCompleted) gathered.complete();
+    };
+    var done = false;
+    void lost() {
+      if (done || _pc != pc) return;
+      done = true;
+      _patience?.cancel();
+      onLost();
+    }
+
+    pc.onConnectionState = (s) {
+      if (_pc != pc) return;
+      if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        _patience?.cancel();
+        onUp();
+      }
+      if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed) lost();
+    };
+    final transceiver = await pc.addTransceiver(
+      track: stream.getVideoTracks().first,
+      init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendOnly, streams: [stream]),
+    );
+    await pc.setLocalDescription(await pc.createOffer());
+    final sender = transceiver.sender;
+    final parameters = sender.parameters..degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION; // rather fewer pictures than blurred ones
+    // small writing has to stay readable, and a phone's full size is more than the line needs to carry
+    final screen = PlatformDispatcher.instance.displays.first.size;
+    for (final e in parameters.encodings ?? <RTCRtpEncoding>[]) {
+      e
+        ..maxBitrate = 2500000
+        ..maxFramerate = 15
+        ..scaleResolutionDownBy = max(1.0, screen.longestSide / 1600);
+    }
+    await sender.setParameters(parameters);
+    await gathered.future.timeout(const Duration(milliseconds: 1500), onTimeout: () {});
+    _patience = Timer(const Duration(seconds: 15), lost);
+    return (await pc.getLocalDescription())!.sdp!;
+  }
+
+  @override
+  Future<void> answer(String sdp) async => _pc?.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
+
+  @override
+  Future<void> mark(Map<String, Object?> mark) => _android.invokeMethod<void>('mark', mark);
+
+  Future<void> _close() async {
+    _patience?.cancel();
+    final pc = _pc;
+    _pc = null;
+    await pc?.close();
+    await pc?.dispose();
+  }
+
+  @override
+  Future<void> release() async {
+    await _close();
+    final stream = _stream;
+    _stream = null;
+    for (final t in stream?.getTracks() ?? <MediaStreamTrack>[]) {
+      await t.stop();
+    }
+    await stream?.dispose();
+    await _android.invokeMethod<void>('stop');
+  }
+}
+
+/// iPhone: its whole screen can only be captured by an extension of the app, which is not made yet.
+class IosScreen implements PhoneScreen {
+  @override
+  Future<bool> capture({required void Function() onEnded}) => throw UnsupportedError('broadcast extension');
+  @override
+  Future<String> connect({required void Function() onUp, required void Function() onLost}) => throw UnsupportedError('broadcast extension');
+  @override
+  Future<void> answer(String sdp) async {}
+  @override
+  Future<void> mark(Map<String, Object?> mark) async {}
+  @override
+  Future<void> release() async {}
+}

@@ -42,7 +42,7 @@ const rooms = createRooms({ janus, ctrlHandle: await janus.attach(), docker, poo
 const vapidFile = path.join(DATA_DIR, 'vapid.json');
 if (!fs.existsSync(vapidFile)) fs.writeFileSync(vapidFile, JSON.stringify(generateVAPIDKeys()), { mode: 0o600 });
 const vapid = JSON.parse(fs.readFileSync(vapidFile));
-const phone = createPhone({ file: path.join(DATA_DIR, 'phone.json'), secret: process.env.SESSION_SECRET, push: createPush(vapid), occupied: rooms.occupied });
+const phone = createPhone({ file: path.join(DATA_DIR, 'phone.json'), secret: process.env.SESSION_SECRET, push: createPush(vapid), occupied: rooms.occupied, isOpen: rooms.isOpen, isOngoing: rooms.isOngoing, isOver: rooms.isOver, hangUp: rooms.hangUp });
 const auth = createAuth({ password: process.env.AGENT_PASSWORD, secret: process.env.SESSION_SECRET, known: h => Boolean(phone.who('agent', h)), personal: phone.login });
 const certs = createCerts(CERT_DIR);
 const phoneApi = createPhoneApi({ phone, isAgent: auth.isAgent, publicKey: vapid.publicKey, origin: () => (certs.name() ? `https://${certs.name()}:${HTTPS_PORT}` : null) });

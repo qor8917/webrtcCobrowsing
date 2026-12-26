@@ -1,0 +1,19 @@
+/// What the person pasted: a registration link (also with words around it), or just the server's address.
+/// Null when it is neither. Only https: camera and microphone work nowhere else.
+Uri? startPage(String typed, {required bool agent}) {
+  final link = RegExp(r'https://\S+').firstMatch(typed)?.group(0) ?? typed.trim();
+  if (link.isEmpty || link.contains(RegExp(r'\s'))) return null;
+  final uri = Uri.tryParse(link.contains('://') ? link : 'https://$link');
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty || !(uri.host.contains('.') || uri.host.contains(':'))) return null;
+  if (uri.path == '/phone.html' && uri.queryParameters.containsKey('code')) return uri;
+  return Uri(scheme: 'https', host: uri.host, port: uri.port, path: '/phone.html', queryParameters: {'as': agent ? 'agent' : 'customer'});
+}
+
+/// The list page behind [page], to open next time; null for any other page. A registration code works only once.
+Uri? homeOf(Uri page) {
+  final as = page.queryParameters['as'];
+  if (page.path != '/phone.html' || (as != 'agent' && as != 'customer')) return null;
+  return page.replace(queryParameters: {'as': as!}, fragment: null);
+}
+
+bool sameServer(Uri page, Uri home) => page.scheme == 'https' && page.host == home.host && page.port == home.port;

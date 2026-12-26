@@ -1,0 +1,107 @@
+/* Calling (phone.html), the login and the first page. Green is only ever a call, red only its end or a missed one. */
+.phone, .landing { --ground: #EDF1F7; --sheet: #fff; --ink: #16213E; --soft: #56617E; --line: #D3DBE9; --blue: #2457D6; --call: #0E7A55; --end: #C93A2F;
+  background: var(--ground); color: var(--ink); word-break: keep-all; line-height: 1.5; font-size: 16px; -webkit-font-smoothing: antialiased; }
+.phone [hidden] { display: none !important; }
+.phone { max-width: 520px; min-height: 100dvh; margin: 0 auto; padding: calc(28px + env(safe-area-inset-top)) 20px calc(32px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
+html:has(.phone, .landing) { background: #EDF1F7; }
+.landing { min-height: 100dvh; padding: 24px; display: grid; place-content: center; gap: 12px; justify-items: stretch; grid-template-columns: min(340px, 100%); }
+
+.phone h1, .landing h1 { font-size: 28px; overflow-wrap: anywhere; min-width: 0; line-height: 1.2; font-weight: 800; letter-spacing: -.03em; margin: 0; }
+.landing h1 { margin-bottom: 12px; }
+.logo { position: relative; display: block; flex: none; width: 48px; height: 48px; } .logo img, .logo canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.landing .logo { width: 132px; height: 132px; justify-self: center; } .landing h1 { text-align: center; } .phone header h1 { flex: 1 1 3.4em; } .phone header .logo { width: 56px; height: 56px; margin: -6px -4px -6px -8px; } .waves .logo { width: 82%; height: 82%; }
+.phone header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+#tell { margin: 12px 0 0; color: var(--soft); } #tell:empty { display: none; }
+#say { position: fixed; z-index: 8; top: calc(12px + env(safe-area-inset-top)); left: 50%; translate: -50% -20px; width: max-content; max-width: min(480px, calc(100vw - 32px)); margin: 0; padding: 12px 20px; border-radius: 24px; background: var(--ink); color: #fff; font-size: 15px; line-height: 1.45; text-align: center; overflow-wrap: anywhere; text-wrap: balance; opacity: 0; visibility: hidden; transition: opacity .2s, translate .2s, visibility .2s; }
+#say.on { opacity: 1; translate: -50% 0; visibility: visible; }
+.phone #bell { position: relative; flex: none; display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; background: #DDE5F3; color: var(--ink); } #bell svg { width: 24px; height: 24px; }
+#bell.on .off { display: none; } #bell:not(.on)::after { content: ""; position: absolute; top: 1px; right: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--end); border: 2px solid var(--ground); }
+
+/* buttons: one main thing to do is filled, the rest is quiet */
+.phone button, .landing button, .button { min-height: 52px; padding: 12px 20px; border-radius: 14px; border: 0; background: var(--blue-fill); color: #fff; font: 700 16px/1.3 system-ui, sans-serif; text-align: center; text-decoration: none; cursor: pointer; }
+.phone button:disabled { background: #6D7A98; cursor: default; }
+.phone .second, .landing .second { background: #DDE5F3; color: var(--ink); }
+.phone .danger { background: none; color: var(--end); }
+.phone .add { min-height: 44px; padding: 8px 16px; border-radius: 22px; font-size: 16px; flex: none; }
+.phone :focus-visible, .landing :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+#join, #chrome { margin-top: 24px; }
+
+.phone label, .landing label { display: grid; gap: 6px; font-size: 15px; font-weight: 600; color: var(--soft); text-align: left; }
+.phone input, .landing input { font: 500 18px/1.3 system-ui, sans-serif; width: 100%; padding: 14px 16px; border-radius: 14px; border: 1.5px solid #8C98B3; background: var(--sheet); color: var(--ink); }
+.phone input::placeholder, .landing input::placeholder { color: #6A7590; }
+.login { display: grid; gap: 16px; } .phone .login { margin-top: 24px; }
+.login p { margin: 0; min-height: 1.5em; color: var(--end); }
+
+/* the call that is not over yet: back in, or end it. Until then there is nobody to call */
+#current { margin-top: 20px; padding: 18px; border-radius: 20px; background: #fff; box-shadow: inset 0 0 0 2px var(--call); }
+#current b { font-size: 22px; line-height: 1.3; overflow-wrap: anywhere; } #current p { margin: 2px 0 14px; color: var(--soft); }
+#current div { display: flex; flex-wrap: wrap; gap: 10px; } #current .button, #current button { flex: 1 1 130px; display: grid; place-content: center; }
+#current .button { background: var(--call-fill); } #current #end { background: #FBE9E7; color: #A92B21; }
+.in-call .dial, .in-call .one, .in-call #person-call { display: none !important; }
+
+/* the names, as in a phone's contacts: the consonant stands beside its group */
+#people { margin-top: 24px; }
+.phone ul { list-style: none; margin: 0; padding: 0; }
+.group { display: grid; grid-template-columns: 34px 1fr; }
+.group h2 { margin: 0; font-size: 20px; line-height: 68px; font-weight: 800; color: var(--blue); }
+.group ul { min-width: 0; } .group li { display: flex; align-items: center; gap: 12px; min-height: 68px; border-bottom: 1px solid var(--line); }
+.phone .name { flex: 1; min-width: 0; min-height: 60px; padding: 4px 0; background: none; color: var(--ink); text-align: left; font-size: 19px; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.name small { display: block; font-size: 14px; font-weight: 500; letter-spacing: 0; color: var(--soft); }
+.phone .dial { flex: none; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border-radius: 50%; background: var(--call-icon); }
+.dial svg { width: 24px; height: 24px; }
+.empty { margin: 32px 0; color: var(--soft); }
+
+/* a customer's page stands still: the history scrolls in the middle, calling stays at the bottom under the thumb */
+.customer { position: fixed; inset: 0; width: 100%; height: 100dvh; min-height: 0; padding-bottom: 0; overflow: hidden; } html:has(.customer) { overflow: hidden; overscroll-behavior: none; } .customer #title { visibility: hidden; }
+/* no scroll bar, which phones draw over the times: rows fading out at both ends say that there is more */
+.customer #recent { scrollbar-width: none; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 12px -20px 0; padding: 0 20px 24px; mask-image: linear-gradient(#000 calc(100% - 28px), transparent); }
+.customer #recent > div { position: sticky; top: 0; z-index: 1; background: var(--ground); } .customer #recent > div::after { content: ""; position: absolute; inset: 100% 0 auto; height: 16px; background: linear-gradient(var(--ground), transparent); pointer-events: none; }
+.customer #calls { padding-top: 8px; }
+.customer #people:not(:empty), .customer #current { flex: none; max-height: calc(100% - 76px); overflow-y: auto; scrollbar-width: none; margin: 0 -20px; padding: 16px 20px calc(16px + env(safe-area-inset-bottom)); background: #fff; border-radius: 24px 24px 0 0; box-shadow: 0 -1px 0 var(--line); }
+.customer #current { order: 1; } .customer.in-call #people { display: none; }
+
+/* a customer with one agent: the name and, right under it, the call */
+.one { display: grid; gap: 12px; }
+.phone .one .name { min-height: 0; padding: 0; font-size: 22px; line-height: 1.3; font-weight: 800; } .one .name small { font-size: 15px; }
+.phone .one .dial { width: 100%; height: auto; min-height: 56px; padding: 12px 20px; border-radius: 28px; display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 19px; } .one .dial svg { flex: none; }
+
+#recent { margin-top: 24px; } #recent div { display: flex; align-items: center; justify-content: space-between; min-height: 44px; } #recent h2 { margin: 0; font-size: 17px; font-weight: 800; }
+.phone #all { min-height: 44px; padding: 8px 0 8px 16px; background: none; color: var(--blue); font-size: 15px; }
+/* the name has a line of its own, and the time moves down when there is no room: they can never meet */
+#calls li { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 12px; padding: 7px 0; }
+#calls span { flex: 1 0 100%; min-width: 0; font-weight: 600; overflow-wrap: anywhere; } #calls small, #calls time { font-size: 14px; color: var(--soft); }
+#calls .missed span, #calls .missed small { color: var(--end); }
+
+/* sheets come up from where the thumb is */
+.phone dialog { width: 100%; max-width: 520px; margin: auto auto 0; padding: 28px 20px calc(20px + env(safe-area-inset-bottom)); border: 0; border-radius: 28px 28px 0 0; background: var(--ground); color: var(--ink); }
+.phone dialog[open] { animation: up .22s ease-out; }
+.phone dialog::backdrop { background: rgba(22, 33, 62, .55); }
+.phone dialog h2 { margin: 0; font-size: 24px; line-height: 1.3; font-weight: 800; letter-spacing: -.02em; overflow-wrap: anywhere; } .phone dialog p { margin: 0; color: var(--soft); } .phone dialog p:empty { display: none; }
+.phone .ask button { background: #DDE5F3; color: var(--ink); } .phone .ask p { margin: 6px 0 20px; }
+#invite, #made, #person[open], #alarm[open] { display: grid; gap: 12px; } #invite label { margin: 8px 0; } #person-call { background: var(--call-fill); }
+@keyframes up { from { translate: 0 100%; } }
+
+/* a call: rings going out from the logo */
+#ring { position: fixed; inset: 0; z-index: 9; overflow: hidden; background: #fff; color: var(--ink); display: flex; flex-direction: column; justify-content: space-between; align-items: center;
+  gap: 16px; overflow-y: auto; padding: calc(11vh + env(safe-area-inset-top)) 24px calc(5vh + env(safe-area-inset-bottom)); }
+.caller { display: grid; justify-items: center; gap: 6px; text-align: center; position: relative; }
+.caller b { font-size: min(34px, 9vw, 6vh); line-height: 1.25; font-weight: 800; letter-spacing: -.04em; overflow-wrap: anywhere; } #what { font-size: 16px; color: var(--soft); }
+.waves { position: relative; display: grid; place-items: center; --d: min(120px, 17vh); width: var(--d); height: var(--d); margin-bottom: calc(var(--d) * .6); border-radius: 50%; background: linear-gradient(165deg, #fff, #E3EBFA); box-shadow: 0 8px 28px rgba(26, 63, 168, .18); }
+.waves::before, .waves::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 3px solid #2F62E6; scale: 1.5; opacity: .35; animation: wave 2s linear infinite; } .waves::after { border-color: #16A579; scale: 1.9; opacity: .18; animation-delay: -1s; }
+@keyframes wave { from { scale: 1; opacity: .7; } to { scale: 2.1; opacity: 0; } }
+.answer { display: flex; justify-content: center; gap: min(24vw, 120px); position: relative; }
+.phone .answer button { display: grid; justify-items: center; gap: 10px; padding: 0; background: none; color: var(--ink); border-radius: 20px; } .phone .answer button:focus-visible { outline-offset: 8px; }
+.answer i { display: grid; place-items: center; width: 72px; height: 72px; border-radius: 50%; background: var(--call-icon); color: #fff; box-shadow: 0 4px 14px rgba(22, 33, 62, .22); } .answer svg { width: 32px; height: 32px; }
+#hint { margin: auto 0 0; color: var(--soft); font-size: 15px; text-align: center; }
+.answer button { touch-action: none; user-select: none; transition: translate .2s ease-out; } .answer .moving { transition: none; } .answer .moving span { visibility: hidden; }
+.answer .far i { scale: 1.2; outline: 4px solid var(--ink); }
+#decline i { background: var(--end-fill); } #decline svg { rotate: 135deg; }
+@media (prefers-reduced-motion: reduce) { .waves::before, .waves::after, .phone dialog[open] { animation: none; } }
+/* a phone set to a large display has few of our pixels: spend them on the content. Large text alone makes lines wrap, so nothing has a fixed height */
+@media (max-width: 350px) {
+  .customer #current { padding-top: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); } .customer #current p { display: none; } .customer #current b { display: block; margin-bottom: 8px; font-size: 20px; }
+  .customer { padding-top: calc(12px + env(safe-area-inset-top)); }
+  .phone { padding-left: 16px; padding-right: 16px; } .phone h1, .landing h1 { font-size: 24px; } .phone .one .name { font-size: 22px; }
+  .group { grid-template-columns: 26px 1fr; } .phone .name { font-size: 18px; } .phone .dial { width: 48px; height: 48px; } .phone dialog { padding-left: 16px; padding-right: 16px; }
+}
+@media (max-height: 560px) { .phone { padding-top: calc(16px + env(safe-area-inset-top)); } #people { margin-top: 16px; } .phone button { min-height: 46px; } .answer i { width: 60px; height: 60px; } #hint { display: none; } }

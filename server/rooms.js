@@ -24,6 +24,7 @@ let nextCallId = 1, nextFeed = 1;
 
 export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, keepMs = 30 * 60000, shareTimeoutMs = 15000, maxShares = 3, openInput = openInputPort, now = Date.now }) {
   const rooms = new Map();
+  const over = new Set(); // ended by one of the two: a page that comes back late must not open them again
   const usedPorts = new Set();
   let activeShares = 0;
   const send = (conn, msg) => { if (conn) conn.send(JSON.stringify(msg)); };
@@ -43,7 +44,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
 
   function getRoom(id) {
     if (!rooms.has(id)) {
-      rooms.set(id, { id, conns: { agent: null, customer: null }, grace: { agent: null, customer: null }, away: { agent: false, customer: false }, input: { agent: null, customer: null }, net: { agent: null, customer: null }, device: null, share: null, lastInputFrom: null });
+      rooms.set(id, { id, conns: { agent: null, customer: null }, grace: { agent: null, customer: null }, away: { agent: false, customer: false }, left: { agent: false, customer: false }, input: { agent: null, customer: null }, net: { agent: null, customer: null }, device: null, share: null, lastInputFrom: null });
     }
     return rooms.get(id);
   }
@@ -51,6 +52,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
 
   async function join(conn, { room: id, role, resume }) {
     if (role === 'agent' && !conn.isAgent) return send(conn, { type: 'login-required' });
+    if (over.has(id)) return send(conn, { type: 'ended' });
     // only an agent opens a room: a finished one's link leads nowhere, and nobody can make up their own
     if (role === 'customer' && !rooms.has(id)) return send(conn, { type: 'no-room' });
     const room = getRoom(id);
@@ -65,12 +67,15 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     conn.room = room;
     conn.role = role;
     room.conns[role] = conn;
+    room.left[role] = false;
     const resumed = resume && (wasGrace || old);
     // a socket-only reconnect keeps the call's media (browser <-> Janus) alive; a reloaded page publishes again
+    if (!resumed) setScreen(room, role, false); // a page loaded again starts with the camera
     if (!resumed) dropNet(room, role);
-    if (!resumed) await callOp(room, async () => { await dropInput(room, role); await dropFeed(room, role); });
+    if (!resumed) await callOp(room, async () => { await dropInput(room, role); await dropScreen(room, role); await dropFeed(room, role); });
     send(conn, { type: 'joined', role, peerPresent: present(room, other(role)), published: Boolean(room.call?.pub[role]) });
     setAway(room, role, false);
+    if (room.screen?.[other(role)]) send(conn, peerScreen(room, other(role)));
     if (room.away[other(role)] && present(room, other(role))) send(conn, { type: 'peer-away', away: true });
     if (!resumed) send(room.conns[other(role)], { type: 'peer-joined' });
     applyNet(room);
@@ -85,6 +90,17 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   // dropped: the connection went away and did not come back, nobody pressed leave. A phone does that to a page in the
   // background, such as the agent's while the link is being sent: the room stays, so the customer can come in and wait.
   // their page is in the background: the phone stops its camera, and a picture standing still looks broken
+  // app: a phone's, where our app draws the marks on the screen itself
+  const peerScreen = (room, role) => ({ type: 'peer-screen', on: room.screen[role], app: Boolean(room.screen[role] && room.call?.screen[role]?.up) });
+  // someone shows their own screen in place of their camera: small writing needs more than a face
+  function setScreen(room, role, on) {
+    room.screen ??= { agent: false, customer: false };
+    if (room.screen[role] === on) return;
+    room.screen[role] = on;
+    send(room.conns[other(role)], peerScreen(room, role));
+    if (room.call) callOp(room, () => fitFace(room, other(role)));
+  }
+
   function setAway(room, role, away) {
     if (room.away[role] === away) return;
     room.away[role] = away;
@@ -95,14 +111,30 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     room.grace[role] = null;
     room.away[role] = false; // peer-left says it
     dropNet(room, role);
+    setScreen(room, role, false);
     if (room.share) await stopShare(room, room.share);
     send(room.conns[other(role)], { type: 'peer-left' });
     const empty = !present(room, 'agent') && !present(room, 'customer');
     if (empty && dropped) room.closing = setTimeout(() => closeRoom(room), keepMs);
     else if (empty) rooms.delete(room.id);
     else applyNet(room);
-    await callOp(room, async () => { await dropInput(room, role); await dropFeed(room, role); });
+    await callOp(room, async () => { await dropInput(room, role); await dropScreen(room, role); await dropFeed(room, role); });
     if (empty && !dropped) await closeRoom(room);
+  }
+
+  // The customer said goodbye: nobody is left to wait for, so it ends for the agent as well.
+  // one of them pressed leave: over for both
+  async function end(room, role) {
+    const peer = other(role);
+    over.add(room.id);
+    if (over.size > 1000) over.delete(over.values().next().value);
+    await leave(room, role);
+    if (rooms.get(room.id) !== room) return; // the other one was not in
+    send(room.conns[peer], { type: 'ended' });
+    room.conns[peer] = null;
+    clearTimeout(room.grace[peer]);
+    clearTimeout(room.closing);
+    await leave(room, peer);
   }
 
   async function closeRoom(room) {
@@ -152,7 +184,13 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   // what the viewer sees of the other side: Janus tells that browser how much to send
   async function fitFace(room, viewer) {
     const call = room.call, sender = other(viewer), pub = call.pub[sender], sub = call.sub[viewer];
-    const bitrate = STEPS[levelOf(room, viewer)].face * 1000;
+    const step = STEPS[levelOf(room, viewer)], forScreen = Math.round(step.screen * 5 / 3) * 1000, screen = call.screen[sender];
+    if (screen && screen.bitrate !== forScreen) {
+      screen.bitrate = forScreen;
+      await janus.message(screen.h, { request: 'configure', bitrate: forScreen });
+    }
+    // while the app sends the screen, nobody looks at the camera
+    const bitrate = screen?.up ? 64_000 : room.screen?.[sender] ? forScreen : step.face * 1000;
     if (pub && bitrate !== (call.bitrate[sender] ?? CALL_BITRATE)) {
       call.bitrate[sender] = bitrate;
       await janus.message(pub, { request: 'configure', bitrate });
@@ -173,10 +211,10 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
 
   // both sides' cameras and input channels are publishers in one private VideoRoom
   async function openCall(room) {
-    room.call ??= { id: nextCallId++, created: false, feed: {}, pub: {}, sub: {}, bitrate: {} };
+    room.call ??= { id: nextCallId++, created: false, feed: {}, pub: {}, sub: {}, bitrate: {}, screen: {}, voice: {} };
     const call = room.call;
     if (!call.created) {
-      await createFresh(await ctrl(), { request: 'create', room: call.id, permanent: false, is_private: true, publishers: 4, bitrate: CALL_BITRATE,
+      await createFresh(await ctrl(), { request: 'create', room: call.id, permanent: false, is_private: true, publishers: 6, bitrate: CALL_BITRATE,
         opus_fec: true }, // a lost bit of voice is rebuilt from the next packet
         427, { room: call.id });
       call.created = true;
@@ -189,6 +227,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     await dropFeed(room, role, { keepSub: true });
     const h = await janus.attach(VIDEOROOM);
     call.pub[role] = h;
+    call.voice[role] = offer.sdp.split(/\r?\nm=/).find(s => s.startsWith('audio'))?.match(/a=mid:(\S+)/)?.[1] ?? '0';
     call.bitrate[role] = undefined; // a new publisher starts at the room's
     const feed = nextFeed++;
     // Janus lets others subscribe to a feed only once its WebRTC media is up ("No such feed" before that)
@@ -205,14 +244,42 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   async function subscribe(room, viewer) {
     const call = room.call, conn = room.conns[viewer];
     const feed = call?.feed[other(viewer)];
-    if (!feed || !conn || call.sub[viewer]?.feed === feed) return;
+    const screen = call?.screen[other(viewer)], shown = screen?.up ? screen.feed : null;
+    if (!feed || !conn || (call.sub[viewer]?.feed === feed && call.sub[viewer].shown === shown)) return;
     if (call.sub[viewer]) await safe('detach', () => janus.detach(call.sub[viewer].h));
     const h = await janus.attach(VIDEOROOM);
-    call.sub[viewer] = { h, feed };
-    const { data, jsep } = await janus.message(h, { request: 'join', ptype: 'subscriber', room: call.id, streams: [{ feed }] });
+    call.sub[viewer] = { h, feed, shown };
+    const { data, jsep } = await janus.message(h, { request: 'join', ptype: 'subscriber', room: call.id,
+      streams: shown ? [{ feed, mid: call.voice[other(viewer)] }, { feed: shown }] : [{ feed }] });
     call.sub[viewer].video = data.streams?.find(s => s.type === 'video')?.mid;
     send(conn, { type: 'call-offer', jsep });
     await fitFace(room, viewer);
+  }
+
+  // the phone's screen from our app: a feed of its own, which the other side then gets in place of the camera
+  async function publishScreen(room, role, offer, n) {
+    const call = await openCall(room);
+    await dropScreen(room, role);
+    const h = await janus.attach(VIDEOROOM), screen = call.screen[role] = { h, feed: nextFeed++, up: false, bitrate: CALL_BITRATE };
+    janus.on(h, m => {
+      if (m.janus === 'webrtcup') callOp(room, () => {
+        if (call.screen[role] !== screen) return;
+        screen.up = true;
+        setScreen(room, role, true);
+        return subscribe(room, other(role));
+      });
+    });
+    await janus.message(h, { request: 'join', ptype: 'publisher', room: call.id, id: screen.feed });
+    const { jsep } = await janus.message(h, { request: 'publish', audio: false, video: true }, offer);
+    send(room.conns[role], { type: 'screen-answer', n, jsep });
+    await fitFace(room, other(role));
+  }
+
+  async function dropScreen(room, role) {
+    const screen = room.call?.screen[role];
+    if (!screen) return;
+    room.call.screen[role] = null;
+    await safe('detach', () => janus.detach(screen.h));
   }
 
   // drop a side's publisher and the other side's subscription to it (and, unless kept, this side's own subscription)
@@ -260,7 +327,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     const { n, ...rest } = msg;
     if (n > input.next) console.error(`input: ${n - input.next} lost from ${role}`);
     input.next = n + 1;
-    if (rest.type === 'mark') { if (room.share?.ready) send(room.conns[other(role)], rest); return; } // for the other person, not the page
+    if (rest.type === 'mark') { if (room.share?.ready || room.screen?.agent || room.screen?.customer) send(room.conns[other(role)], rest); return; } // for the other person, not the page
     toBrowser(room, role, rest);
   }
 
@@ -350,6 +417,20 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   }
 
   return {
+    isOpen: id => rooms.has(id),
+    // nobody has pressed leave: whoever is out of it now lost the page or the line
+    isOngoing: id => rooms.has(id) && !rooms.get(id).left.agent && !rooms.get(id).left.customer,
+    // leaving without being in the page any more (phone.html)
+    async hangUp(id, role) {
+      const room = rooms.get(id), conn = room?.conns[role];
+      if (!room) return;
+      if (conn) { conn.replaced = true; conn.close(); room.conns[role] = null; }
+      clearTimeout(room.grace[role]);
+      clearTimeout(room.closing);
+      room.left[role] = true;
+      await end(room, role);
+    },
+    isOver: id => over.has(id),
     occupied: (id, role) => Boolean(rooms.get(id)?.conns[role]),
     async onClientMessage(conn, msg) {
       if (msg.type === 'join') { console.log('join', msg.room, msg.role, msg.resume ? 'resume' : ''); if (!conn.room) await join(conn, msg); return; }
@@ -359,7 +440,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       switch (msg.type) {
         case 'leave':
           room.conns[conn.role] = null; // its socket closing later finds nothing to do
-          return leave(room, conn.role);
+          room.left[conn.role] = true;
+          return end(room, conn.role);
         case 'call-publish': return callOp(room, () => publish(room, conn.role, msg.jsep, msg.n));
         case 'input-publish': return callOp(room, () => publishInput(room, conn.role, msg.jsep, msg.n));
         case 'call-answer': {
@@ -368,7 +450,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
           return;
         }
         case 'call-ice': {
-          const h = { pub: room.call?.pub[conn.role], sub: room.call?.sub[conn.role]?.h, input: room.input[conn.role]?.h }[msg.target];
+          const h = { pub: room.call?.pub[conn.role], sub: room.call?.sub[conn.role]?.h, input: room.input[conn.role]?.h, screen: room.call?.screen[conn.role]?.h }[msg.target];
           if (h) await janus.trickle(h, msg.candidate);
           return;
         }
@@ -379,6 +461,11 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
         case 'net': return onNet(room, conn.role, msg);
         case 'media': setAway(room, conn.role, msg.hidden); return console.log('media', conn.role, msg.hidden ? 'page hidden,' : 'page shown,', `camera ${msg.camera},`,
           msg.sending ? 'sending,' : 'NOT sending,', msg.receiving ? 'receiving,' : 'NOT receiving,', msg.playing ? 'playing' : 'NOT playing', msg.self ? '' : '(own picture stands still)');
+        case 'screen':
+          setScreen(room, conn.role, msg.on);
+          if (msg.on) return;
+          return callOp(room, async () => { await dropScreen(room, conn.role); await subscribe(room, other(conn.role)); });
+        case 'screen-publish': return callOp(room, () => publishScreen(room, conn.role, msg.jsep, msg.n));
         case 'share-start': return startShare(room);
         case 'share-stop': return share && stopShare(room, share);
         case 'share-answer':

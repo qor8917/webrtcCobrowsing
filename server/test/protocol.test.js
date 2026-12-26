@@ -11,8 +11,10 @@ test('join requires valid room and role', () => {
   assert.equal(validateClient({ type: 'touch', phase: 'start', points: [] }, null), false);
 });
 test('role-restricted messages', () => {
-  assert.equal(validateClient({ type: 'share-start' }, 'customer'), false);
-  assert.equal(validateClient({ type: 'share-start' }, 'agent'), true);
+  for (const type of ['share-start', 'share-stop']) { // either side starts and ends it, once in a room
+    for (const role of ['agent', 'customer']) assert.equal(validateClient({ type }, role), true);
+    assert.equal(validateClient({ type }, null), false);
+  }
   assert.equal(validateClient({ type: 'device', w: 390, h: 756, dpr: 3, ua: 'x' }, 'agent'), false);
 });
 test('device ranges', () => {
@@ -117,11 +119,11 @@ test('net: how a line does, in percent and milliseconds, or that nobody measures
   assert.equal(validateClient({ type: 'net', loss: 0 }, null), false);
 });
 
-test('mark: only the agent draws on the shared screen, a few points at a time', () => {
+test('mark: either side draws on the shared screen, a few points at a time', () => {
   const m = { type: 'mark', id: 3, phase: 'move', points: [[0, 1], [.5, .25]] };
   assert.equal(validateClient(m, 'agent'), true);
   assert.equal(validateClient({ ...m, phase: 'end', points: [] }, 'agent'), true);
-  assert.equal(validateClient(m, 'customer'), false);
+  assert.equal(validateClient(m, 'customer'), true);
   for (const bad of [{ id: -1 }, { id: 1.5 }, { phase: 'x' }, { points: [[0, 2]] }, { points: [[0]] }, { points: [[0, 0, 0]] }, { points: ['a'] }, { points: null }, { points: Array(51).fill([0, 0]) }])
     assert.equal(validateClient({ ...m, ...bad }, 'agent'), false, JSON.stringify(bad));
 });
@@ -148,4 +150,16 @@ test('an offer may carry its number', () => {
     assert.equal(validateClient({ type, jsep }, 'agent'), true);
     assert.equal(validateClient({ type, jsep, n: 'x' }, 'agent'), false);
   }
+});
+
+test('screen: either side says that their picture is now their screen; the app sends the screen by itself', () => {
+  for (const role of ['agent', 'customer']) {
+    assert.deepEqual(parseClientMessage('{"type":"screen","on":true}', role), { type: 'screen', on: true });
+    const offer = { type: 'screen-publish', n: 1, jsep: { type: 'offer', sdp: 'x' } };
+    assert.deepEqual(parseClientMessage(JSON.stringify(offer), role), offer);
+    assert.ok(parseClientMessage('{"type":"call-ice","target":"screen","candidate":null}', role));
+  }
+  assert.equal(parseClientMessage('{"type":"screen"}', 'agent'), null);
+  assert.equal(parseClientMessage('{"type":"screen-publish","jsep":{"type":"answer","sdp":"x"}}', 'agent'), null);
+  assert.equal(parseClientMessage('{"type":"screen","on":true}', null), null);
 });

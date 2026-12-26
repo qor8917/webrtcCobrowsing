@@ -36,7 +36,7 @@ export function initInput({ send, overlay, role, showToast }) {
     lock.hidden = !field || address || document.activeElement !== hidden;
     lock.classList.toggle('on', isPrivate);
     lockBtn.textContent = isPrivate ? '가림 풀기' : '🔒 비공개로 입력';
-    lockText.textContent = !isPrivate ? '' : !hidden.value ? '🔒 상담사에게 안 보여요' : hidden.type === 'password' ? '●'.repeat(hidden.value.length) : hidden.value;
+    lockText.textContent = !isPrivate ? '' : !hidden.value ? '🔒 상대에게 안 보여요' : hidden.type === 'password' ? '●'.repeat(hidden.value.length) : hidden.value;
     lockText.scrollLeft = lockText.scrollWidth; // the end is what is being typed
   }
   const placeLock = () => { const v = window.visualViewport; if (v) lock.style.bottom = Math.max(0, innerHeight - v.height - v.offsetTop) + 'px'; };
@@ -143,7 +143,7 @@ export function initInput({ send, overlay, role, showToast }) {
     // inside the tap. An agent's mouse click opens it on the focus reply.
     // The address bar sends no focus reply.
     const hit = click && e.type === 'pointerup' && hitEditable(editables, click.x, click.y);
-    if (hit?.private && role === 'agent') showToast?.('고객이 가린 칸이에요');
+    if (hit?.private && role === 'agent') showToast?.('상대가 가린 칸이에요');
     if (hit && (role === 'customer' || click.path === 'finger' || hit.inputType === 'address')) openKeyboard(hit);
     else if (click && address) leaveAddress();
   };

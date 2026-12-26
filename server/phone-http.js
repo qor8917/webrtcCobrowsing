@@ -24,7 +24,7 @@ export const createPhoneApi = ({ phone, isAgent, publicKey, origin }) => async (
     if (what !== 'me') return out(404, {});
     const base = { origin: origin(), key: publicKey };
     if (!person) return out(as === 'agent' && !isAgent(req.headers.cookie) ? 401 : 200, { ...base, nobody: true });
-    return out(200, { ...base, ...phone.me(as, person) }, phone.cookie(as, person.id));
+    return out(200, { ...base, ...phone.me(as, person, { app: url.searchParams.has('app') }) }, phone.cookie(as, person.id));
   }
   if (req.method !== 'POST') return out(405, {});
   let raw = '';

@@ -51,12 +51,13 @@ export function askTapToUnmute(unmute) {
 
 // Each call video is capped at 1Mbps (a ceiling: WebRTC's congestion control still goes lower on a bad link).
 export const MAX_VIDEO_BPS = 1_000_000;
-export async function capVideoBitrate(pc) {
+export const MAX_SCREEN_BPS = 2_500_000; // small writing has to stay readable
+export async function capVideoBitrate(pc, bps = MAX_VIDEO_BPS) {
   for (const s of pc.getSenders()) {
     if (s.track?.kind !== 'video') continue;
     const p = s.getParameters();
     if (!p.encodings?.length) p.encodings = [{}];
-    p.encodings.forEach(e => { e.maxBitrate = MAX_VIDEO_BPS; });
+    p.encodings.forEach(e => { e.maxBitrate = bps; });
     await s.setParameters(p).catch(e => console.warn('bitrate cap', e.message));
   }
 }
@@ -74,7 +75,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: 'user' } });
   localVideo.srcObject = stream;
   let offers = 0; // each offer has a number and its answer the same one: back from another app, two can be under way at once
-  let pub = null, sub = null, facing = 'user', switching = false, closed = false;
+  let pub = null, sub = null, facing = 'user', switching = false, closed = false, screen = null, onScreen;
   const newPc = target => {
     const pc = new RTCPeerConnection(); // Janus announces its own reachable address (nat_1_1_mapping): no STUN
     pc.onicecandidate = e => { if (pc === (target === 'pub' ? pub : sub)) send({ type: 'call-ice', target, candidate: e.candidate }); };
@@ -87,9 +88,9 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     me.onconnectionstatechange = () => {
       if (me.connectionState === 'failed') setTimeout(() => { if (pub === me && !closed) publish().catch(console.error); }, 1000);
     };
-    stream.getTracks().forEach(t => pub.addTransceiver(t, { direction: 'sendonly', streams: [stream] }));
+    stream.getTracks().map(t => t.kind === 'video' && screen ? screen : t).forEach(t => pub.addTransceiver(t, { direction: 'sendonly', streams: [stream] }));
     await me.setLocalDescription(await me.createOffer());
-    await capVideoBitrate(me); // encodings exist only after setLocalDescription
+    await capVideoBitrate(me, screen ? MAX_SCREEN_BPS : undefined); // encodings exist only after setLocalDescription
     if (pub === me) send({ type: 'call-publish', n, jsep: { type: 'offer', sdp: me.localDescription.sdp } });
   }
 
@@ -125,6 +126,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
         stream.removeTrack(old);
         stream.addTrack(next);
         guard(next);
+        if (kind === 'video' && screen) continue; // theirs again when the screen ends
         if (kind === 'video') localVideo.srcObject = stream;
         await pub?.getSenders().find(s => s.track?.kind === kind)?.replaceTrack(next);
       }
@@ -166,14 +168,51 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     } finally { switching = false; }
   }
 
+  // Our own screen in place of the camera, on the same connection; the voice goes on. Only computers can: phone browsers have no
+  // getDisplayMedia. False when the person thought better of it.
+  async function showOut(track, bps) {
+    await pub?.getSenders().find(s => s.track?.kind === 'video')?.replaceTrack(track);
+    if (pub) await capVideoBitrate(pub, bps);
+  }
+  async function startScreen(changed) {
+    let shown;
+    try { shown = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: 15 } }, audio: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' }); }
+    catch (e) { if (e.name === 'NotAllowedError') return false; throw e; }
+    const [track] = shown.getTracks();
+    if (closed) { track.stop(); return false; }
+    screen = track;
+    onScreen = changed;
+    track.contentHint = 'detail'; // rather fewer pictures than blurred ones
+    track.onended = stopScreen; // the browser's own stop button
+    localVideo.srcObject = shown;
+    await showOut(track, MAX_SCREEN_BPS);
+    send({ type: 'screen', on: true });
+    onScreen(true);
+    return true;
+  }
+  async function stopScreen() {
+    if (!screen) return;
+    screen.stop();
+    screen = null;
+    localVideo.srcObject = stream;
+    await showOut(stream.getTracks().find(t => t.kind === 'video'), MAX_VIDEO_BPS);
+    send({ type: 'screen', on: false });
+    onScreen(false);
+    revive(); // the camera may have been lost meanwhile
+  }
+
   return {
     stream,
     switchCamera,
+    startScreen,
+    stopScreen,
+    get screen() { return screen; },
     get pub() { return pub; },
     get sub() { return sub; },
-    close() { closed = true; stream.getTracks().forEach(t => t.stop()); pub?.close(); sub?.close(); },
+    close() { closed = true; screen?.stop(); stream.getTracks().forEach(t => t.stop()); pub?.close(); sub?.close(); },
     async onMessage(m) {
       // a socket-only reconnect keeps the media flowing: the server says we're still published
+      if (m.type === 'joined' && screen) send({ type: 'screen', on: true }); // a restarted server does not know
       if (m.type === 'joined' && !m.published) return publish();
       if (m.type === 'call-pub-answer') return m.n === offers ? pub?.setRemoteDescription(m.jsep) : undefined;
       if (m.type === 'call-offer') return watch(m.jsep);

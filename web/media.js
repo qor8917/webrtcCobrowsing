@@ -37,7 +37,8 @@ export function createNudge(video, play) {
   };
 }
 
-export function startMediaWatch({ send, call }) {
+// sharing(): our app sends the phone's screen: they are in another app on purpose
+export function startMediaWatch({ send, call, sharing = () => false }) {
   const look = createWatch();
   const local = document.getElementById('local'), remote = document.getElementById('remote');
   const own = createNudge(local, () => local.play().catch(() => {}));
@@ -51,8 +52,9 @@ export function startMediaWatch({ send, call }) {
   setInterval(async () => {
     const c = call();
     if (!c) return;
-    const track = c.stream.getTracks().find(t => t.kind === 'video'), got = await frames(c.sub, 'inbound-rtp', 'framesDecoded');
-    const m = look({ hidden: document.hidden, track, sent: await frames(c.pub, 'outbound-rtp', 'framesSent'), got,
+    // showing their screen, they are in another window on purpose
+    const track = c.screen ?? c.stream.getTracks().find(t => t.kind === 'video'), got = await frames(c.sub, 'inbound-rtp', 'framesDecoded');
+    const m = look({ hidden: document.hidden && !c.screen && !sharing(), track, sent: await frames(c.pub, 'outbound-rtp', 'framesSent'), got,
       shown: remote.currentTime, mine: local.currentTime });
     own(!document.hidden && track?.readyState === 'live' && !track.muted);
     other(!document.hidden && got > gotBefore);

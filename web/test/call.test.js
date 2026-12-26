@@ -369,3 +369,32 @@ test('back from another app: both pictures play on (a browser may have paused th
   assert.deepEqual(played, ['own', 'other']);
   c.close = null;
 });
+
+test('own screen: takes the place of the camera on the same connection, and gives it back', async () => {
+  const cam = { kind: 'video', stop() { this.stopped = true; } }, mic = { kind: 'audio', stop() {} };
+  const shown = { kind: 'video', stop() { this.stopped = true; } };
+  const had = navigator.mediaDevices;
+  navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [mic, cam] }), getDisplayMedia: async () => ({ getTracks: () => [shown] }) };
+  try {
+    const { c, sent } = await call();
+    await c.onMessage({ type: 'joined', published: false });
+    const out = { track: cam, async replaceTrack(t) { this.track = t; }, getParameters: () => ({ encodings: [{}] }), async setParameters(p) { this.bps = p.encodings[0].maxBitrate; } };
+    c.pub.getSenders = () => [{ track: mic }, out];
+    const states = [];
+    assert.equal(await c.startScreen(on => states.push(on)), true);
+    assert.equal(out.track, shown);
+    assert.ok(out.bps > 1_000_000, 'small writing needs more');
+    assert.deepEqual(sent.at(-1), { type: 'screen', on: true });
+    assert.ok(!cam.stopped);
+    await c.onMessage({ type: 'joined', published: true }); // the server may have been restarted
+    assert.equal(sent.filter(m => m.type === 'screen').length, 2);
+    await shown.onended(); // the browser's own stop button
+    assert.equal(out.track, cam);
+    assert.equal(out.bps, 1_000_000);
+    assert.deepEqual(sent.at(-1), { type: 'screen', on: false });
+    assert.deepEqual(states, [true, false]);
+    await c.startScreen(() => {});
+    c.close();
+    assert.ok(shown.stopped);
+  } finally { navigator.mediaDevices = had; }
+});

@@ -1,11 +1,12 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>상담사 로그인</title><link rel="stylesheet" href="style.css">
+<title>상담사 로그인</title><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="phone.css">
 <body class="landing">
+<span class="logo"></span>
 <h1>상담사 로그인</h1>
 <form method="post" action="/login" class="login">
   <input type="hidden" name="next">
-  <input name="name" aria-label="이름" placeholder="이름 (처음이면 비워 두세요)" maxlength="30" autocomplete="username">
-  <input type="password" name="password" aria-label="비밀번호" placeholder="비밀번호" autocomplete="current-password" required autofocus>
+  <label>이름<input name="name" placeholder="처음이면 비워 두세요" maxlength="30" autocomplete="username"></label>
+  <label>비밀번호<input type="password" name="password" autocomplete="current-password" required autofocus></label>
   <button>들어가기</button>
   <p id="error" role="alert"></p>
 </form>
@@ -19,3 +20,4 @@ document.getElementById('error').textContent = {
   wrong: '비밀번호가 맞지 않아요', locked: '여러 번 틀려서 잠시 막혔어요. 1분 뒤에 다시 해 주세요',
 }[q.get('error')] ?? '';
 </script>
+<script type="module">import { mountLogo } from './logo.js'; mountLogo(document.querySelector('.logo'));</script>

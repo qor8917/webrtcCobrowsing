@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { createPhone } from '../phone.js';
 
-let dir, phone, pushed, inRoom, lee, kim, clock;
+let dir, phone, pushed, inRoom, openRooms, ongoing, isOver, hung, lee, kim, clock;
 const sub = n => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/' + n, keys: { p256dh: 'p', auth: 'a' } });
 const make = () => createPhone({ file: path.join(dir, 'phone.json'), secret: 's', now: () => clock,
   push: async (s, m) => { pushed.push([s.endpoint.split('/').at(-1), m.type, m.reason ?? m.name]); return s.endpoint.endsWith('dead') ? 'gone' : 'ok'; },
-  occupied: (room, role) => inRoom.has(role) });
+  occupied: (room, role) => inRoom.has(role), isOpen: () => openRooms, isOngoing: () => ongoing, isOver: () => isOver, hangUp: async (room, role) => { hung.push(role); ongoing = false; } });
 const pass = ms => { for (let t = 0; t < ms; t += 1000) { clock += 1000; mock.timers.tick(1000); } };
+// the caller's page asks every second how it goes
+const waiting = (ms, as, me, call) => { for (let t = 0; t < ms; t += 1000) { pass(1000); phone.act(as, me, 'status', { call }); } };
 const cookieOf = set => set.split(';')[0];
 const enrol = async (agent, name, as) => {
   const { body: { code } } = phone.act('agent', agent, 'invite', { name });
@@ -20,7 +22,7 @@ const enrol = async (agent, name, as) => {
 
 beforeEach(async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phone-')); pushed = []; inRoom = new Set(); clock = 1e12;
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phone-')); pushed = []; inRoom = new Set(); openRooms = ongoing = false; hung = []; isOver = false; clock = 1e12;
   phone = make();
   lee = phone.who('agent', cookieOf((await phone.register('이상담', '1234')).cookie));
   kim = (await enrol(lee, '김고객')).who;
@@ -84,9 +86,9 @@ test('the customer calls: only their agent rings, again and again, and after the
 
 test('nobody answers: over after 5 minutes, missed for both; turned down is told as well', () => {
   const { call } = phone.act('agent', lee, 'call', { to: kim.id }).body;
-  pass(295_000);
+  waiting(295_000, 'agent', lee, call);
   assert.equal(phone.act('agent', lee, 'status', { call }).body.state, 'ringing');
-  pass(6000);
+  waiting(6000, 'agent', lee, call);
   assert.equal(phone.act('agent', lee, 'status', { call }).body.state, 'missed');
   assert.deepEqual(pushed.at(-1), ['kim', 'end', 'missed']);
   assert.equal(phone.me('customer', kim).calls[0].result, 'missed');
@@ -165,4 +167,66 @@ test('hung up within seconds and back at the list: free at once', () => {
   assert.equal(phone.act('agent', lee, 'call', { to: kim.id }).body.error, 'busy', 'still on the way into the room');
   phone.me('agent', lee); phone.me('customer', kim);
   assert.ok(phone.act('agent', lee, 'call', { to: kim.id }).body.call);
+});
+
+test('the caller is gone (phone off, no network): the ringing stops within half a minute, a short gap does no harm', () => {
+  const { call } = phone.act('agent', lee, 'call', { to: kim.id }).body;
+  waiting(10_000, 'agent', lee, call);
+  pass(15_000);
+  assert.equal(phone.act('agent', lee, 'status', { call }).body.state, 'ringing');
+  for (let i = 0; i < 25; i++) { pass(1000); phone.act('customer', kim, 'status', { call }); } // the called one asking is no sign of the caller
+  assert.deepEqual(pushed.at(-1), ['kim', 'end', 'missed']);
+  assert.deepEqual(phone.act('agent', lee, 'status', { call }).body, { state: 'missed', lost: true });
+  pushed.length = 0; pass(9000);
+  assert.deepEqual(pushed, []);
+});
+
+test('out of a call that is still open: the list leads back in, and so does calling them; not once it is over', () => {
+  const { call } = phone.act('agent', lee, 'call', { to: kim.id }).body;
+  const { url } = phone.act('customer', kim, 'answer', { call, accept: true }).body;
+  openRooms = ongoing = true; inRoom.add('agent'); clock += 120e3;
+  assert.deepEqual(phone.me('customer', kim).current, { name: '이상담', url });
+  assert.equal(phone.me('agent', lee).current.name, '김고객');
+  assert.equal(phone.act('customer', kim, 'call', { to: lee.id }).body.url, url);
+  openRooms = ongoing = false; inRoom.clear();
+  assert.equal(phone.me('customer', kim).current, null);
+  assert.ok(phone.act('customer', kim, 'call', { to: lee.id }).body.call, 'a new call');
+});
+
+test('out of a call by the back button: ending it from the list, and then nothing holds them any more', () => {
+  const { call } = phone.act('agent', lee, 'call', { to: kim.id }).body;
+  phone.act('customer', kim, 'answer', { call, accept: true });
+  openRooms = ongoing = true; inRoom.add('agent');
+  assert.ok(phone.me('customer', kim).current);
+  assert.equal(phone.act('customer', kim, 'hangup', {}).status, 200);
+  assert.deepEqual(hung, ['customer']);
+  assert.equal(phone.me('customer', kim).current, null);
+  assert.match(phone.act('customer', kim, 'call', { to: lee.id }).body.url, /customer/, 'the agent still sits in there: calling leads to them');
+  phone.act('customer', kim, 'hangup', {});
+  assert.equal(hung.length, 1, 'nothing left to end');
+});
+
+test('a call that ended within seconds holds nobody, even if their page still says so', () => {
+  const { call } = phone.act('customer', kim, 'call', { to: lee.id }).body;
+  phone.act('agent', lee, 'answer', { call, accept: true });
+  isOver = true;
+  assert.ok(phone.act('customer', kim, 'call', { to: lee.id }).body.call);
+});
+
+test('our app has no web push: while it is open it asks again and again, and can be called; closed it cannot', async () => {
+  const { who: park } = await enrol(lee, '박고객');
+  const seen = () => phone.me('agent', lee).people.find(p => p.name === '박고객');
+  assert.deepEqual([seen().ready, seen().app], [false, false]);
+  assert.equal(phone.act('agent', lee, 'call', { to: park.id }).body.error, 'off');
+  phone.me('customer', park, { app: true });
+  assert.deepEqual([seen().ready, seen().app], [true, true]);
+  const { body: { call } } = phone.act('agent', lee, 'call', { to: park.id });
+  assert.ok(call);
+  assert.equal(phone.me('customer', park, { app: true }).ringing.call, call);
+  assert.ok(phone.act('customer', park, 'answer', { call, accept: true }).body.url);
+  pass(16_000);
+  assert.deepEqual([seen().ready, seen().app], [false, true]);
+  assert.equal(phone.act('agent', lee, 'call', { to: park.id }).body.error, 'closed');
+  phone = make();
+  assert.equal(phone.me('agent', lee).people.find(p => p.name === '박고객').app, true, 'known after a restart as well');
 });

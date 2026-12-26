@@ -1,25 +1,34 @@
 <!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<title>상담</title><link rel="stylesheet" href="style.css">
+<title>상담</title><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="style.css">
 <body class="call customer">
-<video id="remote" autoplay playsinline></video>
-<p id="status">상담사를 기다리는 중이에요</p>
+<video id="remote" poster="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" autoplay playsinline></video>
+<p id="status">상대를 기다리는 중이에요</p>
 <section id="stage" class="hidden"></section>
-<video id="local" autoplay playsinline muted></video>
+<video id="local" poster="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" autoplay playsinline muted></video>
 <button id="more" type="button" aria-controls="bar"><span class="icon"></span></button>
+<section id="panel" class="hidden" aria-label="설정">
+  <button id="copy" type="button" class="tile"><span class="icon"></span><span class="label"></span></button>
+  <button id="share" type="button" class="tile" disabled><span class="icon"></span><span class="label"></span></button>
+  <button id="screen" type="button" class="tile" disabled><span class="icon"></span><span class="label"></span></button>
+</section>
 <nav id="bar">
   <button id="leave" type="button" class="round leave"><span class="icon"></span></button>
   <button id="mic" type="button" class="round" disabled><span class="icon"></span></button>
   <button id="cam" type="button" class="round" disabled><span class="icon"></span></button>
   <button id="flip" type="button" class="round" hidden><span class="icon"></span></button>
+  <button id="draw" type="button" class="round" aria-pressed="false"><span class="icon"></span></button>
+  <button id="settings" type="button" class="round" aria-expanded="false" aria-controls="panel"><span class="icon"></span></button>
 </nav>
+<button id="drawing" type="button" hidden>설명 중이에요. 누르거나 끌면 상대에게 보여요 <b>끝내기</b></button>
 <script type="module">
 import { connect, startCall } from './call.js';
 import { deviceInfo, shouldResendDevice, isRoomId, UA_HINTS, uaMeta } from './lib.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
 import { createInputChannel } from './input-channel.js';
-import { initControls, initSmall, endCall, initNet, initAway } from './ui.js';
+import { initControls, initSmall, endCall, initNet, initAway, guardBack, askLeave, showCameraTrouble } from './ui.js';
+import { initTools } from './tools.js';
 import { startNet } from './net.js';
 import { startMediaWatch } from './media.js';
 const room = new URLSearchParams(location.search).get('room');
@@ -29,7 +38,10 @@ if (!isRoomId(room)) {
 }
 const $ = id => document.getElementById(id);
 let call = null;
-const withStream = initControls({ $, leave: () => endCall({ sock, channel, call, ...(new URLSearchParams(location.search).has('phone') && { home: 'phone.html?as=customer', homeText: '전화 목록으로' }) }) });
+const phone = new URLSearchParams(location.search).has('phone'); // came from a call (phone.html)
+let joined = false;
+const leave = (by = 'me', title = '상담을 끝냈어요') => endCall({ sock, channel, call, unguard, title, ...(phone && { go: `phone.html?as=customer&over=${by}` }) });
+const withStream = initControls({ $, leave: askLeave({ title: '상담을 끝낼까요?', text: '상대 쪽도 함께 끝나요.', yes: '끝내기', no: '계속하기' }, () => leave()) });
 const small = initSmall({ $ });
 // Chromium only (Safari has none): the client hints the shared browser should send as this device
 const uaData = uaMeta(await navigator.userAgentData?.getHighEntropyValues(UA_HINTS).catch(() => null));
@@ -46,28 +58,33 @@ const waiting = $('status').textContent;
 const sock = connect({ room, role: 'customer', onMessage: async m => {
   if (m.type === 'no-room') $('status').textContent = '아직 열리지 않았거나 끝난 상담이에요. 상담사가 열면 자동으로 들어가요.';
   if (m.type === 'taken') $('status').textContent = '이미 다른 기기나 브라우저로 들어간 상담이에요. 처음 연 곳에서 이어서 하거나, 상담사에게 새 링크를 받아 주세요.';
-  if (m.type === 'joined') $('status').textContent = waiting;
+  if (m.type === 'ended') return leave('other', joined ? '상대가 상담을 끝냈어요' : '끝난 상담이에요');
+  if (m.type === 'joined') { joined = true; $('status').textContent = waiting; }
   // the server ignores a same-size device, so resending on every (re)join is harmless
   if (m.type === 'joined') { const d = device(); sendDevice(changed(d) ? d : lastDev); }
   for (const h of handlers) await h(m);
 } });
 const cb = initCobrowse({ send: sock.send, role: 'customer', root: $('stage'), onSharing: on => {
   $('stage').classList.toggle('hidden', !on);
-  small.setSharing(on);
+  small.set('sharing', on);
+  tools.onSharing(on);
 } });
 handlers.push(cb.onMessage);
+const unguard = guardBack(cb.showToast);
 handlers.push(initNet());
 handlers.push(initAway());
 startNet({ send: sock.sendNow, pcs: () => [cb.pc, call?.sub] });
-startMediaWatch({ send: sock.sendNow, call: () => call });
+startMediaWatch({ send: sock.sendNow, call: () => call, sharing: () => tools.showsScreen() });
 const channel = createInputChannel({ send: sock.send });
 handlers.push(channel.onMessage);
+const tools = initTools({ $, small, send: sock.send, draw: channel.send, cb, call: () => call, link: null }); // their own link lets in nobody else
+handlers.push(tools.onMessage);
 const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'customer' });
 handlers.push(m => {
   if (m.type === 'editables') input.setEditables(m.items);
   if (m.type === 'focus') input.onFocus(m);
 });
 sock.hold(startCall({ send: sock.send, localVideo: $('local'), remoteVideo: $('remote') })
-  .then(c => { call = c; handlers.push(c.onMessage); withStream(c.stream, { switchCamera: c.switchCamera, showToast: cb.showToast }); })
-  .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); }));
+  .then(c => { call = c; handlers.push(c.onMessage); withStream(c.stream, { switchCamera: c.switchCamera, showToast: cb.showToast }); tools.update(); })
+  .catch(e => { console.error(e); showCameraTrouble(e); }));
 </script>

@@ -26,12 +26,15 @@ const RULES = {
   // the call: each side publishes to the Janus VideoRoom (offer) and answers the server's offer for the other side's feed
   'call-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string' && (m.n === undefined || isInt(m.n, 0, 1e9))],
   'call-answer': [ANY, m => isObj(m.jsep) && m.jsep.type === 'answer' && typeof m.jsep.sdp === 'string'],
-  'call-ice': [ANY, m => ['pub', 'sub', 'input'].includes(m.target) && (m.candidate === null || isObj(m.candidate))],
+  'call-ice': [ANY, m => ['pub', 'sub', 'input', 'screen'].includes(m.target) && (m.candidate === null || isObj(m.candidate))],
   // the data channel for what they do on the shared screen (web/input-channel.js)
   'input-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string' && (m.n === undefined || isInt(m.n, 0, 1e9))],
   leave: [ANY, () => true], // the call's own button: no reconnect grace
-  'share-start': [['agent'], () => true],
-  'share-stop': [['agent'], () => true],
+  screen: [ANY, m => typeof m.on === 'boolean'], // their own screen goes out in place of their camera
+  // our app sends the phone's screen on a connection of its own (web/app-screen.js)
+  'screen-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string' && (m.n === undefined || isInt(m.n, 0, 1e9))],
+  'share-start': [ANY, () => true],
+  'share-stop': [ANY, () => true],
   'share-answer': [ANY, m => isObj(m.jsep) && m.jsep.type === 'answer' && typeof m.jsep.sdp === 'string'],
   'share-ice': [ANY, m => m.candidate === null || isObj(m.candidate)],
   touch: [ANY, m => ['start', 'move', 'end', 'cancel'].includes(m.phase) && Array.isArray(m.points) && m.points.length <= 5
@@ -45,8 +48,8 @@ const RULES = {
   text: [ANY, m => isStr(m.value, 10000) && isInt(m.selStart, 0, 10000) && isInt(m.selEnd, 0, 10000)],
   // the field the customer is typing in: dots for the agent, or readable again (browser/inject.js)
   private: [['customer'], m => typeof m.on === 'boolean'],
-  // the agent points something out to the customer (web/marks.js)
-  mark: [['agent'], m => isInt(m.id, 0, 1e9) && ['start', 'move', 'end'].includes(m.phase) && Array.isArray(m.points) && m.points.length <= 50
+  // one points something out to the other (web/marks.js)
+  mark: [ANY, m => isInt(m.id, 0, 1e9) && ['start', 'move', 'end'].includes(m.phase) && Array.isArray(m.points) && m.points.length <= 50
     && m.points.every(p => Array.isArray(p) && p.length === 2 && p.every(isUnit))],
   'file-reply': [ANY, m => isStr(m.id, 16) && Array.isArray(m.files)
     && m.files.every(f => isObj(f) && isStr(f.name, 255) && typeof f.data === 'string')

@@ -1,103 +1,74 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>상담사</title><link rel="stylesheet" href="style.css">
+<title>상담사</title><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="style.css">
 <body class="call agent">
-<video id="remote" autoplay playsinline></video>
-<p id="status">고객을 기다리는 중이에요. 설정에서 초대 링크를 복사해 보내 주세요.</p>
+<video id="remote" poster="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" autoplay playsinline></video>
+<p id="status">상대를 기다리는 중이에요. 설정에서 초대 링크를 복사해 보내 주세요.</p>
 <section id="stage" class="hidden"></section>
-<video id="local" autoplay playsinline muted></video>
+<video id="local" poster="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" autoplay playsinline muted></video>
 <button id="more" type="button" aria-controls="bar"><span class="icon"></span></button>
 <section id="panel" class="hidden" aria-label="설정">
   <button id="copy" type="button" class="tile"><span class="icon"></span><span class="label"></span></button>
   <button id="share" type="button" class="tile" disabled><span class="icon"></span><span class="label"></span></button>
+  <button id="screen" type="button" class="tile" disabled><span class="icon"></span><span class="label"></span></button>
 </section>
 <nav id="bar">
   <button id="leave" type="button" class="round leave"><span class="icon"></span></button>
   <button id="mic" type="button" class="round" disabled><span class="icon"></span></button>
   <button id="cam" type="button" class="round" disabled><span class="icon"></span></button>
+  <button id="flip" type="button" class="round" hidden><span class="icon"></span></button>
   <button id="draw" type="button" class="round" aria-pressed="false"><span class="icon"></span></button>
   <button id="settings" type="button" class="round" aria-expanded="false" aria-controls="panel"><span class="icon"></span></button>
 </nav>
-<button id="drawing" type="button" hidden>설명 중이에요. 클릭하거나 드래그하면 고객에게 보여요 <b>끝내기</b></button>
+<button id="drawing" type="button" hidden>설명 중이에요. 누르거나 끌면 상대에게 보여요 <b>끝내기</b></button>
 <script type="module">
 import { connect, startCall } from './call.js';
 import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
 import { createInputChannel } from './input-channel.js';
-import { initControls, initSmall, endCall, setIcon, initNet, initAway } from './ui.js';
+import { initControls, initSmall, endCall, initNet, initAway, guardBack, askLeave, showCameraTrouble } from './ui.js';
+import { initTools } from './tools.js';
 import { startNet } from './net.js';
 import { startMediaWatch } from './media.js';
-import { initDrawing } from './marks.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!room) location.href = './';
 const phone = new URLSearchParams(location.search).has('phone'); // came from a call (phone.html)
-const link = `${location.origin}/customer.html?room=${room}`;
 const $ = id => document.getElementById(id);
+if (phone) $('status').textContent = '상대가 들어오는 중이에요';
 let call = null;
-const withStream = initControls({ $, leave: () => endCall({ sock, channel, call, ...(phone ? { home: 'phone.html?as=agent', homeText: '전화 목록으로' } : { home: './' }) }) });
+let joined = false;
+const leave = (by = 'me', title = '상담을 끝냈어요') => endCall({ sock, channel, call, unguard, title, ...(phone ? { go: `phone.html?as=agent&over=${by}` } : { home: './' }) });
+const withStream = initControls({ $, leave: askLeave({ title: '상담을 끝낼까요?', text: '상대 쪽도 함께 끝나요.', yes: '끝내기', no: '계속하기' }, () => leave()) });
 const small = initSmall({ $ });
 
-const showPanel = on => {
-  $('panel').classList.toggle('hidden', !on);
-  $('settings').setAttribute('aria-expanded', on);
-};
-setIcon($('settings'), 'settings', '설정');
-$('settings').onclick = () => showPanel($('panel').classList.contains('hidden'));
-$('panel').onclick = e => { if (e.target.closest('.tile')) showPanel(false); };
-
-setIcon($('copy'), 'link', '초대 링크 복사');
-$('copy').onclick = async () => {
-  // a localhost link can't be opened from the phone; the page has to be opened via the PC's LAN IP
-  if (['localhost', '127.0.0.1'].includes(location.hostname)) return cb.showToast('이 주소의 링크는 폰에서 열 수 없어요. 이 페이지를 https://<PC의 IP>:8443 으로 다시 열어 주세요.');
-  try { await navigator.clipboard.writeText(link); cb.showToast('초대 링크를 복사했어요'); }
-  catch { prompt('초대 링크를 복사해 주세요', link); }
-};
-
 const handlers = [];
-let joined = false, sharing = false, starting = false;
-const updateShare = () => {
-  $('share').disabled = !joined || starting;
-  $('share').classList.toggle('off', sharing);
-  setIcon($('share'), 'screen', sharing ? '공유 종료' : starting ? '시작 중…' : '화면 공유');
-};
-updateShare();
 const sock = connect({ room, role: 'agent', onMessage: async m => {
   // the login ran out while this page was open
   if (m.type === 'login-required') { location.href = '/login.html?next=' + encodeURIComponent(location.pathname + location.search); return; }
-  if (m.type === 'joined') { joined = true; updateShare(); }
+  if (m.type === 'ended') return leave('other', joined ? '상대가 상담을 끝냈어요' : '끝난 상담이에요');
+  if (m.type === 'joined') joined = true;
   for (const h of handlers) await h(m);
 } });
 const cb = initCobrowse({ send: sock.send, role: 'agent', root: $('stage'), onSharing: on => {
-  sharing = on; starting = false;
   $('stage').classList.toggle('hidden', !on);
-  small.setSharing(on);
-  if (!on) drawing.set(false);
-  updateShare();
+  small.set('sharing', on);
+  tools.onSharing(on);
 } });
 handlers.push(cb.onMessage);
+const unguard = guardBack(cb.showToast);
 handlers.push(initNet());
 handlers.push(initAway());
 startNet({ send: sock.sendNow, pcs: () => [cb.pc, call?.sub] });
-startMediaWatch({ send: sock.sendNow, call: () => call });
+startMediaWatch({ send: sock.sendNow, call: () => call, sharing: () => tools.showsScreen() });
 const channel = createInputChannel({ send: sock.send });
 handlers.push(channel.onMessage);
-const drawing = initDrawing({ layer: cb.layer, draw: cb.draw, send: channel.send, onChange: on => {
-  $('draw').setAttribute('aria-pressed', on);
-  $('drawing').hidden = !on;
-} });
-setIcon($('draw'), 'draw', '화면에 그려서 설명');
-$('draw').onclick = drawing.toggle;
-$('drawing').onclick = () => drawing.set(false);
+const tools = initTools({ $, small, send: sock.send, draw: channel.send, cb, call: () => call, link: phone ? null : `${location.origin}/customer.html?room=${room}` });
+handlers.push(tools.onMessage);
 const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'agent', showToast: cb.showToast });
 handlers.push(m => {
   if (m.type === 'editables') input.setEditables(m.items);
   if (m.type === 'focus') input.onFocus(m);
 });
-$('share').onclick = () => {
-  if (sharing) sock.send({ type: 'share-stop' });
-  else { starting = true; sock.send({ type: 'share-start' }); cb.showToast('화면 공유를 시작하고 있어요'); }
-  updateShare();
-};
 sock.hold(startCall({ send: sock.send, localVideo: $('local'), remoteVideo: $('remote') })
-  .then(c => { call = c; handlers.push(c.onMessage); withStream(c.stream); })
-  .catch(e => { console.error(e); alert('카메라/마이크를 사용할 수 없어요: ' + e.message); }));
+  .then(c => { call = c; handlers.push(c.onMessage); withStream(c.stream, { switchCamera: c.switchCamera, showToast: cb.showToast }); tools.update(); })
+  .catch(e => { console.error(e); showCameraTrouble(e); }));
 </script>

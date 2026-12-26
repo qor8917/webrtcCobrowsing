@@ -127,7 +127,7 @@ test('a channel that could not be set up leaves nothing open', async () => {
   assert.equal(c.sent.some(m => m.type === 'input-answer'), false);
 });
 
-test("the agent's marks go to the customer's page, never to the shared browser, and only during a share", async () => {
+test("marks go to the other side's page, never to the shared browser, and only during a share", async () => {
   const mark = { type: 'mark', id: 0, phase: 'start', points: [[.5, .5]] };
   const pa = await publish(a), pc = await publish(c);
   const marks = conn => conn.sent.filter(m => m.type === 'mark');
@@ -138,13 +138,26 @@ test("the agent's marks go to the customer's page, never to the shared browser, 
   assert.deepEqual(marks(c), [mark]);
   n = 0;
   say(pc, mark);
-  assert.equal(marks(a).length, 0);
+  assert.deepEqual(marks(a), [mark]);
+  assert.deepEqual(marks(c), [mark], 'not back to who drew it');
   assert.equal(marks(box.conn).length, 0);
   // drawing is not using the page: a file picker still goes to whoever clicked last
   n = 0; say(pc, { type: 'touch', phase: 'start', points: [{ x: .1, y: .1, id: 0 }] });
   say(pa, mark);
   await rooms.onAgentMessage(box.conn, { type: 'filechooser', id: 'f' });
   assert.equal(c.sent.at(-1).type, 'filechooser');
+});
+
+test('marks also go over while one of them shows their own screen, both ways, and no longer once it ended', async () => {
+  const mark = { type: 'mark', id: 0, phase: 'start', points: [[.5, .5]] };
+  const pa = await publish(a), pc = await publish(c);
+  const marks = conn => conn.sent.filter(m => m.type === 'mark').length;
+  await rooms.onClientMessage(c, { type: 'screen', on: true });
+  say(pa, mark); say(pc, mark);
+  assert.deepEqual([marks(a), marks(c)], [1, 1]);
+  await rooms.onClientMessage(c, { type: 'screen', on: false });
+  say(pa, mark);
+  assert.equal(marks(c), 1);
 });
 
 test('what is in a private field never leaves the server, not even to whoever is in as the customer', async () => {
@@ -158,19 +171,26 @@ test('what is in a private field never leaves the server, not even to whoever is
   assert.deepEqual(c.sent.at(-1), a.sent.at(-1));
 });
 
+// off without a goodbye (phone switched off), and not back in time
+async function gone(conn) {
+  await rooms.onClientClose(conn);
+  mock.timers.tick(30_000);
+  await new Promise(r => setImmediate(r));
+}
+
 test('the shared browser is told when the agent has no customer to ask', async () => {
   const pa = await publish(a);
   await share();
   say(pa, KEY);
   assert.deepEqual(box.conn.sent.at(-1), { ...KEY, from: 'agent' });
-  await rooms.onClientMessage(c, { type: 'leave' });
+  await gone(c);
   await share();
   say(pa, KEY);
   assert.deepEqual(box.conn.sent.at(-1), { ...KEY, from: 'agent', alone: true });
 });
 
 test('an agent alone may use a private field (a password), but still not read it', async () => {
-  await rooms.onClientMessage(c, { type: 'leave' });
+  await gone(c);
   await share();
   await rooms.onAgentMessage(box.conn, { type: 'focus', editable: true, inputType: 'password', value: 'x', private: true });
   assert.deepEqual(a.sent.at(-1), { type: 'focus', editable: true, inputType: 'password', private: false });
