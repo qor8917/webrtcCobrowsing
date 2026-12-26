@@ -334,6 +334,27 @@ test('the button pressed with nothing missing: the page is told so, not left wit
   assert.deepEqual([p.states.at(-1).audio, p.states.at(-1).video, p.states.at(-1).trouble], [true, true, null]);
 });
 
+test('a silent microphone is let go of only once the new one is open, a camera before: Android stays in its call mode', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const was = {}, seen = [];
+  const p = await phone(kind => { seen.push([kind, was[kind].readyState]); }); t.after(p.undo);
+  Object.assign(was, { audio: p.of('audio'), video: p.of('video') });
+  p.see(false); was.video.muted = was.audio.muted = true; p.see(true);
+  t.mock.timers.tick(1500); await settle();
+  assert.deepEqual(seen, [['audio', 'live'], ['video', 'ended']]);
+  assert.equal(was.audio.readyState, 'ended');
+});
+
+test('the end of a call: the other side falls silent before the microphone goes off', async t => {
+  const p = await phone(); t.after(p.undo);
+  await p.c.onMessage({ type: 'call-offer', jsep: { type: 'offer', sdp: 'feed1' } });
+  let then; const sub = p.c.sub, close = sub.close;
+  sub.close = function () { then = p.of('audio').readyState; close.call(this); };
+  p.c.close();
+  assert.equal(then, 'live');
+  assert.equal(p.of('audio').readyState, 'ended');
+});
+
 test('back from another app with everything running: nothing is opened', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const p = await phone(); t.after(p.undo);
@@ -570,7 +591,7 @@ test('Android: refused, or no answer for long: their voice all the same', async 
 });
 test('Android: the question is left open: their voice after a while', async t => {
   const { added } = await hearing(t, () => new Promise(() => {}));
-  t.mock.timers.tick(14_000); assert.deepEqual(added, ['video']);
+  t.mock.timers.tick(59_000); assert.deepEqual(added, ['video']);
   t.mock.timers.tick(2000); assert.deepEqual(added, ['video', 'audio']);
 });
 test('Android: a connection given up meanwhile does not speak later', async t => {
@@ -583,4 +604,19 @@ test('Android: a connection given up meanwhile does not speak later', async t =>
 test('elsewhere: their voice at once', async t => {
   const { added } = await hearing(t, () => new Promise(() => {}), 'Windows NT 10.0');
   assert.deepEqual(added, ['video', 'audio']);
+});
+
+test('their voice started again: silent for long enough that Android gives it a new output, then back', async t => {
+  const { c, added } = await hearing(t, () => {});
+  await c.ready;
+  assert.equal(c.voice, true);
+  added.length = 0;
+  const done = c.restartVoice();
+  t.mock.timers.tick(5400); assert.deepEqual(added, []);
+  t.mock.timers.tick(200); await done;
+  assert.deepEqual(added, ['audio']);
+  const again = c.restartVoice(); await c.onMessage({ type: 'peer-left' });
+  assert.equal(c.voice, false);
+  t.mock.timers.tick(6000); await again;
+  assert.deepEqual(added, ['audio']);
 });

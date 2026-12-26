@@ -2,13 +2,13 @@ import https from 'node:https';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { serveStatic } from './static.js';
+import { serveApp, serveStatic } from './static.js';
 import { Janus } from './janus.js';
 import { createDocker } from './docker.js';
 import { attachClientSockets, attachAgentSockets } from './sockets.js';
 import { createRooms } from './rooms.js';
 import { createAuth } from './auth.js';
-import { createGuard, originFor, gatewayIn } from './guard.js';
+import { createGuard, originFor, gatewayIn, clientIp } from './guard.js';
 import { createPool } from './pool.js';
 import { createCerts } from './tls.js';
 import { createAppPush } from './fcm.js';
@@ -55,9 +55,11 @@ const certs = createCerts(CERT_DIR);
 const originOf = req => originFor(req, front, certs.name() ? `https://${certs.name()}:${HTTPS_PORT}` : null);
 const phoneApi = createPhoneApi({ phone, isAgent: auth.isAgent, publicKey: vapid.publicKey, origin: originOf });
 
+const app = serveApp(path.join(DATA_DIR, 'cobrowse.apk'), { ipOf: req => clientIp(req, front) });
 const httpsServer = https.createServer(certs.options, (statik => async (req, res) => {
   // page loads only (not every asset): enough to see whether a phone reaches the server
   if (/\.html|\/$/.test(req.url.split('?')[0])) console.log('page', req.url.replace(/code=\w+/, 'code=…'), originOf(req) === front.publicUrl ? 'public' : 'tailnet/LAN', req.headers['user-agent']?.slice(0, 300));
+  if (app(req, res)) return console.log('app asked for by', req.headers['user-agent']?.slice(0, 120));
   try { if (!await phoneApi(req, res) && !await auth.gate(req, res)) statik(req, res); }
   catch (e) { console.error('request', e.message); res.destroy(); } // e.g. gone in the middle of a login
 })(serveStatic(WEB_DIR)));

@@ -63,6 +63,8 @@ const RULES = {
   'screen-asking': [ANY, m => typeof m.on === 'boolean'],
   // for the log: why a picture stands still (web/media.js)
   media: [ANY, m => ['live', 'muted', 'ended', 'off'].includes(m.camera) && ['hidden', 'sending', 'receiving', 'playing', 'self'].every(k => typeof m[k] === 'boolean')],
+  // for the log: by which of Android's volumes the other side is heard (web/app-sound.js)
+  sound: [ANY, m => ['normal', 'call', 'other'].includes(m.mode) && typeof m.aec === 'boolean' && Array.isArray(m.uses) && m.uses.length <= 4 && m.uses.every(u => ['voice', 'media', 'ring', 'other'].includes(u))],
   'geo-reply': [['customer'], m => isStr(m.id, 16) && typeof m.ok === 'boolean'
     && (!m.ok || (isNum(m.lat, -90, 90) && isNum(m.lng, -180, 180) && isNum(m.acc, 0, 1e7)))],
 };

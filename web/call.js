@@ -1,6 +1,7 @@
 // Signaling socket + the 1:1 call through the Janus VideoRoom (kept separate from the screen-share connection).
 import { RTC } from './lib.js';
 import { inApp, appVersion } from './phone.js';
+import { createGate } from './sound-gate.js';
 export function connect({ room, role, onMessage }) {
   let ws, resume = false, chain = Promise.resolve();
   const queue = [];
@@ -76,7 +77,7 @@ export function toggleTrack(stream, kind) {
 // The browser or the phone asks the person about camera and microphone, and they may take their time, allow only one, or
 // say no. The call does not wait for it: the other side is seen and heard meanwhile, and whatever is allowed goes out then.
 // onState({ asking, audio, video, trouble }): what goes out, and why something does not.
-export async function startCall({ send, localVideo, remoteVideo, doc = globalThis.document, onState = () => {} }) {
+export async function startCall({ send, localVideo, remoteVideo, doc = globalThis.document, onState = () => {}, gate = createGate() }) {
   let stream = new MediaStream(), asking = false, joined = false, trouble = null;
   let offers = 0; // each offer has a number and its answer the same one: back from another app, two can be under way at once
   let pub = null, sub = null, facing = 'user', switching = false, closed = false, screen = null, onScreen;
@@ -88,19 +89,9 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
 
   const track = kind => stream.getTracks().find(t => t.kind === kind);
   const has = kind => Boolean(track(kind)) && track(kind).readyState !== 'ended';
-  // Android: Chromium gives a sound output the call's volume only if the microphone is open when it is made, else the media
-  // volume, and never changes it (AudioManagerAndroid::MakeLowLatencyOutputStream). So their voice starts after our microphone;
-  // without one, or when nobody answers the question, it starts all the same.
-  const android = /Android/.test(globalThis.navigator?.userAgent ?? ''), VOICE_WAIT_MS = 15_000;
-  let held = null; // starts their voice
-  const micComing = () => (track('audio') ? lost(track('audio')) : asking);
-  const release = (anyway = false) => { if (held && (anyway || !micComing())) { const start = held; held = null; start(); } };
-  const holdVoice = start => {
-    if (!android) return start();
-    held = start;
-    setTimeout(() => { if (held === start) release(true); }, VOICE_WAIT_MS);
-    release();
-  };
+  let voice = null; // theirs, at the gate
+  // a microphone that is only silent still counts: Android stays in its call mode
+  const tellGate = () => gate.mic(track('audio')?.readyState === 'live' ? 'on' : asking ? 'coming' : 'none');
   let told; // what the page last heard
   const heard = () => JSON.stringify([has('audio'), has('video'), trouble?.name]);
   const say = () => {
@@ -109,7 +100,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     const state = { asking, audio: has('audio'), video: has('video') };
     if (joined) send({ type: 'my-media', ...state });
     onState({ ...state, trouble });
-    release();
+    tellGate();
   };
 
   async function publish() {
@@ -163,7 +154,8 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     const remote = new MediaStream();
     let face = false; // without a camera there is a voice only
     const me = sub;
-    held = null; // that of the connection before
+    voice?.end(); // that of the connection before
+    voice = null;
     const play = t => {
       if (sub !== me || closed) return;
       remote.addTrack(t);
@@ -172,7 +164,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
       playRemote(remoteVideo, askTapToUnmute);
     };
     sub.ontrack = ({ track: t }) => {
-      if (t.kind === 'audio') return holdVoice(() => play(t));
+      if (t.kind === 'audio') { voice?.end(); voice = gate.play(() => play(t), () => remote.removeTrack(t)); return; }
       face = true;
       remoteVideo.classList.add('live');
       play(t);
@@ -190,12 +182,14 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     if (closed || switching || doc?.hidden) return;
     switching = true;
     let failed = null;
-    const gone = stream.getTracks().filter(lost);
+    const gone = stream.getTracks().filter(lost).sort((a, b) => a.kind.localeCompare(b.kind)); // the microphone first
     for (const old of gone) {
       const { kind } = old;
       try { // each by itself: without the camera there is still the voice
-        old.stop(); // many phones can't have it open twice
+        if (kind === 'video') old.stop(); // many phones can't have it open twice
+        else if (old.readyState === 'ended') gate.mic('coming');
         const next = kind === 'video' ? await camera({ facingMode: facing }) : (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks()[0];
+        if (kind === 'audio') old.stop(); // only now: without any microphone Android leaves its call mode (sound-gate.js)
         if (closed) return next.stop();
         next.enabled = old.enabled; // off stays off
         if (track(kind) !== old) { next.stop(); continue; } // the button was quicker
@@ -214,7 +208,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     if (gone.length) trouble = failed;
     if (failed && failed.name !== 'NotAllowedError') setTimeout(revive, 3000); // something else still has it
     if (heard() !== told) say(); // the page may have said that they are off
-    release();
+    tellGate();
   }
   const guard = t => { t.onended = revive; }; // not called for our own stop()
   // what does come back by itself needs a moment
@@ -292,10 +286,12 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     switchCamera,
     startScreen,
     stopScreen,
+    get voice() { return gate.heard; },
+    restartVoice() { gate.again(); }, // see app-sound.js
     get screen() { return screen; },
     get pub() { return pub; },
     get sub() { return sub; },
-    close() { closed = true; screen?.stop(); stream.getTracks().forEach(t => t.stop()); pub?.close(); sub?.close(); },
+    close() { closed = true; voice?.end(); sub?.close(); screen?.stop(); stream.getTracks().forEach(t => t.stop()); pub?.close(); },
     async onMessage(m) {
       // a socket-only reconnect keeps the media flowing: the server says we're still published
       if (m.type === 'joined' && screen) send({ type: 'screen', on: true }); // a restarted server does not know
@@ -303,7 +299,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
       if (m.type === 'joined' && !m.published) return publish();
       if (m.type === 'call-pub-answer') return m.n === offers ? pub?.setRemoteDescription(m.jsep) : undefined;
       if (m.type === 'call-offer') return watch(m.jsep);
-      if (m.type === 'peer-left') { sub?.close(); sub = null; remoteVideo.srcObject = null; remoteVideo.classList.remove('live'); }
+      if (m.type === 'peer-left') { voice?.end(); voice = null; sub?.close(); sub = null; remoteVideo.srcObject = null; remoteVideo.classList.remove('live'); }
     },
   };
 }

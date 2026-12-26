@@ -46,7 +46,7 @@ import { initZoom } from './zoom.js';
 import { askLeave, cameraTrouble, openCall as enter } from './ui.js';
 import { chromeLink, inApp, createRinger, groups, slidable, callKind, days, timeOf, history, settingRows, anyOff, appVersion, WHY } from './phone.js';
 const $ = id => document.getElementById(id), q = new URLSearchParams(location.search), code = q.get('code');
-const as = q.get('as') === 'agent' ? 'agent' : 'customer', ringer = createRinger();
+const as = q.get('as') === 'agent' ? 'agent' : 'customer', ringer = createRinger(undefined, appVersion(navigator.userAgent) >= 5 ? on => window.CobrowseApp.postMessage(JSON.stringify({ type: 'bell', on })) : null);
 document.body.classList.add(as);
 initZoom({ button: $('zoom'), agent: as === 'agent' });
 // Only the ringing, over the lock screen (app/, IncomingActivity.kt): the phone's own ringtone plays, and the app closes this page

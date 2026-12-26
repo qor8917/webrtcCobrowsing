@@ -32,6 +32,8 @@ import { appVersion } from './phone.js';
 import { initTools } from './tools.js';
 import { startNet } from './net.js';
 import { startMediaWatch } from './media.js';
+import { startSound } from './app-sound.js';
+import { createGate } from './sound-gate.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!isRoomId(room)) {
   document.body.textContent = '상담 링크가 잘못됐어요. 상담사가 보낸 링크를 그대로 한 번만 붙여넣어 주세요.';
@@ -65,7 +67,8 @@ const sock = connect({ room, role: 'customer', onMessage: async m => {
   if (m.type === 'joined') { const d = device(); sendDevice(changed(d) ? d : lastDev); }
   for (const h of handlers) await h(m);
 } });
-const cb = initCobrowse({ send: sock.send, role: 'customer', root: $('stage'), onSharing: on => {
+const gate = createGate(); // everything that is heard waits here for the microphone
+const cb = initCobrowse({ gate, send: sock.send, role: 'customer', root: $('stage'), onSharing: on => {
   $('stage').classList.toggle('hidden', !on);
   small.set('sharing', on);
   tools.onSharing(on);
@@ -80,6 +83,7 @@ const channel = createInputChannel({ send: sock.send });
 handlers.push(channel.onMessage);
 const tools = initTools({ $, small, send: sock.send, draw: channel.send, cb, call: () => call, link: null }); // their own link lets in nobody else
 handlers.push(tools.onMessage);
+if (appVersion(navigator.userAgent) >= 5) startSound({ send: sock.send, call: () => call });
 const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'customer' });
 handlers.push(m => {
   if (m.type === 'editables') input.setEditables(m.items);
@@ -90,6 +94,6 @@ const media = initMedia({ $, ask: () => call.askMedia(), showToast: cb.showToast
 const showButtons = withCall(() => call, { showToast: cb.showToast, ask: media.press });
 handlers.push(media.onMessage);
 let state = null; // the first one comes before there is a call to ask about it
-sock.hold(startCall({ send: sock.send, localVideo: $('local'), remoteVideo: $('remote'), onState: s => { state = s; if (call) { showButtons(s); media.onState(s); } } })
+sock.hold(startCall({ gate, send: sock.send, localVideo: $('local'), remoteVideo: $('remote'), onState: s => { state = s; if (call) { showButtons(s); media.onState(s); } } })
   .then(c => { call = c; handlers.push(c.onMessage); showButtons(state); media.onState(state); tools.update(); }));
 </script>

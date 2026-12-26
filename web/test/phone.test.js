@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callKind, chromeLink, days, timeOf } from '../phone.js';
+import { callKind, chromeLink, createRinger, days, timeOf } from '../phone.js';
 
 test('in-app browsers are sent to Chrome, with the whole link; Chrome itself stays', () => {
   const page = 'https://pc.ts.net:8443/phone.html?code=ab';
@@ -86,4 +86,12 @@ test('settings in a browser: nothing that only the app has; what will be asked w
 });
 test('settings: what cannot be known is left out (an older app, a browser that does not tell)', () => {
   assert.deepEqual(states(settingRows({ app: true, alarm: true, full: true, seen: {} })), { alarm: 'on', full: 'on' });
+});
+
+test('in our app the phone rings with its own ringtone, for as long as it is told to', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const told = [], r = createRinger(class { constructor() { assert.fail('no sound of the page: that goes by the media volume'); } }, on => told.push(on));
+  r.unlock();
+  assert.equal(r.start(), true); assert.equal(r.start(), true); r.stop();
+  assert.deepEqual(told, [true, true, false]);
 });

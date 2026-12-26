@@ -14,6 +14,7 @@ import 'permissions.dart';
 import 'phone_settings.dart';
 import 'ringing.dart';
 import 'screen_share.dart';
+import 'sound.dart';
 
 /// The calling and call pages (web/), as the browser shows them. Only our own server's.
 class WebPage extends StatefulWidget {
@@ -32,6 +33,7 @@ class _WebPageState extends State<WebPage> {
   late final _share = ScreenShare(Platform.isAndroid ? AndroidScreen(explainMarks: _explainMarks) : IosScreen(), _tell);
 
   late final _ringing = Ringing(_tell);
+  late final _sound = Sound(_tell);
 
   late final _settings = PhoneSettings<Permission>(
     const {'camera': Permission.camera, 'microphone': Permission.microphone, 'overlay': Permission.systemAlertWindow, 'location': Permission.locationWhenInUse},
@@ -78,7 +80,7 @@ class _WebPageState extends State<WebPage> {
         : const PlatformWebViewControllerCreationParams();
     final web = WebViewController.fromPlatformCreationParams(params, onPermissionRequest: _allow);
     await web.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await web.setUserAgent('${await web.getUserAgent() ?? ''} CobrowseApp/4');
+    await web.setUserAgent('${await web.getUserAgent() ?? ''} CobrowseApp/5');
     if (Platform.isAndroid) {
       // the page offers sharing where it finds this (web/app-screen.js)
       await web.addJavaScriptChannel('CobrowseApp', onMessageReceived: (m) {
@@ -88,6 +90,8 @@ class _WebPageState extends State<WebPage> {
             _ringing.hello(message);
           case 'open-settings':
             openAppSettings();
+          case 'bell' || 'sound-look':
+            _sound.onMessage(message);
           case 'settings-look' || 'settings-change':
             _settings.onMessage(message);
           default:
@@ -112,7 +116,10 @@ class _WebPageState extends State<WebPage> {
           if (to != null && (to.scheme == 'https' || to.scheme == 'http')) launchUrl(to, mode: LaunchMode.externalApplication);
           return NavigationDecision.prevent;
         },
-        onPageStarted: (_) => _share.pageLeft(),
+        onPageStarted: (_) {
+          _share.pageLeft();
+          if (Platform.isAndroid) _sound.pageLeft();
+        },
         onPageFinished: (url) {
           final home = homeOf(Uri.parse(url));
           if (home != null && !_failed) widget.onHome(home);

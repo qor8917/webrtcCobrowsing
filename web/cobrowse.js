@@ -4,6 +4,7 @@ import { RTC } from './lib.js';
 import { readingTime } from './ui.js';
 import { playRemote, askTapToUnmute } from './call.js';
 import { createMarks } from './marks.js';
+import { createGate } from './sound-gate.js';
 
 const h = (tag, props = {}, ...kids) => {
   const el = Object.assign(document.createElement(tag), props);
@@ -11,7 +12,8 @@ const h = (tag, props = {}, ...kids) => {
   return el;
 };
 
-export function initCobrowse({ send, role, root, onSharing = () => {} }) {
+export function initCobrowse({ send, role, root, onSharing = () => {}, gate = createGate({ ua: '' }) }) {
+  let sounds = []; // of the shared browser, at the gate
   let pc = null;
 
   const video = h('video', { poster: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==', autoplay: true, playsInline: true }); // not muted: the shared Chrome's sound plays here
@@ -90,18 +92,21 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
       row(btn('취소', () => { send({ type: 'file-reply', id: m.id, files: [] }); closeSheet(m.id); })));
   }
 
+  const quiet = () => sounds.splice(0).forEach(s => s.end());
   function stop() {
     closeSheet();
     marks.clear();
     geoAllowed.clear(); // a new share is a new browser: ask again
     pc?.close();
     pc = null;
+    quiet();
     video.srcObject = null;
     onSharing(false);
   }
 
   async function onOffer(jsep) {
     pc?.close();
+    quiet();
     pc = new RTCPeerConnection(RTC);
     pc.onicecandidate = e => send({ type: 'share-ice', candidate: e.candidate });
     const remote = new MediaStream(); // video + audio tracks, however Janus groups them
@@ -109,10 +114,14 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
       // play each frame as soon as it can: key press -> visible change measured 128ms -> 95ms (median).
       // Audio keeps its buffer. Browsers without it ignore the property.
       if (e.track.kind === 'video') e.receiver.jitterBufferTarget = 0;
-      remote.addTrack(e.track);
-      if (video.srcObject === remote) return;
-      video.srcObject = remote;
-      playRemote(video, askTapToUnmute);
+      const start = () => {
+        remote.addTrack(e.track);
+        if (video.srcObject === remote) return;
+        video.srcObject = remote;
+        playRemote(video, askTapToUnmute);
+      };
+      if (e.track.kind === 'audio') sounds.push(gate.play(start, () => remote.removeTrack(e.track))); // after the microphone
+      else start();
     };
     await pc.setRemoteDescription(jsep);
     await pc.setLocalDescription(await pc.createAnswer());

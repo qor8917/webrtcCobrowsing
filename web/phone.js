@@ -1,7 +1,7 @@
 // What the phone page needs besides its own buttons.
 
 // Our own app (app/) shows these pages and says so in the browser's name.
-export const appVersion = ua => Number(/\bCobrowseApp\/(\d+)/.exec(ua)?.[1] ?? 0); // 2: opens the phone's settings when told to, 3: says what the phone allows
+export const appVersion = ua => Number(/\bCobrowseApp\/(\d+)/.exec(ua)?.[1] ?? 0); // 2: opens the phone's settings when told to, 3: says what the phone allows, 5: rings for the page and says by which volume a call is heard
 export const inApp = ua => /\bCobrowseApp\/\d/.test(ua);
 
 // In-app browsers (Naver, KakaoTalk, ...) get no notifications: the same page in Chrome, or null when this one will do.
@@ -43,7 +43,18 @@ export const WHY = {
 };
 
 // Rings on this page. false when the browser allows no sound before a first tap: then a notification has to do it.
-export function createRinger(Audio = globalThis.AudioContext) {
+// bell(on): our app rings instead, with the phone's own ringtone and at its volume; told again and again while it lasts
+export function createRinger(Audio = globalThis.AudioContext, bell = null) {
+  if (bell) {
+    let on = false;
+    const shake = () => globalThis.navigator?.vibrate?.([700]);
+    let timer;
+    return {
+      unlock() {},
+      start() { if (!on) { on = true; shake(); timer = setInterval(shake, 2000); } bell(true); return true; },
+      stop() { if (!on) return; on = false; clearInterval(timer); globalThis.navigator?.vibrate?.(0); bell(false); },
+    };
+  }
   let audio, timer;
   const beep = () => {
     for (const [i, f] of [880, 1100, 880, 1100].entries()) {

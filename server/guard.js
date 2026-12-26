@@ -6,7 +6,7 @@ const TRIES = 5, HOUR = 3600e3, WAITS = [1, 24, 168].map(h => h * HOUR);
 const ALL = 10, DAY = 24 * HOUR, KEEP = 90 * DAY;
 
 // one home has a whole /64 of IPv6
-function net(ip = '') {
+export function net(ip = '') {
   const v4 = ip.match(/^(?:::ffff:)?(\d+\.\d+\.\d+\.\d+)$/i)?.[1];
   if (v4 || !ip.includes(':')) return v4 ?? ip;
   const [head, tail] = ip.toLowerCase().split('::'), h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];

@@ -470,6 +470,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
         case 'net': return onNet(room, conn.role, msg);
         case 'media': setAway(room, conn.role, msg.hidden); return console.log('media', conn.role, msg.hidden ? 'page hidden,' : 'page shown,', `camera ${msg.camera},`,
           msg.sending ? 'sending,' : 'NOT sending,', msg.receiving ? 'receiving,' : 'NOT receiving,', msg.playing ? 'playing' : 'NOT playing', msg.self ? '' : '(own picture stands still)');
+        case 'sound': return console.log('sound', conn.role, `phone in ${msg.mode} mode, heard by`, msg.uses.join(' and ') || 'nothing', msg.aec ? '' : '(no echo canceller of its own)');
         case 'my-media': {
           const { asking, audio, video } = msg;
           room.media = { ...room.media, [conn.role]: { asking, audio, video } };

@@ -1,4 +1,5 @@
 import groovy.json.JsonSlurper
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -55,10 +56,18 @@ android {
         checkReleaseBuilds = false
     }
 
+    // Our own key, outside of git (android/key.properties says where). Phones take an update only when it is signed with the same one.
+    val key = rootProject.file("key.properties").takeIf { it.exists() }?.let { f -> Properties().apply { f.inputStream().use(::load) } }
+    if (key != null) signingConfigs.create("own") {
+        storeFile = file(key.getProperty("storeFile"))
+        storePassword = key.getProperty("storePassword")
+        keyAlias = key.getProperty("keyAlias")
+        keyPassword = key.getProperty("storePassword")
+    } else logger.warn("no key.properties: signed with this PC's debug key, not an update for phones that have the app")
+
     buildTypes {
         release {
-            // Signed with this PC's debug key: enough to install by hand, not for a store.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (key != null) "own" else "debug")
         }
     }
 }

@@ -104,7 +104,7 @@ class Ringer(private val context: Context) {
 
 private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 private val BEAT = longArrayOf(0, 900, 900)
-private val RINGTONE = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+internal val RINGTONE = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
 
 fun Intent.about(call: String, side: String, name: String): Intent = putExtra("call", call).putExtra("as", side).putExtra("name", name)
 

@@ -170,3 +170,10 @@ test('what a side may use, and a screen being asked for', () => {
   assert.equal(validateClient({ ...m, video: 'yes' }, 'agent'), false);
   assert.equal(validateClient({ type: 'screen-asking' }, 'agent'), false);
 });
+
+test('sound: by which volume the other side is heard, for the log', () => {
+  const m = { type: 'sound', mode: 'call', uses: ['voice', 'media'], aec: true };
+  assert.equal(validateClient(m, 'customer'), true);
+  assert.equal(validateClient({ ...m, uses: [] }, 'agent'), true);
+  for (const bad of [{ mode: 'x\ny' }, { uses: ['x'] }, { uses: 'voice' }, { uses: Array(9).fill('voice') }, { aec: 1 }]) assert.equal(validateClient({ ...m, ...bad }, 'agent'), false);
+});

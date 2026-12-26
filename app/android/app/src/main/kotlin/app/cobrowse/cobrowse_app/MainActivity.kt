@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
     private val marks by lazy { MarkOverlay(applicationContext) }
 
     private val asker by lazy { Asker(this) }
+    private val sound by lazy { Sound(this) }
 
     // ---- being called while the app was closed
     private var ring: MethodChannel? = null
@@ -69,6 +70,7 @@ class MainActivity : FlutterActivity() {
     override fun onPause() {
         Ringer.pageInFront = false
         asker.onPause()
+        sound.bell(false) // from here on the notification rings
         CookieManager.getInstance().flush() // who this is: written down only now and then, and the app may be swiped away next
         super.onPause()
     }
@@ -123,6 +125,14 @@ class MainActivity : FlutterActivity() {
         ring = ringChannel(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cobrowse/permissions").setMethodCallHandler { call, result ->
             if (call.method == "ask") asker.ask(call.arguments<List<String>>()!!, result::success) else result.notImplemented()
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cobrowse/sound").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "bell" -> { sound.bell(call.arguments == true && Ringer.pageInFront); result.success(null) }
+                "look" -> result.success(sound.look())
+                "reset" -> { sound.reset(); result.success(null) }
+                else -> result.notImplemented()
+            }
         }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cobrowse/share").apply {
             setMethodCallHandler { call, result ->
