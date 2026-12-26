@@ -40,6 +40,10 @@ import { chromeLink, inApp, createRinger, groups, slidable, resultText, when, hi
 const $ = id => document.getElementById(id), q = new URLSearchParams(location.search), code = q.get('code');
 const as = q.get('as') === 'agent' ? 'agent' : 'customer', ringer = createRinger();
 document.body.classList.add(as);
+// Only the ringing, over the lock screen (app/, IncomingActivity.kt): the phone's own ringtone plays, and the app closes this page
+const alone = q.has('ringing') && Boolean(window.CobrowseApp);
+document.body.classList.toggle('alone', alone);
+const toApp = type => window.CobrowseApp.postMessage(JSON.stringify({ type }));
 let quiet;
 // say: passes by at the top; tell: stays on the page, for what has to be done first
 const say = t => { clearTimeout(quiet); $('say').textContent = t; $('say').classList.toggle('on', Boolean(t)); quiet = setTimeout(() => $('say').classList.remove('on'), 3000 + t.length * 60); };
@@ -49,13 +53,13 @@ document.head.append(el('link', { rel: 'manifest', href: `/phone-${as}.json` }))
 async function api(what, body) {
   const r = await fetch(`/api/${what}${what.includes('?') ? '&' : '?'}as=${as}`, { signal: AbortSignal.timeout(8000), ...(body && { method: 'POST', body: JSON.stringify(body) }) });
   const m = await r.json();
-  if (r.status === 401) { location.href = '/login.html?next=' + encodeURIComponent('/phone.html?as=agent'); return new Promise(() => {}); }
+  if (r.status === 401 && as === 'agent') { location.href = '/login.html?next=' + encodeURIComponent('/phone.html?as=agent'); return new Promise(() => {}); }
   if (!r.ok) throw Object.assign(new Error(WHY[m.error] ?? '잠시 뒤에 다시 해 주세요'), { why: m.error });
   return m;
 }
 const tried = f => async e => { e?.preventDefault?.(); try { await f(e); } catch (x) { console.warn(x); if (!me) tell(''); say(x.why || !(x instanceof TypeError) ? x.message : '서버에 연결할 수 없어요. Tailscale이 켜져 있는지 확인해 주세요.'); } };
 
-let all = as === 'customer', seen, again, me, reg, sub, asked, call = null, mine = false, leaving = false;
+let all = as === 'customer', seen, again, me, reg, sub, asked, call = null, mine = false, leaving = false, app = null; // app: what our app says of itself, once it does
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); asked = e; $('install').hidden = false; });
 addEventListener('appinstalled', () => { $('install').hidden = true; });
 $('install').onclick = () => asked?.prompt();
@@ -64,14 +68,14 @@ addEventListener('pointerdown', () => ringer.unlock(), { once: true });
 // ---- the list
 const handset = () => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), u = document.createElementNS(s.namespaceURI, 'use'); u.setAttribute('href', '#handset'); s.append(u); return s; };
 const callButton = p => { const b = el('button', { className: 'dial', onclick: tried(() => dial(p)) }, handset()); b.setAttribute('aria-label', `${p.name} 님에게 전화`); return b; };
-const why = p => (p.app ? '앱을 열면 전화를 받을 수 있어요' : '아직 전화 받기를 켜지 않았어요');
-const row = p => el('li', {}, el('button', { className: 'name', onclick: () => open(p) }, p.name, p.ready ? '' : el('small', { textContent: why(p) })), callButton(p));
+const OFF = '아직 전화 받기를 켜지 않았어요';
+const row = p => el('li', {}, el('button', { className: 'name', onclick: () => open(p) }, p.name, p.ready ? '' : el('small', { textContent: OFF })), callButton(p));
 function show() {
   document.body.classList.toggle('in-call', Boolean(me.current)); // one call at a time: no other can be started
   const one = as === 'customer' && me.people.length === 1 ? me.people[0] : null;
   $('people').className = one ? 'one' : '';
   if (one) {
-    $('people').replaceChildren(el('button', { className: 'name', onclick: () => open(one) }, one.name, el('small', { textContent: one.ready ? '상담사' : why(one) })),
+    $('people').replaceChildren(el('button', { className: 'name', onclick: () => open(one) }, one.name, el('small', { textContent: one.ready ? '상담사' : OFF })),
       el('button', { className: 'dial', onclick: tried(() => dial(one)) }, handset(), '전화 걸기'));
   } else if (!me.people.length) {
     $('people').replaceChildren(el('p', { className: 'empty', textContent: as === 'agent' ? '아직 고객이 없어요. [고객 추가]를 눌러 등록 링크를 보내 보세요.' : '전화할 상담사가 없어요. 상담사에게 새 등록 링크를 받아 주세요.' }));
@@ -93,19 +97,22 @@ function show() {
 $('all').onclick = () => { all = !all; show(); };
 function open(p) {
   $('person-name').textContent = p.name;
-  $('person-note').textContent = p.ready ? '' : why(p);
+  $('person-note').textContent = p.ready ? '' : OFF;
   $('person-call').onclick = tried(() => { $('person').close(); return dial(p); });
   $('person-remove').onclick = tried(async () => { $('person').close(); askLeave({ title: `${p.name} 님을 삭제할까요?`, text: '서로 전화할 수 없게 돼요.', yes: '삭제', no: '취소' }, tried(async () => { await api('remove', { id: p.id }); await load(); say(`${p.name} 님을 삭제했어요`); }))(); });
   $('person').showModal();
 }
 // close: its own button, or a tap beside it
 for (const d of document.querySelectorAll('dialog')) d.onclick = e => { if (e.target === d || e.target.closest('[data-close]')) d.close(); };
+// With Firebase the app itself rings when this page is not in front (app/, Ringer.kt): then it must not ring here as well
+const appRings = () => Boolean(app?.allowed && app.token) && document.hidden;
 async function load() {
-  const next = await api(inApp(navigator.userAgent) ? 'me?app' : 'me'), same = JSON.stringify(next) === JSON.stringify(me);
+  const next = await api('me'), same = JSON.stringify(next) === JSON.stringify(me);
   me = next;
   if (me.nobody) return;
   if (!same) show(); // nothing new: leave what a finger may be on
-  if (me.ringing) incoming(me.ringing); else if (call && !mine) over();
+  if (alone && !me.ringing) return toApp('ring-over');
+  if (me.ringing) { if (!appRings()) incoming(me.ringing); } else if (call && !mine) over();
 }
 $('add').onclick = () => { $('invite').reset(); $('invite').hidden = false; $('made').hidden = true; $('new').showModal(); };
 $('invite').onsubmit = async e => {
@@ -128,13 +135,15 @@ function over(text) { call = null; mine = false; ringer.stop(); $('ring').hidden
 function incoming(m) {
   if (mine) return;
   if (call !== m.call) { call = m.call; box(m.name, '전화가 왔어요', true); }
+  if (alone) return toApp('ring-shown');
   if (!ringer.start()) reg?.showNotification(`📞 ${m.name} 전화`, { tag: 'call', renotify: true, icon: '/icon-192.png?v=2', vibrate: [900, 400, 900], data: { call, as } });
 }
 async function answer(id, accept) {
   over();
   leaving = accept; // an old answer to `watch` must not ring again
   for (const n of await reg?.getNotifications({ tag: 'call' }) ?? []) n.close();
-  const { url } = await api('answer', { call: id, accept, endpoint: sub?.endpoint }).catch(e => { leaving = false; throw e; });
+  const { url } = await api('answer', { call: id, accept, endpoint: sub?.endpoint }).catch(e => { leaving = false; if (alone) toApp('ring-over'); throw e; });
+  if (alone && !url) return toApp('ring-over');
   if (url) { say('연결하는 중…'); location.href = url; } else await load();
 }
 slidable($('accept'), tried(() => answer(call, true)));
@@ -171,13 +180,15 @@ addEventListener('pagehide', () => { if (mine) navigator.sendBeacon(`/api/cancel
 // ---- this device
 const HELLO = { agent: '고객이 전화하면 이 기기가 울려요.', customer: '상담사가 전화하면 이 폰이 울려요.' };
 function bell() {
-  const on = Boolean(sub);
+  const on = Boolean(app ? app.allowed && app.token : sub);
   $('bell').hidden = false;
   $('bell').classList.toggle('on', on);
   $('bell').setAttribute('aria-label', on ? '전화 받기 켜져 있음' : '전화 받기 꺼져 있음');
   $('alarm-title').textContent = on ? '전화 받기가 켜져 있어요' : '전화 받기가 꺼져 있어요';
-  $('alarm-note').textContent = on ? HELLO[as] : '켜야 전화가 왔을 때 이 기기가 울려요.';
-  $('on').hidden = on;
+  const small = on && app && !app.full; // Android 14 on: a permission of its own
+  $('alarm-note').textContent = app?.allowed && !app.token ? '구글 알림 서비스에 연결하지 못했어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.' : small ? '벨은 울려요. 잠금 화면에도 크게 나오게 하려면 한 번 더 허용해 주세요.' : on ? HELLO[as] : '켜야 전화가 왔을 때 이 기기가 울려요.';
+  $('on').textContent = small ? '잠금 화면에도 보이기' : '전화 받기 켜기';
+  $('on').hidden = on && !small;
 }
 $('bell').onclick = () => { bell(); $('alarm').showModal(); };
 async function device() {
@@ -185,6 +196,7 @@ async function device() {
   await api('device', { sub });
 }
 $('on').onclick = async () => {
+  if (app) return hello('button'); // the answer comes to cobrowseApp below
   if (await Notification.requestPermission() !== 'granted') return void ($('alarm-note').textContent = '알림이 막혀 있어요. 크롬 주소창 왼쪽 버튼에서 이 사이트의 알림을 허용해 주세요.');
   // the first time, the browser signs up with its push service: that can take a while
   $('on').disabled = true; $('on').textContent = '켜는 중…';
@@ -193,7 +205,29 @@ $('on').onclick = async () => {
     await device(); await load(); bell(); $('alarm').close(); say('이제 이 기기로 전화를 받을 수 있어요');
   } catch (e) { console.warn(e); $('alarm-note').textContent = '켜지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.'; } finally { $('on').disabled = false; $('on').textContent = '전화 받기 켜기'; }
 };
-// Our app has no web push: while this list is open it asks by itself, and that is also how the others see that it can ring.
+// Our app (app/lib/ringing.dart): it says where Firebase finds it, and whether the person lets it ring. Older ones do not answer.
+const hello = ask => window.CobrowseApp?.postMessage(JSON.stringify({ type: 'ring-hello', as, origin: location.origin, ask }));
+// The app may have been closed before it had written down who this is: then the server knows the phone by its ringing key
+async function remember() {
+  const r = await fetch(`/api/me?as=${as}`, { signal: AbortSignal.timeout(8000) });
+  if (r.ok && !(await r.json()).nobody) return;
+  const m = await new Promise(f => { window.cobrowseApp = f; hello(); setTimeout(f, 3000); }); // older apps do not answer
+  if (m?.token) await fetch(`/api/recover?as=${as}`, { method: 'POST', body: JSON.stringify({ app: { token: m.token, key: m.key } }) });
+}
+function appHello() {
+  window.cobrowseApp = tried(async m => {
+    if (m.type !== 'ring-device') return;
+    app = m;
+    if (m.token) await api('device', { app: { token: m.token, key: m.key }, off: !m.allowed });
+    bell();
+    if ($('alarm').open && m.allowed && m.full) { $('alarm').close(); say('이제 앱을 닫아도 전화가 울려요'); }
+    else if (!m.allowed && !call && !localStorage.asked) { localStorage.asked = 1; $('alarm').showModal(); }
+  });
+  hello('once');
+  // back from the phone's settings
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) hello(); else if (appRings() && call && !mine) over(); });
+}
+// In our app the page rings while it is in front, and gets no web push: it asks by itself.
 let watching = false;
 async function watch() {
   if (watching) return;
@@ -208,7 +242,7 @@ async function ready() {
     $('register').hidden = as !== 'agent';
     return tell(as === 'agent' ? '처음이면 이름과 내 비밀번호를 정해 주세요. 다음부터 이걸로 로그인해요.' : '아직 등록하지 않았어요. 상담사가 보낸 등록 링크를 열어 주세요.');
   }
-  if (inApp(navigator.userAgent)) return void watch(); // no web push in there
+  if (inApp(navigator.userAgent)) { appHello(); return void watch(); } // no web push in there
   if (!('serviceWorker' in navigator && 'PushManager' in window)) return tell('이 브라우저로는 전화를 받을 수 없어요. 크롬으로 열어 주세요.');
   navigator.serviceWorker.addEventListener('message', ({ data: m }) => { if (m.type === 'ring') incoming(m); else if (m.call === call && !mine) { over(m.reason === 'missed' ? `부재중 전화: ${m.name}` : '다른 기기에서 받았거나 거절했어요'); load().catch(() => {}); } });
   await navigator.serviceWorker.register('/sw.js');
@@ -227,12 +261,13 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && me
 await tried(async () => {
   const chrome = chromeLink(navigator.userAgent, location.href);
   if (chrome) { Object.assign($('chrome'), { href: chrome, hidden: false }); return tell('이 앱에서는 전화를 받을 수 없어요. 크롬으로 열어 주세요.'); }
+  if (window.CobrowseApp) await remember();
   if (code) { const { agent } = await api(`invite?code=${encodeURIComponent(code)}`); $('join').hidden = false; return tell(`${agent} 상담사와 전화할 수 있게 등록할까요?`); }
   const id = q.get('accept');
   if (id) {
     window.history.replaceState(null, '', `/phone.html?as=${as}`);
     const s = await navigator.serviceWorker?.getRegistration(); reg = s; sub = await s?.pushManager.getSubscription();
-    try { return await answer(id, true); } catch (e) { tell(''); me = await api('me'); await ready(); show(); return say(e.message); }
+    try { return await answer(id, true); } catch (e) { tell(''); me = await api('me'); await ready(); if (!me.nobody) show(); return say(e.message); }
   }
   const ended = { me: '상담을 끝냈어요', other: '상대가 상담을 끝냈어요' }[q.get('over')];
   if (ended) {
@@ -240,6 +275,7 @@ await tried(async () => {
     await api('hangup', {}).catch(() => {}); // in case the goodbye of the call page got lost on the way here
   }
   await load();
+  if (alone) return void (me.nobody || watch());
   tell('');
   $('title').textContent = me.name ?? '상담 전화';
   await ready();

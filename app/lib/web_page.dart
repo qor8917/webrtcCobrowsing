@@ -10,6 +10,7 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import 'address.dart';
+import 'ringing.dart';
 import 'screen_share.dart';
 
 /// The calling and call pages (web/), as the browser shows them. Only our own server's.
@@ -27,6 +28,8 @@ class _WebPageState extends State<WebPage> {
   WebViewController? _web;
   bool _failed = false;
   late final _share = ScreenShare(Platform.isAndroid ? AndroidScreen(explainMarks: _explainMarks) : IosScreen(), _tell);
+
+  late final _ringing = Ringing(_tell);
 
   void _tell(Map<String, Object?> message) => _web?.runJavaScript('window.cobrowseApp?.(${jsonEncode(message)})');
 
@@ -60,7 +63,10 @@ class _WebPageState extends State<WebPage> {
     await web.setUserAgent('${await web.getUserAgent() ?? ''} CobrowseApp/1');
     if (Platform.isAndroid) {
       // the page offers sharing where it finds this (web/app-screen.js)
-      await web.addJavaScriptChannel('CobrowseApp', onMessageReceived: (m) => _share.onMessage(jsonDecode(m.message) as Map<String, Object?>));
+      await web.addJavaScriptChannel('CobrowseApp', onMessageReceived: (m) {
+        final message = jsonDecode(m.message) as Map<String, Object?>;
+        message['type'] == 'ring-hello' ? _ringing.hello(message) : _share.onMessage(message);
+      });
     }
     final platform = web.platform;
     if (platform is AndroidWebViewController) {
@@ -87,7 +93,15 @@ class _WebPageState extends State<WebPage> {
         },
       ),
     );
-    await web.loadRequest(widget.start);
+    Uri? answered;
+    if (Platform.isAndroid) {
+      final call = await _ringing.start((call) {
+        final page = callPage(widget.start, call);
+        if (page != null) web.loadRequest(page);
+      });
+      if (call != null) answered = callPage(widget.start, call);
+    }
+    await web.loadRequest(answered ?? widget.start);
     if (mounted) setState(() => _web = web);
   }
 

@@ -30,4 +30,16 @@ void main() {
       expect(sameServer(Uri.parse(s), home), isFalse, reason: s);
     }
   });
+  test('an incoming call opens on our own server only', () {
+    final home = Uri.parse('https://pc.ts.net:8443/phone.html?as=agent');
+    const id = '0a1b2c3d-0000-4000-8000-000000000000';
+    Uri? page(Map<Object?, Object?> more) => callPage(home, {'origin': 'https://pc.ts.net:8443', 'as': 'customer', 'call': id, ...more});
+    expect('${page({'accept': true})}', 'https://pc.ts.net:8443/phone.html?as=customer&accept=$id');
+    expect('${page({})}', 'https://pc.ts.net:8443/phone.html?as=customer');
+    expect(page({'origin': 'https://other.net:8443'}), null);
+    expect('${page({'page': '/customer.html?room=$id&phone=1'})}', 'https://pc.ts.net:8443/customer.html?room=$id&phone=1');
+    expect(page({'page': '//other.net/customer.html?room=$id&phone=1'}), null);
+    expect(page({'as': 'x'}), null);
+    expect(page({'call': '1&x=2'}), null);
+  });
 }

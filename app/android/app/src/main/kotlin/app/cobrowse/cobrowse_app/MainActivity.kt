@@ -1,24 +1,117 @@
 package app.cobrowse.cobrowse_app
 
+import android.app.NotificationManager
 import android.content.Intent
 import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
+import android.view.WindowManager
+import android.webkit.CookieManager
 import com.cloudwebrtc.webrtc.FlutterWebRTCPlugin
+import com.google.firebase.messaging.FirebaseMessaging
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-/** What the screen share needs from Android beside flutter_webrtc (lib/screen_share.dart). */
+/** What the screen share (lib/screen_share.dart) and the ringing (lib/ringing.dart) need from Android. */
 class MainActivity : FlutterActivity() {
     private val main = Handler(Looper.getMainLooper())
     private var channel: MethodChannel? = null
     private var watch: Runnable? = null
     private val marks by lazy { MarkOverlay(applicationContext) }
 
+    // ---- being called while the app was closed
+    private var ring: MethodChannel? = null
+    private var pageStarted = false
+
+    companion object {
+        private var there: java.lang.ref.WeakReference<MainActivity>? = null
+
+        /** Before it is sent an answered call: behind the lock screen it would get that only once the phone is unlocked. */
+        fun allowOverLock() { there?.get()?.takeIf { !it.isDestroyed }?.lock(true) }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        there = java.lang.ref.WeakReference(this)
+        overLock(callOf(intent))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val call = callOf(intent) ?: return
+        overLock(call)
+        if (!pageStarted) return // it asks for it itself
+        done()
+        ring?.invokeMethod("call", call)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Ringer.pageInFront = true
+        Ringer(this).stop() // the page rings now
+    }
+
+    override fun onPause() {
+        Ringer.pageInFront = false
+        CookieManager.getInstance().flush() // who this is: written down only now and then, and the app may be swiped away next
+        super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        lock(false) // only for as long as the answered call is looked at
+    }
+
+    private fun callOf(intent: Intent?): Map<String, Any?>? {
+        val call = intent?.getStringExtra("call") ?: return null
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null // the same start once more
+        val side = intent.getStringExtra("as") ?: return null
+        return mapOf("call" to call, "as" to side, "origin" to RingStore(this).origin(side), "accept" to intent.getBooleanExtra("accept", false), "page" to intent.getStringExtra("page"))
+    }
+
+    private fun done() { intent = Intent(this, MainActivity::class.java) }
+    private fun overLock(call: Map<String, Any?>?) { if (call?.get("accept") == true || call?.get("page") != null) lock(true) }
+
+    private fun lock(over: Boolean) {
+        val flags = @Suppress("DEPRECATION") WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+        if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(over) else if (over) window.addFlags(flags) else window.clearFlags(flags)
+    }
+
+    private fun fullScreen() = Build.VERSION.SDK_INT < 34 || getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
+    private fun ringChannel(engine: FlutterEngine) = MethodChannel(engine.dartExecutor.binaryMessenger, "cobrowse/ring").apply {
+        setMethodCallHandler { call, result ->
+            when (call.method) {
+                "launch" -> { result.success(callOf(intent)); pageStarted = true; done() }
+                "device" -> {
+                    CookieManager.getInstance().flush()
+                    val store = RingStore(this@MainActivity)
+                    store.setOrigin(call.argument<String>("as")!!, call.argument<String>("origin")!!)
+                    val answer = { token: String? -> result.success(mapOf("token" to token, "key" to store.key, "full" to fullScreen())) }
+                    // without Firebase in the build there is nothing to ask
+                    runCatching { FirebaseMessaging.getInstance().token.addOnCompleteListener { if (!it.isSuccessful) Log.w("ring", "token", it.exception); answer(if (it.isSuccessful) it.result else null) } }
+                        .onFailure { Log.w("ring", "firebase", it); answer(null) }
+                }
+                "full" -> {
+                    if (!fullScreen()) runCatching { startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName"))) }
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    // ---- sharing the screen
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ring = ringChannel(flutterEngine)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cobrowse/share").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {

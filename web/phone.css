@@ -105,3 +105,6 @@ html:has(.phone, .landing) { background: #EDF1F7; }
   .group { grid-template-columns: 26px 1fr; } .phone .name { font-size: 18px; } .phone .dial { width: 48px; height: 48px; } .phone dialog { padding-left: 16px; padding-right: 16px; }
 }
 @media (max-height: 560px) { .phone { padding-top: calc(16px + env(safe-area-inset-top)); } #people { margin-top: 16px; } .phone button { min-height: 46px; } .answer i { width: 60px; height: 60px; } #hint { display: none; } }
+
+/* the ringing alone, over the lock screen: nothing of the list behind it */
+.alone > :not(#ring) { visibility: hidden; }

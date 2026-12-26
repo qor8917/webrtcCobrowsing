@@ -10,6 +10,7 @@ import { createRooms } from './rooms.js';
 import { createAuth } from './auth.js';
 import { createPool } from './pool.js';
 import { createCerts } from './tls.js';
+import { createAppPush } from './fcm.js';
 import { createPhone } from './phone.js';
 import { createPhoneApi, createPush } from './phone-http.js';
 import { generateVAPIDKeys } from 'web-push';
@@ -42,7 +43,10 @@ const rooms = createRooms({ janus, ctrlHandle: await janus.attach(), docker, poo
 const vapidFile = path.join(DATA_DIR, 'vapid.json');
 if (!fs.existsSync(vapidFile)) fs.writeFileSync(vapidFile, JSON.stringify(generateVAPIDKeys()), { mode: 0o600 });
 const vapid = JSON.parse(fs.readFileSync(vapidFile));
-const phone = createPhone({ file: path.join(DATA_DIR, 'phone.json'), secret: process.env.SESSION_SECRET, push: createPush(vapid), occupied: rooms.occupied, isOpen: rooms.isOpen, isOngoing: rooms.isOngoing, isOver: rooms.isOver, hangUp: rooms.hangUp });
+// the key file from Firebase, under whatever name it came; without it our app only rings while it is open
+const account = fs.readdirSync(DATA_DIR).filter(f => f.endsWith('.json')).map(f => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, f))); } catch { return null; } }).find(a => a?.type === 'service_account');
+console.log('firebase', account ? 'on' : 'off');
+const phone = createPhone({ file: path.join(DATA_DIR, 'phone.json'), secret: process.env.SESSION_SECRET, push: createPush(vapid), pushApp: account && createAppPush(account), occupied: rooms.occupied, isOpen: rooms.isOpen, isOngoing: rooms.isOngoing, isOver: rooms.isOver, hangUp: rooms.hangUp });
 const auth = createAuth({ password: process.env.AGENT_PASSWORD, secret: process.env.SESSION_SECRET, known: h => Boolean(phone.who('agent', h)), personal: phone.login });
 const certs = createCerts(CERT_DIR);
 const phoneApi = createPhoneApi({ phone, isAgent: auth.isAgent, publicKey: vapid.publicKey, origin: () => (certs.name() ? `https://${certs.name()}:${HTTPS_PORT}` : null) });

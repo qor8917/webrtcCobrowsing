@@ -1,7 +1,7 @@
 name: cobrowse_app
 description: "상담 전화: 웹 화면(web/)을 보여 주는 안드로이드와 아이폰 앱"
 publish_to: 'none'
-version: 0.3.0+3
+version: 0.5.0+6
 
 environment:
   sdk: ^3.14.4

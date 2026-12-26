@@ -3,7 +3,7 @@ import { createHash, createHmac, randomBytes, randomUUID, scrypt, timingSafeEqua
 import { promisify } from 'node:util';
 
 // Calling each other: who is who, whose customer is whose, which devices to ring, and the ringing itself (web push, again
-// every few seconds: one push is one short sound). The call that follows is an ordinary room.
+// every few seconds: one push is one short sound; our app is woken by Firebase and then rings by itself). The call that follows is an ordinary room.
 const hash = promisify(scrypt), DAYS = 180, INVITE_MS = 7 * 864e5;
 const COOKIES = { agent: 'agent_id', customer: 'customer_id' };
 const PUSH_HOSTS = /^(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)$/;
@@ -11,10 +11,11 @@ const other = role => (role === 'agent' ? 'customer' : 'agent');
 const sha = s => createHash('sha256').update(s).digest('hex');
 const nameOf = n => (typeof n === 'string' && !/[\p{C}]/u.test(n) && n.trim().length <= 30 ? n.trim() : '');
 const pushable = e => { try { const u = new URL(e); return typeof e === 'string' && e.length < 1000 && u.protocol === 'https:' && !u.port && PUSH_HOSTS.test(u.hostname); } catch { return false; } };
+const appOk = a => typeof a?.token === 'string' && /^[\w:-]{20,400}$/.test(a.token) && typeof a.key === 'string' && a.key.length === 44 && Buffer.from(a.key, 'base64').length === 32;
 const no = (status, error) => ({ status, body: { error } }), ok = (body = {}, cookie) => ({ status: 200, body, cookie });
 
-// push(sub, message) -> 'gone' when that device is no longer there; occupied(room, role): is that side in the room now; isOpen(room): can one still go in; isOngoing(room): and nobody has left it; isOver(room): the customer ended it; hangUp(room, role): leave it for them
-export function createPhone({ file, secret, push, occupied, isOpen, isOngoing, isOver = () => false, hangUp, now = Date.now, ringMs = 5 * 60_000, everyMs = 4000, lostMs = 20_000 }) {
+// push(sub, message), pushApp(app, message, ttlMs) -> 'gone' when that device is no longer there; occupied(room, role): is that side in the room now; isOpen(room): can one still go in; isOngoing(room): and nobody has left it; isOver(room): the customer ended it; hangUp(room, role): leave it for them
+export function createPhone({ file, secret, push, pushApp = null, occupied, isOpen, isOngoing, isOver = () => false, hangUp, now = Date.now, ringMs = 5 * 60_000, everyMs = 4000, appEvery = 5, lostMs = 20_000 }) {
   const data = { agents: [], customers: [], links: [], invites: [], devices: [], calls: [], ...(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : {}) };
   const save = () => { fs.writeFileSync(file + '.new', JSON.stringify(data, null, 1), { mode: 0o600 }); fs.renameSync(file + '.new', file); };
   const people = { agent: data.agents, customer: data.customers };
@@ -52,18 +53,16 @@ export function createPhone({ file, secret, push, occupied, isOpen, isOngoing, i
   // an agent sees the name they gave, a customer the agent's own
   const nameFor = (role, link) => (role === 'agent' ? link.name : data.agents.find(a => a.id === link.agent)?.name ?? '');
   const devicesOf = (role, id) => data.devices.filter(d => d.role === role && d.id === id);
-  // our app gets no web push. While its list is open it asks every few seconds (me), and rings by itself.
-  const looking = new Map(), APP_MS = 10_000;
-  const appOpen = (role, id) => now() - (looking.get(`${role} ${id}`) ?? -Infinity) < APP_MS;
-  const canRing = (role, id) => devicesOf(role, id).length > 0 || appOpen(role, id);
-  const hasApp = (role, id) => Boolean(people[role].find(p => p.id === id)?.app);
+  const canRing = (role, id) => devicesOf(role, id).length > 0;
   const is = (side, role, me) => side.role === role && side.id === me.id;
   const urlFor = (role, call) => `/${role}.html?room=${call.room}&phone=1`;
 
   function tell(call, message, except) {
     for (const d of devicesOf(call.to.role, call.to.id)) {
-      if (d.sub.endpoint === except) continue;
-      push(d.sub, { ...message, call: call.id, as: call.to.role, name: call.name }).then(r => {
+      if (d.sub && d.sub.endpoint === except) continue;
+      const m = { ...message, call: call.id, as: call.to.role, name: call.name };
+      if (d.app && (!pushApp || (m.type === 'ring' && call.rings % appEvery))) continue;
+      (d.app ? pushApp(d.app, m, m.type === 'ring' ? ringMs - (now() - call.at) : 600_000) : push(d.sub, m)).then(r => {
         if (r !== 'gone') return;
         data.devices = data.devices.filter(x => x !== d); save();
       }).catch(e => console.error('push', e.message));
@@ -74,6 +73,7 @@ export function createPhone({ file, secret, push, occupied, isOpen, isOngoing, i
     // the caller's page asks for the status every second: silence means its phone or network is gone
     if (now() - call.seen > lostMs) { call.lost = true; return finish(call, 'missed'); }
     tell(call, { type: 'ring' });
+    call.rings++;
     call.timer = setTimeout(ring, Math.min(everyMs, Math.max(1, ringMs - (now() - call.at))), call);
   }
   function finish(call, state, except) {
@@ -90,11 +90,7 @@ export function createPhone({ file, secret, push, occupied, isOpen, isOngoing, i
   const current = (role, person, id, open = isOngoing) => [...live.values()].reverse().find(c => c.state === 'accepted' && open(c.room)
     && [[c.from, c.to], [c.to, c.from]].some(([a, b]) => is(a, role, person) && linkOf(role, person, b.id) && (!id || b.id === id)));
 
-  function me(role, person, { app = false } = {}) {
-    if (app) {
-      looking.set(`${role} ${person.id}`, now());
-      if (!person.app) { person.app = true; save(); }
-    }
+  function me(role, person) {
     // looking at the list: no longer on the way into a room
     for (const c of live.values()) if (c.state === 'accepted') for (const s of [c.from, c.to]) if (is(s, role, person)) s.back = true;
     const calls = data.calls.filter(c => is(c.from, role, person) || is(c.to, role, person)).slice(0, 10).map(c => {
@@ -104,7 +100,7 @@ export function createPhone({ file, secret, push, occupied, isOpen, isOngoing, i
     const r = [...live.values()].find(c => c.state === 'ringing' && is(c.to, role, person));
     const c = current(role, person);
     return { name: role === 'agent' ? person.name : null, current: c ? { name: nameFor(role, linkOf(role, person, (is(c.from, role, person) ? c.to : c.from).id)), url: urlFor(role, c) } : null, ringing: r ? { call: r.id, name: r.name } : null, calls,
-      people: data.links.filter(l => l[role] === person.id).map(l => ({ id: l[other(role)], name: nameFor(role, l), ready: canRing(other(role), l[other(role)]), app: hasApp(other(role), l[other(role)]) })) };
+      people: data.links.filter(l => l[role] === person.id).map(l => ({ id: l[other(role)], name: nameFor(role, l), ready: canRing(other(role), l[other(role)]) })) };
   }
 
   const actions = {
@@ -125,12 +121,26 @@ export function createPhone({ file, secret, push, occupied, isOpen, isOngoing, i
       save();
       return ok({}, cookie('customer', person.id));
     },
-    device(role, person, { sub }) {
+    device(role, person, { sub, app, off }) {
+      if (app) {
+        if (!appOk(app)) return no(400, 'bad');
+        const same = d => d.app?.token === app.token && d.role === role, mine = devicesOf(role, person.id).filter(d => !same(d)).slice(-9);
+        const next = [...data.devices.filter(d => !same(d) && !(d.role === role && d.id === person.id)), ...mine, ...(off === true ? [] : [{ role, id: person.id, app: { token: app.token, key: app.key } }])];
+        if (JSON.stringify(next) !== JSON.stringify(data.devices)) { data.devices = next; save(); }
+        return ok();
+      }
       if (!pushable(sub?.endpoint) || typeof sub.keys?.p256dh !== 'string' || typeof sub.keys?.auth !== 'string' || sub.keys.p256dh.length + sub.keys.auth.length > 300) return no(400, 'bad');
-      const mine = devicesOf(role, person.id).filter(d => d.sub.endpoint !== sub.endpoint).slice(-9);
-      data.devices = [...data.devices.filter(d => !(d.role === role && (d.id === person.id || d.sub.endpoint === sub.endpoint))), ...mine,
+      const mine = devicesOf(role, person.id).filter(d => d.sub?.endpoint !== sub.endpoint).slice(-9);
+      data.devices = [...data.devices.filter(d => !(d.role === role && (d.id === person.id || d.sub?.endpoint === sub.endpoint))), ...mine,
         { role, id: person.id, sub: { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } } }]; save();
       return ok();
+    },
+    // the app was closed before its browser had written the cookie down; its ringing key is as secret, and only that phone has it
+    recover(role, person, { app }) {
+      if (!appOk(app)) return no(400, 'bad');
+      const d = data.devices.find(d => d.role === role && d.app?.token === app.token), known = d && people[role].find(p => p.id === d.id);
+      if (!known || !timingSafeEqual(Buffer.from(d.app.key, 'base64'), Buffer.from(app.key, 'base64'))) return no(404, 'nobody');
+      return ok({}, cookie(role, known.id));
     },
     remove(role, person, { id }) {
       const link = linkOf(role, person, id);
@@ -147,9 +157,9 @@ export function createPhone({ file, secret, push, occupied, isOpen, isOngoing, i
       if (still && occupied(still.room, back)) return ok({ url: urlFor(role, still) }); // they are waiting in there
       for (const [id, c] of live) if (c.ended && now() - c.ended > 60_000 && !isOpen(c.room) && !holds(c, c.from) && !holds(c, c.to)) live.delete(id);
       if (busy(role, person.id) || busy(back, to)) return no(409, 'busy');
-      if (!canRing(back, to)) return no(409, hasApp(back, to) ? 'closed' : 'off');
+      if (!canRing(back, to)) return no(409, 'off');
       if (data.calls.filter(c => is(c.from, role, person) && c.to.id === to && now() - c.at < 60_000).length >= 3) return no(429, 'slow');
-      const call = { id: randomUUID(), room: randomUUID(), from: { role, id: person.id }, to: { role: back, id: to }, name: nameFor(back, link), state: 'ringing', at: now(), seen: now() };
+      const call = { id: randomUUID(), room: randomUUID(), from: { role, id: person.id }, to: { role: back, id: to }, name: nameFor(back, link), state: 'ringing', at: now(), seen: now(), rings: 0 };
       live.set(call.id, call);
       ring(call);
       return ok({ call: call.id });
@@ -184,7 +194,7 @@ export function createPhone({ file, secret, push, occupied, isOpen, isOngoing, i
 
   function act(role, person, what, body) {
     if (!Object.hasOwn(actions, what)) return no(404, 'what');
-    if (!person && what !== 'join') return no(401, 'login');
+    if (!person && what !== 'join' && what !== 'recover') return no(401, 'login');
     return actions[what](role, person, body);
   }
   // before joining: whose invite it is

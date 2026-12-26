@@ -1,3 +1,5 @@
+import groovy.json.JsonSlurper
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
@@ -26,6 +28,26 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+
+        // Firebase wakes the app when someone calls (RingMessages.kt). Its file stays out of git; without it the app rings only while it is open.
+        val firebase = rootProject.file("../../data/google-services.json")
+        if (firebase.exists()) {
+            val all = JsonSlurper().parse(firebase) as Map<*, *>
+            val project = all["project_info"] as Map<*, *>
+            val client = (all["client"] as List<*>).map { it as Map<*, *> }.first {
+                ((it["client_info"] as Map<*, *>)["android_client_info"] as Map<*, *>)["package_name"] == applicationId
+            }
+            resValue("string", "project_id", project["project_id"] as String)
+            resValue("string", "gcm_defaultSenderId", project["project_number"] as String)
+            resValue("string", "google_app_id", (client["client_info"] as Map<*, *>)["mobilesdk_app_id"] as String)
+            resValue("string", "google_api_key", ((client["api_key"] as List<*>).first() as Map<*, *>)["current_key"] as String)
+        } else {
+            logger.warn("no data/google-services.json: the app will not ring while it is closed")
+        }
+    }
+
+    buildFeatures {
+        resValues = true
     }
 
     // Android Lint itself crashes on a plugin's sources (NoSuchMethodError in its JavaDocParser), 2026-12. `flutter analyze` checks our code.
@@ -49,4 +71,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation("com.google.firebase:firebase-messaging:26.0.3")
 }

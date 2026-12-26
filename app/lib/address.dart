@@ -16,4 +16,13 @@ Uri? homeOf(Uri page) {
   return page.replace(queryParameters: {'as': as!}, fragment: null);
 }
 
+/// Where an incoming call leads: answered already, or to its ringing in the list. Null when it is not from our server.
+Uri? callPage(Uri home, Map<Object?, Object?> call) {
+  final origin = Uri.tryParse('${call['origin']}'), as = call['as'], id = '${call['call']}';
+  if (origin == null || !sameServer(origin, home) || (as != 'agent' && as != 'customer') || !RegExp(r'^[0-9a-f-]{36}$').hasMatch(id)) return null;
+  final page = call['page'];
+  if (page != null) return RegExp(r'^/(agent|customer)\.html\?room=[0-9a-f-]{36}&phone=1$').hasMatch('$page') ? home.resolve('$page') : null;
+  return Uri(scheme: 'https', host: home.host, port: home.port, path: '/phone.html', queryParameters: {'as': '$as', if (call['accept'] == true) 'accept': id});
+}
+
 bool sameServer(Uri page, Uri home) => page.scheme == 'https' && page.host == home.host && page.port == home.port;
