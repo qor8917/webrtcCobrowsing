@@ -14,6 +14,7 @@ import 'permissions.dart';
 import 'phone_settings.dart';
 import 'ringing.dart';
 import 'screen_share.dart';
+import 'settings_page.dart';
 import 'sound.dart';
 
 /// The calling and call pages (web/), as the browser shows them. Only our own server's.
@@ -47,7 +48,7 @@ class _WebPageState extends State<WebPage> {
       final answer = (await askPhone([kind]))[kind]!;
       return (refusedForGood: answer.refusedForGood, took: since.elapsed);
     },
-    openSettings: openAppSettings,
+    openSettings: openSettingsFor,
     tell: _tell,
   );
 
@@ -89,7 +90,7 @@ class _WebPageState extends State<WebPage> {
           case 'ring-hello':
             _ringing.hello(message);
           case 'open-settings':
-            openAppSettings();
+            openSettingsFor(message['what'] as String?);
           case 'bell' || 'sound-look':
             _sound.onMessage(message);
           case 'settings-look' || 'settings-change':

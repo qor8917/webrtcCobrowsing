@@ -18,7 +18,8 @@ function fakeJanus() {
     async message(handle, body, jsep) {
       this.calls.push(['message', handle, body, ...(jsep ? [jsep] : [])]);
       if (body.request === 'publish') return { data: { videoroom: 'event', configured: 'ok' }, jsep: { type: 'answer', sdp: 'pub-answer' } };
-      if (body.request === 'join' && body.ptype === 'subscriber') return { data: { videoroom: 'attached' }, jsep: { type: 'offer', sdp: `sub-offer-${body.streams[0].feed}` } };
+      if (body.request === 'join' && body.ptype === 'subscriber') return { data: { videoroom: 'attached', streams: [{ mid: '0', type: 'audio' }, { mid: '1', type: 'video' }] }, jsep: { type: 'offer', sdp: `sub-offer-${body.streams[0].feed}` } };
+      if (body.request === 'switch') return { data: { videoroom: 'event', switched: 'ok', changes: this.noSwitch ? 0 : 1 } };
       return { data: {} };
     },
     async trickle(handle, c) { this.calls.push(['trickle', handle, c]); },
@@ -180,19 +181,38 @@ const screenUp = async conn => {
 test('a phone\'s screen: the other side gets it with the voice of the call, and the face again afterwards', async () => {
   for (const conn of [a, c]) { await rooms.onClientMessage(conn, { type: 'call-publish', jsep: PUB }); janus.up(lastPub()); await flush(); }
   const face = feedOf(lastPub());
-  await rooms.onClientMessage(c, { type: 'screen-publish', n: 3, jsep: OFFER });
+  await rooms.onClientMessage(c, { type: 'screen-publish', n: 3, jsep: { type: 'offer', sdp: 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:0\r\n' } });
   assert.deepEqual(of(c, 'screen-answer'), [{ type: 'screen-answer', n: 3, jsep: { type: 'answer', sdp: 'pub-answer' } }]);
   assert.equal(of(a, 'peer-screen').length, 0, 'not before it is really there');
   const h = lastPub(); janus.up(h); await flush();
   assert.deepEqual(of(a, 'peer-screen'), [{ type: 'peer-screen', on: true, app: true }], 'the app draws the marks on that screen itself');
   assert.equal(of(c, 'peer-screen').length, 0);
-  assert.deepEqual(watched(), [{ feed: face, mid: '0' }, { feed: feedOf(h) }]);
+  const sub = janus.calls.filter(x => x[2]?.ptype === 'subscriber' && x[2].streams[0].feed === face).at(-1)[1], offers = of(a, 'call-offer').length;
+  assert.deepEqual(requests(janus, 'switch').map(x => [x[1], x[2].streams]), [[sub, [{ feed: feedOf(h), mid: '0', sub_mid: '1' }]]], 'only the picture changes: the voice goes on');
   assert.equal(janus.calls.filter(x => x[1] === h && x[2]?.request === 'configure').at(-1)[2].bitrate, 2_500_000);
   await rooms.onClientMessage(c, { type: 'call-ice', target: 'screen', candidate: null });
   assert.deepEqual(janus.calls.at(-1), ['trickle', h, null]);
   await rooms.onClientMessage(c, { type: 'screen', on: false }); await flush();
   assert.deepEqual(of(a, 'peer-screen').map(m => m.on), [true, false]);
-  assert.ok(janus.calls.some(x => x[0] === 'detach' && x[1] === h));
+  assert.deepEqual(requests(janus, 'switch').at(-1)[2].streams, [{ feed: face, mid: '1', sub_mid: '1' }]);
+  const at = f => janus.calls.findLastIndex(f);
+  assert.ok(at(x => x[0] === 'detach' && x[1] === h) > at(x => x[2]?.request === 'switch'), 'gone only after nobody looks at it');
+  assert.equal(of(a, 'call-offer').length, offers, 'the same connection all along');
+  assert.ok(!janus.calls.some(x => x[0] === 'detach' && x[1] === sub));
+});
+
+test('a phone\'s screen whose picture cannot be switched, or that is gone already: a new connection, as before', async () => {
+  const both = async () => { for (const conn of [a, c]) { await rooms.onClientMessage(conn, { type: 'call-publish', jsep: PUB }); janus.up(lastPub()); await flush(); } };
+  const SCREEN = { type: 'offer', sdp: 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:0\r\n' };
+  const show = async () => { await rooms.onClientMessage(c, { type: 'screen-publish', n: 3, jsep: SCREEN }); const h = lastPub(); janus.up(h); await flush(); return h; };
+  await both();
+  const face = feedOf(lastPub());
+  janus.noSwitch = true;
+  const h = await show();
+  assert.deepEqual(watched(), [{ feed: face, mid: '0' }, { feed: feedOf(h) }]);
+  janus.noSwitch = false;
+  janus.listeners[h]({ janus: 'hangup', sender: h }); // older apps close it before they say so
+  await rooms.onClientMessage(c, { type: 'screen', on: false }); await flush();
   assert.deepEqual(watched(), [{ feed: face }]);
 });
 

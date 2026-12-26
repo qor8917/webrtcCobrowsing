@@ -31,7 +31,7 @@
     <button id="send">링크 보내기</button><button id="copy" class="second">링크 복사</button><button type="button" class="second" data-close>닫기</button></div>
 </dialog>
 <dialog id="alarm" aria-labelledby="alarm-title"><h2 id="alarm-title"></h2><p id="alarm-note" role="status"></p>
-  <button id="on" hidden>전화 받기 켜기</button><button id="install" class="second" hidden>홈 화면에 추가</button><button id="turn-off" class="second" hidden>휴대폰 설정에서 끄기</button><button type="button" class="second" data-close>닫기</button></dialog>
+  <button id="on" hidden>전화 받기 켜기</button><button id="install" class="second" hidden>홈 화면에 추가</button><button type="button" class="second" data-close>닫기</button></dialog>
 <dialog id="person" aria-labelledby="person-name"><h2 id="person-name"></h2><p id="person-note"></p>
   <button id="person-call">전화 걸기</button><button id="person-remove" class="danger">목록에서 삭제</button><button type="button" class="second" data-close>닫기</button></dialog>
 
@@ -52,7 +52,7 @@ initZoom({ button: $('zoom'), agent: as === 'agent' });
 // Only the ringing, over the lock screen (app/, IncomingActivity.kt): the phone's own ringtone plays, and the app closes this page
 const alone = q.has('ringing') && Boolean(window.CobrowseApp);
 document.body.classList.toggle('alone', alone);
-const toApp = type => window.CobrowseApp.postMessage(JSON.stringify({ type }));
+const toApp = (type, more) => window.CobrowseApp.postMessage(JSON.stringify({ type, ...more }));
 let quiet;
 // say: passes by at the top; tell: stays on the page, for what has to be done first
 const say = t => { clearTimeout(quiet); $('say').textContent = t; $('say').classList.toggle('on', Boolean(t)); quiet = setTimeout(() => $('say').classList.remove('on'), 3000 + t.length * 60); };
@@ -207,7 +207,6 @@ function alarm() {
   $('alarm-note').textContent = app?.allowed && !app.token ? '구글 알림 서비스에 연결하지 못했어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.' : small ? '벨은 울려요. 잠금 화면에도 크게 나오게 하려면 한 번 더 허용해 주세요.' : on ? HELLO[as] : '켜야 전화가 왔을 때 이 기기가 울려요.';
   $('on').textContent = small ? '잠금 화면에도 보이기' : '전화 받기 켜기';
   $('on').hidden = on && !small;
-  $('turn-off').hidden = !(on && app && appVersion(navigator.userAgent) >= 2);
   if ($('gear').hidden) { $('gear').hidden = false; look().catch(() => {}); } // for the dot, before anyone goes in
   prefs();
 }
@@ -249,8 +248,12 @@ $('prefs-back').onclick = () => window.history.back();
 addEventListener('popstate', prefs);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gear').hidden) look(); }); // back from the phone's settings
 async function change({ id, state }) {
-  if (id === 'alarm' || (id === 'full' && state === 'off')) { alarm(); return $('alarm').showModal(); } // says what to do, and has the button
-  if (inOurApp) return id === 'full' ? (appVersion(navigator.userAgent) >= 2 ? toApp('open-settings') : say('휴대폰 설정의 앱 목록에서 바꿀 수 있어요')) : window.CobrowseApp.postMessage(JSON.stringify({ type: 'settings-change', what: id }));
+  if (inOurApp && (id === 'alarm' || id === 'full')) { // on or off: only the phone's own switch changes it
+    if (id === 'alarm' && app?.allowed && !app.token) return say('구글 알림 서비스에 연결하지 못했어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요');
+    return appVersion(navigator.userAgent) >= 2 ? toApp('open-settings', { what: id }) : say('휴대폰 설정의 앱 목록에서 바꿀 수 있어요');
+  }
+  if (id === 'alarm') { alarm(); return $('alarm').showModal(); } // a browser: says what to do, and has the button
+  if (inOurApp) return window.CobrowseApp.postMessage(JSON.stringify({ type: 'settings-change', what: id }));
   if (state !== 'ask') return say(`주소창 왼쪽 버튼을 누르면 ${state === 'on' ? '끌' : '켤'} 수 있어요`);
   try {
     if (id === 'location') await new Promise((y, n) => navigator.geolocation.getCurrentPosition(y, e => (e.code === 1 ? n(e) : y()), { timeout: 5000 }));
@@ -258,7 +261,6 @@ async function change({ id, state }) {
   } catch (e) { if (e.name && e.name !== 'NotAllowedError') say(cameraTrouble(e)); }
   await look();
 }
-$('turn-off').onclick = () => { $('alarm').close(); toApp('open-settings'); }; // no app can do it by itself
 let pressed = false; // in the app: they asked for it, and are told how it went
 async function device() {
   if (!sub) return;

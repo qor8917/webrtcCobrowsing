@@ -20,15 +20,19 @@ abstract interface class PhoneScreen {
   /// What the other side draws, over whatever app is open.
   Future<void> mark(Map<String, Object?> mark);
   Future<void> release();
+
+  /// The page of the call is gone: microphone and camera need not go on in another app.
+  Future<void> callOver();
 }
 
 /// The other half of web/app-screen.js: the page carries the offer and the answer, the picture goes from here to Janus.
 class ScreenShare {
-  ScreenShare(this._phone, this._tell, {this.retryDelay = const Duration(seconds: 1), this.patience = const Duration(seconds: 3)});
+  ScreenShare(this._phone, this._tell, {this.retryDelay = const Duration(seconds: 1), this.patience = const Duration(seconds: 3), this.letGo = const Duration(milliseconds: 500)});
   final PhoneScreen _phone;
   final void Function(Map<String, Object?> message) _tell;
   final Duration retryDelay;
   final Duration patience;
+  final Duration letGo; // the other side gets the face back in this time, before the screen's connection is closed
 
   int _run = 0; // which share is on; 0 when none is
   int _last = 0;
@@ -52,9 +56,11 @@ class ScreenShare {
 
   /// The page of the call is gone, and the call with it.
   Future<void> pageLeft() async {
-    if (_run == 0) return;
-    _run = 0;
-    await _phone.release();
+    if (_run != 0) {
+      _run = 0;
+      await _phone.release();
+    }
+    await _phone.callOver();
   }
 
   Future<void> _start() async {
@@ -103,12 +109,19 @@ class ScreenShare {
   Future<void> _end(int run, [String? why]) async {
     if (run == 0 || run != _run) return;
     _run = 0;
+    _tell({'type': 'off', 'why': ?why});
+    final released = _release();
+    _asking = Future.wait([_asking, released]); // the next share waits for it
+    await released;
+  }
+
+  Future<void> _release() async {
+    await Future<void>.delayed(letGo);
     try {
       await _phone.release().timeout(patience);
     } catch (e) {
       debugPrint('release: $e'); // Android may have taken it apart already: it is over all the same
     }
-    _tell({'type': 'off', 'why': ?why});
   }
 }
 
@@ -219,6 +232,9 @@ class AndroidScreen implements PhoneScreen {
     await stream?.dispose();
     await _android.invokeMethod<void>('stop');
   }
+
+  @override
+  Future<void> callOver() => _android.invokeMethod<void>('over');
 }
 
 /// iPhone: its whole screen can only be captured by an extension of the app, which is not made yet.
@@ -233,4 +249,6 @@ class IosScreen implements PhoneScreen {
   Future<void> mark(Map<String, Object?> mark) async {}
   @override
   Future<void> release() async {}
+  @override
+  Future<void> callOver() async {}
 }

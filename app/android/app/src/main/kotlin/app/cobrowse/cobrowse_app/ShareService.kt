@@ -13,7 +13,11 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 
-/** Keeps the screen share, and the call's microphone and camera, going while the person is in another app. */
+/**
+ * Keeps the screen share, and the call's microphone and camera, going while the person is in another app: Android takes both
+ * from an app that is not seen, unless such a notification is there. It cannot be put up again from the background, so when the
+ * share ends out there it stays, with other words, until they are back in the app or the call is over.
+ */
 class ShareService : Service() {
     companion object {
         private const val STOP = "stop"
@@ -22,6 +26,20 @@ class ShareService : Service() {
         /** Told once the service is really in the foreground (null) or could not be (the reason). */
         var onStarted: ((String?) -> Unit)? = null
         var onStopPressed: (() -> Unit)? = null
+
+        private var running: ShareService? = null
+        private var staying = false
+
+        fun stop(context: Context) { context.stopService(Intent(context, ShareService::class.java)) }
+
+        /** The share is over, the call is not. Only the words change: the service keeps what it was allowed at its start. */
+        fun stay() {
+            val service = running ?: return
+            staying = true
+            service.getSystemService(NotificationManager::class.java).notify(1, service.notification(sharing = false))
+        }
+
+        fun back(context: Context) { if (staying) stop(context) }
 
         fun start(context: Context) {
             val intent = Intent(context, ShareService::class.java)
@@ -39,11 +57,16 @@ class ShareService : Service() {
         val error = runCatching { show() }.exceptionOrNull()
         onStarted?.invoke(error?.toString())
         onStarted = null
-        if (error != null) stopSelf()
+        if (error != null) stopSelf() else { running = this; staying = false }
         return START_NOT_STICKY
     }
 
-    private fun show() {
+    override fun onDestroy() {
+        if (running === this) { running = null; staying = false }
+        super.onDestroy()
+    }
+
+    private fun notification(sharing: Boolean): Notification {
         val open = PendingIntent.getActivity(this, 0, packageManager.getLaunchIntentForPackage(packageName), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, ShareService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) {
@@ -55,14 +78,18 @@ class ShareService : Service() {
             Notification.Builder(this)
         }
         @Suppress("DEPRECATION")
-        val notification = builder
+        return builder
             .setSmallIcon(R.drawable.ic_share)
-            .setContentTitle("상대에게 내 화면이 보이고 있어요")
-            .setContentText("알림과 비밀번호도 보일 수 있어요")
+            .setContentTitle(if (sharing) "상대에게 내 화면이 보이고 있어요" else "상담 중이에요")
+            .setContentText(if (sharing) "알림과 비밀번호도 보일 수 있어요" else "화면 공유는 끝났고, 목소리와 카메라는 계속 상대에게 가요. 눌러서 돌아가기")
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "공유 끝내기", stop).build())
+            .apply { if (sharing) addAction(Notification.Action.Builder(null, "공유 끝내기", stop).build()) }
             .setOngoing(true)
             .build()
+    }
+
+    private fun show() {
+        val notification = notification(sharing = true)
         if (Build.VERSION.SDK_INT < 29) return startForeground(1, notification)
         var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         if (Build.VERSION.SDK_INT >= 30) {

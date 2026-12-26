@@ -34,12 +34,15 @@ class FakePhone implements PhoneScreen {
     log.add('release');
     await releasing?.call();
   }
+
+  @override
+  Future<void> callOver() async => log.add('over');
 }
 
 void main() {
   (ScreenShare, FakePhone, List<Map<String, Object?>>) make({bool allow = true}) {
     final told = <Map<String, Object?>>[], phone = FakePhone(allow: allow);
-    return (ScreenShare(phone, told.add, retryDelay: Duration.zero, patience: const Duration(milliseconds: 20)), phone, told);
+    return (ScreenShare(phone, told.add, retryDelay: Duration.zero, patience: const Duration(milliseconds: 20), letGo: Duration.zero), phone, told);
   }
 
   test('captures, connects, and says so once the other end is there', () async {
@@ -86,9 +89,26 @@ void main() {
     final (share, phone, _) = make();
     await share.onMessage({'type': 'screen-start'});
     await share.pageLeft();
-    expect(phone.log.last, 'release');
+    expect(phone.log.sublist(phone.log.length - 2), ['release', 'over']);
     await share.pageLeft();
     expect(phone.log.where((l) => l == 'release').length, 1);
+  });
+  test('ended while in another app: the call goes on, until its page is gone', () async {
+    final (share, phone, _) = make();
+    await share.onMessage({'type': 'screen-start'});
+    phone.ended!();
+    await pumpEventQueue();
+    expect(phone.log.last, 'release');
+    await share.pageLeft();
+    expect(phone.log.last, 'over');
+  });
+  test('the page hears of the end first: the other side has the face back before the picture is gone', () async {
+    final (share, phone, told) = make();
+    await share.onMessage({'type': 'screen-start'});
+    Map<String, Object?>? before;
+    phone.releasing = () async => before = told.last;
+    await share.onMessage({'type': 'screen-stop'});
+    expect(before, {'type': 'off'});
   });
   test('marks are drawn only while the screen is shared', () async {
     final (share, phone, _) = make();

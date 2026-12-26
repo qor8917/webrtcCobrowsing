@@ -220,7 +220,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
 
   // both sides' cameras and input channels are publishers in one private VideoRoom
   async function openCall(room) {
-    room.call ??= { id: nextCallId++, created: false, feed: {}, pub: {}, sub: {}, bitrate: {}, screen: {}, voice: {} };
+    room.call ??= { id: nextCallId++, created: false, feed: {}, pub: {}, sub: {}, bitrate: {}, screen: {}, voice: {}, face: {} };
     const call = room.call;
     if (!call.created) {
       await createFresh(await ctrl(), { request: 'create', room: call.id, permanent: false, is_private: true, publishers: 6, bitrate: CALL_BITRATE,
@@ -231,12 +231,14 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     return call;
   }
 
+  const videoMid = sdp => sdp.split(/\r?\nm=/).find(s => s.startsWith('video'))?.match(/a=mid:(\S+)/)?.[1] ?? null;
   async function publish(room, role, offer, n) {
     const call = await openCall(room);
     await dropFeed(room, role, { keepSub: true });
     const h = await janus.attach(VIDEOROOM);
     call.pub[role] = h;
     call.voice[role] = offer.sdp.split(/\r?\nm=/).find(s => s.startsWith('audio'))?.match(/a=mid:(\S+)/)?.[1] ?? (/^m=/m.test(offer.sdp) ? null : '0'); // null: no microphone
+    call.face[role] = videoMid(offer.sdp);
     call.bitrate[role] = undefined; // a new publisher starts at the room's
     const feed = nextFeed++;
     // Janus lets others subscribe to a feed only once its WebRTC media is up ("No such feed" before that)
@@ -255,6 +257,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     const feed = call?.feed[other(viewer)] ?? null;
     const screen = call?.screen[other(viewer)], shown = screen?.up ? screen.feed : null;
     if ((!feed && !shown) || !conn || (call.sub[viewer]?.feed === feed && call.sub[viewer].shown === shown)) return;
+    if (await switchPicture(room, viewer, feed, shown)) return fitFace(room, viewer);
     if (call.sub[viewer]) await safe('detach', () => janus.detach(call.sub[viewer].h));
     const h = await janus.attach(VIDEOROOM);
     call.sub[viewer] = { h, feed, shown };
@@ -265,12 +268,23 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     await fitFace(room, viewer);
   }
 
+  // From the face to the phone's screen or back on the connection that is there: a new one would interrupt the voice.
+  async function switchPicture(room, viewer, feed, shown) {
+    const call = room.call, sub = call.sub[viewer], from = other(viewer), mid = shown ? call.screen[from].mid : call.face[from];
+    if (!sub?.video || !mid || !feed || sub.feed !== feed || sub.lost) return false;
+    const r = await janus.message(sub.h, { request: 'switch', streams: [{ feed: shown ?? feed, mid, sub_mid: sub.video }] }).catch(e => console.warn('switch', e.message));
+    if (!r?.data?.changes) return false;
+    sub.shown = shown;
+    return true;
+  }
+
   // the phone's screen from our app: a feed of its own, which the other side then gets in place of the camera
   async function publishScreen(room, role, offer, n) {
     const call = await openCall(room);
     await dropScreen(room, role);
-    const h = await janus.attach(VIDEOROOM), screen = call.screen[role] = { h, feed: nextFeed++, up: false, bitrate: CALL_BITRATE };
+    const h = await janus.attach(VIDEOROOM), screen = call.screen[role] = { h, mid: videoMid(offer.sdp), feed: nextFeed++, up: false, bitrate: CALL_BITRATE };
     janus.on(h, m => {
+      if (m.janus === 'hangup') lose(call, role, screen); // older apps close it before they say so
       if (m.janus === 'webrtcup') callOp(room, () => {
         if (call.screen[role] !== screen) return;
         screen.up = true;
@@ -284,10 +298,18 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     await fitFace(room, other(role));
   }
 
-  async function dropScreen(room, role) {
+  // Janus takes away the picture of whoever looks at it: nothing is left there to switch
+  function lose(call, role, screen) {
+    const sub = call.sub[other(role)];
+    if (sub?.shown === screen.feed) sub.lost = true;
+  }
+
+  async function dropScreen(room, role, { look = false } = {}) {
     const screen = room.call?.screen[role];
     if (!screen) return;
     room.call.screen[role] = null;
+    if (look) await subscribe(room, other(role)); // the face first: only then is nobody looking at the screen
+    lose(room.call, role, screen);
     await safe('detach', () => janus.detach(screen.h));
   }
 
@@ -481,7 +503,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
         case 'screen':
           setScreen(room, conn.role, msg.on);
           if (msg.on) return;
-          return callOp(room, async () => { await dropScreen(room, conn.role); await subscribe(room, other(conn.role)); });
+          return callOp(room, async () => { await dropScreen(room, conn.role, { look: true }); await subscribe(room, other(conn.role)); });
         case 'screen-marks': return setMarks(room, conn.role, msg.on);
         case 'screen-publish': return callOp(room, () => publishScreen(room, conn.role, msg.jsep, msg.n));
         case 'share-start': return startShare(room);

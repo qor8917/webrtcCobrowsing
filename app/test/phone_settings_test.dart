@@ -16,7 +16,7 @@ void main() {
         if (yes) allowed.add(k);
         return (refusedForGood: forGood, took: took);
       },
-      openSettings: () async => log.add('settings'),
+      openSettings: (what) async => log.add('settings $what'),
       tell: told.add,
     );
   }
@@ -36,11 +36,11 @@ void main() {
   });
   test('on: only the phone\'s settings turn it off', () async {
     await make().onMessage({'type': 'settings-change', 'what': 'overlay'});
-    expect(log, ['settings']);
+    expect(log, ['settings overlay']);
   });
   test('refused for good, no question comes up: the settings', () async {
     await make(forGood: true, took: const Duration(milliseconds: 50), yes: false).onMessage({'type': 'settings-change', 'what': 'camera'});
-    expect(log, ['ask cam', 'settings']);
+    expect(log, ['ask cam', 'settings camera']);
   });
   test('something this app does not know changes nothing', () async {
     await make().onMessage({'type': 'settings-change', 'what': 'other'});

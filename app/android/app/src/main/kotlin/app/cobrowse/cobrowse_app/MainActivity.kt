@@ -61,6 +61,7 @@ class MainActivity : FlutterActivity() {
         Ringer.pageInFront = true
         Ringer(this).stop() // the page rings now
         asker.onResume()
+        ShareService.back(this)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -97,6 +98,18 @@ class MainActivity : FlutterActivity() {
 
     private fun fullScreen() = Build.VERSION.SDK_INT < 34 || getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
 
+    /** The page of Android's settings with the switch for this; false when this phone has none. */
+    private fun settingsPage(what: String): Boolean {
+        val ours = Uri.parse("package:$packageName")
+        val page = when {
+            what == "full" && Build.VERSION.SDK_INT >= 34 -> Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, ours)
+            what == "alarm" && Build.VERSION.SDK_INT >= 26 -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            what == "overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, ours)
+            else -> return false
+        }
+        return runCatching { startActivity(page) }.onFailure { Log.w("settings", what, it) }.isSuccess
+    }
+
     private fun ringChannel(engine: FlutterEngine) = MethodChannel(engine.dartExecutor.binaryMessenger, "cobrowse/ring").apply {
         setMethodCallHandler { call, result ->
             when (call.method) {
@@ -124,7 +137,11 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         ring = ringChannel(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cobrowse/permissions").setMethodCallHandler { call, result ->
-            if (call.method == "ask") asker.ask(call.arguments<List<String>>()!!, result::success) else result.notImplemented()
+            when (call.method) {
+                "ask" -> asker.ask(call.arguments<List<String>>()!!, result::success)
+                "page" -> result.success(settingsPage(call.arguments as String))
+                else -> result.notImplemented()
+            }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cobrowse/sound").setMethodCallHandler { call, result ->
             when (call.method) {
@@ -152,7 +169,13 @@ class MainActivity : FlutterActivity() {
                             .onFailure { Log.w("share", "mark", it) }
                         result.success(null)
                     }
-                    "stop" -> { stopWatch(); marks.clear(); stopService(Intent(this@MainActivity, ShareService::class.java)); result.success(null) }
+                    "stop" -> {
+                        stopWatch()
+                        marks.clear()
+                        if (Ringer.pageInFront) ShareService.stop(this@MainActivity) else ShareService.stay()
+                        result.success(null)
+                    }
+                    "over" -> { ShareService.stop(this@MainActivity); result.success(null) }
                     else -> result.notImplemented()
                 }
             }
@@ -222,7 +245,7 @@ class MainActivity : FlutterActivity() {
         stopWatch()
         marks.clear()
         ShareService.onStopPressed = null
-        stopService(Intent(this, ShareService::class.java))
+        ShareService.stop(this)
         super.onDestroy()
     }
 }
