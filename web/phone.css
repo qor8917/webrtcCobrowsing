@@ -100,6 +100,12 @@ html:has(.phone, .landing) { background: #EDF1F7; }
 #prefs b { flex: 1 1 8em; min-width: 0; font-size: 17px; } #prefs small { flex: 1 0 100%; font-size: 14px; font-weight: 500; line-height: 1.45; color: var(--soft); }
 #prefs li span { flex: none; font-size: 15px; color: var(--soft); } #prefs li .is-on { color: var(--call); } #prefs li .is-off { color: var(--end); }
 
+/* opening, and going into a call: the logo turning in the middle. Where it cannot turn (logo.js), it breathes */
+#opening { position: fixed; inset: 0; z-index: 7; display: grid; place-items: center; background: var(--ground); }
+#opening .logo { --d: min(132px, calc(26vh / var(--z)), calc(40vw / var(--z))); width: var(--d); height: var(--d); }
+#opening .logo:not(:has(canvas)) { animation: breathe 1.4s .5s ease-in-out infinite alternate; }
+@keyframes breathe { to { opacity: .35; } }
+
 /* a call: rings going out from the logo */
 #ring { position: fixed; inset: 0; z-index: 9; overflow: hidden; background: #fff; color: var(--ink); display: flex; flex-direction: column; justify-content: space-between; align-items: center;
   gap: 16px; overflow-y: auto; padding: calc(calc(11vh / var(--z)) + var(--safe-top)) 24px calc(calc(5vh / var(--z)) + var(--safe-bottom)); }

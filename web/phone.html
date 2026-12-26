@@ -4,7 +4,8 @@
 <svg hidden><symbol id="handset" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></symbol>
 <symbol id="call-in" viewBox="0 0 24 24"><path d="M19 5L5.5 18.5M5.5 8.5v10h10"/></symbol><symbol id="call-out" viewBox="0 0 24 24"><path d="M5 19L18.5 5.5M8.5 5.5h10v10"/></symbol><symbol id="call-missed" viewBox="0 0 24 24"><path d="M3.5 7l8.5 8.5L21 6.5M3.5 14V7h7"/></symbol><symbol id="call-declined" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></symbol></svg>
 <header><span class="logo"></span><h1 id="title">상담 전화</h1><button id="add" class="add" aria-label="고객 추가" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-4 3-6 7-6 1.6 0 3 .3 4.2 1M18 14v7M14.5 17.5h7"/></svg><span>고객 추가</span></button><button id="zoom" hidden><svg viewBox="0 0 30 18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke-width="1.7" d="M1.5 8h4.3c0 3.6-1.5 5.8-4.4 7.2M9.3 6.5V17M9.3 11.4h2.2"/><path stroke-width="2.4" d="M14.5 3.2h6.6c0 5.6-2.2 9-6.8 11.2M25.6 1.4v15.4M25.6 8.4h3"/></svg><i aria-hidden="true"><b></b><b></b><b></b></i></button><button id="gear" aria-label="설정" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M10.2 3h3.6l.5 2.6 1.9 1.1 2.5-.9 1.8 3.1-2 1.7v2.2l2 1.7-1.8 3.1-2.5-.9-1.9 1.1-.5 2.6h-3.6l-.5-2.6-1.9-1.1-2.5.9-1.8-3.1 2-1.7v-2.2l-2-1.7 1.8-3.1 2.5.9 1.9-1.1z"/><circle cx="12" cy="11.9" r="2.8"/></svg></button></header>
-<p id="tell">여는 중…</p>
+<p id="tell"></p>
+<div id="opening" role="status" aria-label="여는 중"><span class="logo"><img src="/logo.png" alt=""></span></div>
 <p id="say" role="status"></p>
 <a id="chrome" class="button" hidden>크롬으로 열기</a>
 <button id="join" hidden>등록하기</button>
@@ -42,7 +43,7 @@
 <script type="module">
 import { mountLogo } from './logo.js';
 import { initZoom } from './zoom.js';
-import { askLeave, cameraTrouble, openCall } from './ui.js';
+import { askLeave, cameraTrouble, openCall as enter } from './ui.js';
 import { chromeLink, inApp, createRinger, groups, slidable, callKind, days, timeOf, history, settingRows, anyOff, appVersion, WHY } from './phone.js';
 const $ = id => document.getElementById(id), q = new URLSearchParams(location.search), code = q.get('code');
 const as = q.get('as') === 'agent' ? 'agent' : 'customer', ringer = createRinger();
@@ -55,7 +56,9 @@ const toApp = type => window.CobrowseApp.postMessage(JSON.stringify({ type }));
 let quiet;
 // say: passes by at the top; tell: stays on the page, for what has to be done first
 const say = t => { clearTimeout(quiet); $('say').textContent = t; $('say').classList.toggle('on', Boolean(t)); quiet = setTimeout(() => $('say').classList.remove('on'), 3000 + t.length * 60); };
-const tell = t => { $('tell').textContent = t; };
+const opening = on => { $('opening').hidden = !on || alone; }; // the turning logo, until there is something to show
+opening(true);
+const tell = t => { opening(false); $('tell').textContent = t; };
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
 document.head.append(el('link', { rel: 'manifest', href: `/phone-${as}.json` }));
 async function api(what, body) {
@@ -79,6 +82,7 @@ const callButton = p => { const b = el('button', { className: 'dial', onclick: t
 const OFF = '아직 전화 받기를 켜지 않았어요';
 const row = p => el('li', {}, el('button', { className: 'name', onclick: () => open(p) }, p.name, p.ready ? '' : el('small', { textContent: OFF })), callButton(p));
 function show() {
+  opening(false);
   document.body.classList.toggle('in-call', Boolean(me.current)); // one call at a time: no other can be started
   const one = as === 'customer' && me.people.length === 1 ? me.people[0] : null;
   $('people').className = one ? 'one' : '';
@@ -144,7 +148,7 @@ $('invite').onsubmit = async e => {
 
 // ---- being called
 const box = (who, what, answer) => { $('who').textContent = who; $('what').textContent = what; $('accept').hidden = $('hint').hidden = !answer; $('decline').querySelector('span').textContent = answer ? '거절' : '끊기'; for (const d of document.querySelectorAll('dialog[open]')) d.close(); $('ring').hidden = false; };
-function over(text) { call = null; mine = false; ringer.stop(); $('ring').hidden = true; if (text) say(text); }
+function over(text) { opening(false); call = null; mine = false; ringer.stop(); $('ring').hidden = true; if (text) say(text); }
 function incoming(m) {
   if (mine) return;
   if (call !== m.call) { call = m.call; box(m.name, '전화가 왔어요', true); }
@@ -153,11 +157,12 @@ function incoming(m) {
 }
 async function answer(id, accept) {
   over();
+  opening(accept);
   leaving = accept; // an old answer to `watch` must not ring again
   for (const n of await reg?.getNotifications({ tag: 'call' }) ?? []) n.close();
-  const { url } = await api('answer', { call: id, accept, endpoint: sub?.endpoint }).catch(e => { leaving = false; if (alone) toApp('ring-over'); throw e; });
+  const { url } = await api('answer', { call: id, accept, endpoint: sub?.endpoint }).catch(e => { leaving = false; opening(false); if (alone) toApp('ring-over'); throw e; });
   if (alone && !url) return toApp('ring-over');
-  if (url) { say('연결하는 중…'); openCall(url); } else await load();
+  if (url) openCall(url); else { opening(false); await load(); }
 }
 slidable($('accept'), tried(() => answer(call, true)));
 slidable($('decline'), tried(async () => {
@@ -174,8 +179,10 @@ $('end').onclick = tried(async () => {
 
 mountLogo(document.querySelector('header .logo'));
 mountLogo(document.querySelector('.waves .logo'), { ringing: true });
+mountLogo(document.querySelector('#opening .logo'), { ringing: true });
 
 // ---- calling
+function openCall(url) { $('ring').hidden = true; opening(true); enter(url); }
 async function dial(p) {
   const r = await api('call', { to: p.id });
   if (r.url) return openCall(r.url);

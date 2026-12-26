@@ -88,8 +88,8 @@ export function pose(ms, ringing = false) {
 
 // <span class="logo"> holds the still picture; the moving one takes its place once it is drawn.
 export function mountLogo(box, { ringing = false } = {}) {
-  const img = Object.assign(document.createElement('img'), { src: '/logo.png', alt: '' });
-  box.append(img);
+  let img = box.querySelector('img'); // there already where the logo must not wait for this script
+  if (!img) box.append(img = Object.assign(document.createElement('img'), { src: '/logo.png', alt: '' }));
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const canvas = document.createElement('canvas');
   canvas.setAttribute('aria-hidden', 'true');
