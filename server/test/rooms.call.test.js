@@ -206,3 +206,45 @@ test('a phone\'s screen: a page loaded again ends it, a connection made anew tak
   assert.ok(janus.calls.some(x => x[0] === 'detach' && x[1] === second));
   assert.deepEqual(of(c, 'peer-screen').map(m => m.on), [true, false]);
 });
+
+// ---- what the other side allowed its page to use ----
+const media = (asking, audio, video) => ({ type: 'my-media', asking, audio, video });
+test('camera and microphone being asked for, or refused: the other side is told, also when it comes in later', async () => {
+  await rooms.onClientMessage(c, media(true, false, false));
+  assert.deepEqual(of(a, 'peer-media').at(-1), { type: 'peer-media', asking: true, audio: false, video: false });
+  await rooms.onClientMessage(c, media(false, true, false));
+  const again = fakeConn();
+  await rooms.onClientMessage(again, { type: 'join', room: 'r1', role: 'agent' });
+  assert.deepEqual(of(again, 'peer-media'), [{ type: 'peer-media', asking: false, audio: true, video: false }]);
+  await rooms.onClientMessage(fakeConn(), media(true, false, false)); // not in a room
+});
+
+test('someone about to show their screen, or thinking better of it: the other side is told', async () => {
+  await rooms.onClientMessage(c, { type: 'screen-asking', on: true });
+  await rooms.onClientMessage(c, { type: 'screen-asking', on: false });
+  assert.deepEqual(of(a, 'peer-screen-asking').map(m => m.on), [true, false]);
+});
+
+const joinsOf = () => janus.calls.filter(x => x[0] === 'message' && x[2].ptype === 'subscriber').at(-1)?.[2].streams;
+test('the phone\'s screen is seen without its microphone, and without anything else from it', async () => {
+  const say = sdp => ({ type: 'call-publish', jsep: { type: 'offer', sdp } });
+  const screen = async () => { await rooms.onClientMessage(c, { type: 'screen-publish', n: 1, jsep: OFFER }); const h = lastPub(); janus.up(h); await flush(); return janus.calls.filter(x => x[0] === 'message' && x[2].ptype === 'publisher').at(-1)[2].id; };
+  assert.deepEqual(joinsOf(), undefined);
+  const alone = await screen();
+  assert.deepEqual(joinsOf(), [{ feed: alone }]);
+  await rooms.onClientMessage(c, say('v=0\r\nm=video 9\r\na=mid:0')); janus.up(lastPub()); await flush();
+  assert.deepEqual(joinsOf(), [{ feed: alone }], 'a camera without a voice adds nothing');
+});
+
+test('a phone that shows no marks: the other side is told with the screen, and when that changes meanwhile', async () => {
+  await publishBoth();
+  await rooms.onClientMessage(c, { type: 'screen-marks', on: false });
+  assert.equal(of(a, 'peer-screen').length, 0);
+  await screenUp(c);
+  await rooms.onClientMessage(c, { type: 'screen-marks', on: false });
+  await rooms.onClientMessage(c, { type: 'screen-marks', on: true });
+  assert.deepEqual(of(a, 'peer-screen'), [{ type: 'peer-screen', on: true, app: true, marks: false }, { type: 'peer-screen', on: true, app: true }]);
+  await rooms.onClientMessage(c, { type: 'screen-marks', on: false });
+  await rooms.onClientMessage(c, { type: 'screen', on: false }); await flush();
+  assert.deepEqual(of(a, 'peer-screen').at(-1), { type: 'peer-screen', on: false, app: false });
+});

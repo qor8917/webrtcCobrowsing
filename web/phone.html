@@ -1,20 +1,26 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#EDF1F7">
-<title>상담 전화</title><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="phone.css">
+<title>상담 전화</title><link rel="icon" href="icon-192.png"><script>document.documentElement.classList.toggle('framed', / CobrowseApp\//.test(navigator.userAgent) && !/[?&]ringing/.test(location.search));</script><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="phone.css">
 <body class="phone">
-<svg hidden><symbol id="handset" viewBox="0 0 24 24"><path fill="currentColor" d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></symbol></svg>
-<header><span class="logo"></span><h1 id="title">상담 전화</h1><button id="add" class="add" hidden>고객 추가</button><button id="bell" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4s2-1.5 2-6.5M10 19.5a2.2 2.2 0 0 0 4 0"/><path class="off" d="M4 3.5l16 17"/></svg></button></header>
+<svg hidden><symbol id="handset" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></symbol>
+<symbol id="call-in" viewBox="0 0 24 24"><path d="M19 5L5.5 18.5M5.5 8.5v10h10"/></symbol><symbol id="call-out" viewBox="0 0 24 24"><path d="M5 19L18.5 5.5M8.5 5.5h10v10"/></symbol><symbol id="call-missed" viewBox="0 0 24 24"><path d="M3.5 7l8.5 8.5L21 6.5M3.5 14V7h7"/></symbol><symbol id="call-declined" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/></symbol></svg>
+<header><span class="logo"></span><h1 id="title">상담 전화</h1><button id="add" class="add" aria-label="고객 추가" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-4 3-6 7-6 1.6 0 3 .3 4.2 1M18 14v7M14.5 17.5h7"/></svg><span>고객 추가</span></button><button id="zoom" hidden><svg viewBox="0 0 30 18" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path stroke-width="1.7" d="M1.5 8h4.3c0 3.6-1.5 5.8-4.4 7.2M9.3 6.5V17M9.3 11.4h2.2"/><path stroke-width="2.4" d="M14.5 3.2h6.6c0 5.6-2.2 9-6.8 11.2M25.6 1.4v15.4M25.6 8.4h3"/></svg><i aria-hidden="true"><b></b><b></b><b></b></i></button><button id="gear" aria-label="설정" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M10.2 3h3.6l.5 2.6 1.9 1.1 2.5-.9 1.8 3.1-2 1.7v2.2l2 1.7-1.8 3.1-2.5-.9-1.9 1.1-.5 2.6h-3.6l-.5-2.6-1.9-1.1-2.5.9-1.8-3.1 2-1.7v-2.2l-2-1.7 1.8-3.1 2.5.9 1.9-1.1z"/><circle cx="12" cy="11.9" r="2.8"/></svg></button></header>
 <p id="tell">여는 중…</p>
 <p id="say" role="status"></p>
 <a id="chrome" class="button" hidden>크롬으로 열기</a>
 <button id="join" hidden>등록하기</button>
 <form id="register" class="login" hidden>
   <label>이름<input name="name" maxlength="30" autocomplete="username" required></label>
-  <label>내 비밀번호<input name="password" type="password" minlength="4" placeholder="4자 이상" autocomplete="new-password" required></label>
+  <label>내 비밀번호<input name="password" type="password" minlength="6" placeholder="6자 이상" autocomplete="new-password" required></label>
   <button>상담사로 등록</button>
 </form>
 <section id="current" aria-labelledby="with" hidden><b id="with"></b><p>통화가 아직 끝나지 않았어요</p><div><a id="back" class="button">다시 들어가기</a><button id="end">통화 끝내기</button></div></section>
 <section id="recent" hidden><div><h2>최근 전화</h2><button id="all" aria-controls="calls" hidden></button></div><ul id="calls"></ul><p id="none" class="empty" hidden>아직 전화한 기록이 없어요</p></section>
 <main id="people"></main>
+<section id="prefs" aria-labelledby="prefs-title" hidden>
+  <div class="bar"><button id="prefs-back" aria-label="뒤로"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4l-8 8 8 8"/></svg></button><h2 id="prefs-title"></h2></div>
+  <ul id="menu"><li><button id="general"><b>일반</b><span class="is-off">꺼진 항목 있음</span><small>이 기기의 알림, 카메라, 마이크 상태</small></button></li><li id="place"></li></ul>
+  <div id="states"><p>누르면 바꿀 수 있어요</p><ul></ul><p id="older" hidden>앱을 새 버전으로 설치하면 카메라와 마이크 상태도 볼 수 있어요</p></div>
+</section>
 
 <dialog id="new" aria-labelledby="new-title">
   <form id="invite"><h2 id="new-title">고객 추가</h2>
@@ -24,7 +30,7 @@
     <button id="send">링크 보내기</button><button id="copy" class="second">링크 복사</button><button type="button" class="second" data-close>닫기</button></div>
 </dialog>
 <dialog id="alarm" aria-labelledby="alarm-title"><h2 id="alarm-title"></h2><p id="alarm-note" role="status"></p>
-  <button id="on" hidden>전화 받기 켜기</button><button id="install" class="second" hidden>홈 화면에 추가</button><button type="button" class="second" data-close>닫기</button></dialog>
+  <button id="on" hidden>전화 받기 켜기</button><button id="install" class="second" hidden>홈 화면에 추가</button><button id="turn-off" class="second" hidden>휴대폰 설정에서 끄기</button><button type="button" class="second" data-close>닫기</button></dialog>
 <dialog id="person" aria-labelledby="person-name"><h2 id="person-name"></h2><p id="person-note"></p>
   <button id="person-call">전화 걸기</button><button id="person-remove" class="danger">목록에서 삭제</button><button type="button" class="second" data-close>닫기</button></dialog>
 
@@ -35,11 +41,13 @@
 </div>
 <script type="module">
 import { mountLogo } from './logo.js';
-import { askLeave } from './ui.js';
-import { chromeLink, inApp, createRinger, groups, slidable, resultText, when, history, WHY } from './phone.js';
+import { initZoom } from './zoom.js';
+import { askLeave, cameraTrouble, openCall } from './ui.js';
+import { chromeLink, inApp, createRinger, groups, slidable, callKind, days, timeOf, history, settingRows, anyOff, appVersion, WHY } from './phone.js';
 const $ = id => document.getElementById(id), q = new URLSearchParams(location.search), code = q.get('code');
 const as = q.get('as') === 'agent' ? 'agent' : 'customer', ringer = createRinger();
 document.body.classList.add(as);
+initZoom({ button: $('zoom'), agent: as === 'agent' });
 // Only the ringing, over the lock screen (app/, IncomingActivity.kt): the phone's own ringtone plays, and the app closes this page
 const alone = q.has('ringing') && Boolean(window.CobrowseApp);
 document.body.classList.toggle('alone', alone);
@@ -53,11 +61,11 @@ document.head.append(el('link', { rel: 'manifest', href: `/phone-${as}.json` }))
 async function api(what, body) {
   const r = await fetch(`/api/${what}${what.includes('?') ? '&' : '?'}as=${as}`, { signal: AbortSignal.timeout(8000), ...(body && { method: 'POST', body: JSON.stringify(body) }) });
   const m = await r.json();
-  if (r.status === 401 && as === 'agent') { location.href = '/login.html?next=' + encodeURIComponent('/phone.html?as=agent'); return new Promise(() => {}); }
+  if (r.status === 401 && as === 'agent') { location.replace('/login.html?next=' + encodeURIComponent('/phone.html?as=agent')); return new Promise(() => {}); }
   if (!r.ok) throw Object.assign(new Error(WHY[m.error] ?? '잠시 뒤에 다시 해 주세요'), { why: m.error });
   return m;
 }
-const tried = f => async e => { e?.preventDefault?.(); try { await f(e); } catch (x) { console.warn(x); if (!me) tell(''); say(x.why || !(x instanceof TypeError) ? x.message : '서버에 연결할 수 없어요. Tailscale이 켜져 있는지 확인해 주세요.'); } };
+const tried = f => async e => { e?.preventDefault?.(); try { await f(e); } catch (x) { console.warn(x); if (!me) tell(''); say(x.why || !(x instanceof TypeError) ? x.message : '서버에 연결할 수 없어요. 인터넷 연결을 확인하고 다시 해 주세요.'); } };
 
 let all = as === 'customer', seen, again, me, reg, sub, asked, call = null, mine = false, leaving = false, app = null; // app: what our app says of itself, once it does
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); asked = e; $('install').hidden = false; });
@@ -78,11 +86,16 @@ function show() {
     $('people').replaceChildren(el('button', { className: 'name', onclick: () => open(one) }, one.name, el('small', { textContent: one.ready ? '상담사' : OFF })),
       el('button', { className: 'dial', onclick: tried(() => dial(one)) }, handset(), '전화 걸기'));
   } else if (!me.people.length) {
-    $('people').replaceChildren(el('p', { className: 'empty', textContent: as === 'agent' ? '아직 고객이 없어요. [고객 추가]를 눌러 등록 링크를 보내 보세요.' : '전화할 상담사가 없어요. 상담사에게 새 등록 링크를 받아 주세요.' }));
+    $('people').replaceChildren(el('p', { className: 'empty', textContent: as === 'agent' ? '아직 고객이 없어요. 오른쪽 위 고객 추가 버튼을 눌러 등록 링크를 보내 보세요.' : '전화할 상담사가 없어요. 상담사에게 새 등록 링크를 받아 주세요.' }));
   } else {
     $('people').replaceChildren(...groups(me.people).map(([k, list]) => el('section', { className: 'group' }, el('h2', { textContent: k }), el('ul', {}, ...list.map(row)))));
   }
-  $('calls').replaceChildren(...history(me.calls, all ? undefined : 3).map(c => el('li', { className: c.result === 'missed' && !c.mine ? 'missed' : '' }, el('span', { textContent: c.name }), el('small', { textContent: resultText(c) }), el('time', { textContent: when(c.at) }))));
+  $('calls').replaceChildren(...days(history(me.calls, all ? undefined : 3)).flatMap(([day, calls]) => [el('li', { className: 'day', textContent: day }), ...calls.map(c => {
+    const { icon, label } = callKind(c), li = el('li', { className: icon });
+    li.innerHTML = `<svg role="img" aria-label="${label}"><use href="#call-${icon}"/></svg>`; // our own words only
+    li.append(el('span', { textContent: c.name }), el('time', { textContent: timeOf(c.at) }));
+    return li;
+  })]));
   $('recent').hidden = as === 'agent' && !me.calls.length; // a customer's keeps the middle, so that calling stays at the bottom
   $('none').hidden = me.calls.length > 0;
   if (seen !== me.calls[0]?.at) { seen = me.calls[0]?.at; $('recent').scrollTop = $('recent').scrollHeight; }
@@ -144,7 +157,7 @@ async function answer(id, accept) {
   for (const n of await reg?.getNotifications({ tag: 'call' }) ?? []) n.close();
   const { url } = await api('answer', { call: id, accept, endpoint: sub?.endpoint }).catch(e => { leaving = false; if (alone) toApp('ring-over'); throw e; });
   if (alone && !url) return toApp('ring-over');
-  if (url) { say('연결하는 중…'); location.href = url; } else await load();
+  if (url) { say('연결하는 중…'); openCall(url); } else await load();
 }
 slidable($('accept'), tried(() => answer(call, true)));
 slidable($('decline'), tried(async () => {
@@ -153,6 +166,7 @@ slidable($('decline'), tried(async () => {
 }));
 
 // ---- the call one is still in
+$('back').onclick = e => { e.preventDefault(); openCall(me.current.url); };
 $('end').onclick = tried(async () => {
   $('end').disabled = true;
   try { await api('hangup', {}); await load(); say('통화를 끝냈어요'); } finally { $('end').disabled = false; }
@@ -164,14 +178,14 @@ mountLogo(document.querySelector('.waves .logo'), { ringing: true });
 // ---- calling
 async function dial(p) {
   const r = await api('call', { to: p.id });
-  if (r.url) { location.href = r.url; return; }
+  if (r.url) return openCall(r.url);
   call = r.call; mine = true; box(p.name, '전화를 거는 중…', false);
   while (call === r.call) {
     await new Promise(f => setTimeout(f, 1000));
     if (call !== r.call) return;
     const s = await api('status', { call: r.call }).catch(e => { if (e.why) throw e; return { state: 'ringing' }; }).catch(() => ({ state: 'missed' }));
     if (call !== r.call) return;
-    if (s.url) { mine = false; location.href = s.url; return; }
+    if (s.url) { mine = false; return openCall(s.url); }
     if (s.state !== 'ringing') { over(s.state === 'declined' ? '상대가 거절했어요' : s.lost ? '연결이 끊겨서 전화가 끝났어요. 다시 걸어 주세요' : '상대가 받지 않았어요'); await load(); }
   }
 }
@@ -179,30 +193,84 @@ addEventListener('pagehide', () => { if (mine) navigator.sendBeacon(`/api/cancel
 
 // ---- this device
 const HELLO = { agent: '고객이 전화하면 이 기기가 울려요.', customer: '상담사가 전화하면 이 폰이 울려요.' };
-function bell() {
+function alarm() {
   const on = Boolean(app ? app.allowed && app.token : sub);
-  $('bell').hidden = false;
-  $('bell').classList.toggle('on', on);
-  $('bell').setAttribute('aria-label', on ? '전화 받기 켜져 있음' : '전화 받기 꺼져 있음');
   $('alarm-title').textContent = on ? '전화 받기가 켜져 있어요' : '전화 받기가 꺼져 있어요';
   const small = on && app && !app.full; // Android 14 on: a permission of its own
   $('alarm-note').textContent = app?.allowed && !app.token ? '구글 알림 서비스에 연결하지 못했어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.' : small ? '벨은 울려요. 잠금 화면에도 크게 나오게 하려면 한 번 더 허용해 주세요.' : on ? HELLO[as] : '켜야 전화가 왔을 때 이 기기가 울려요.';
   $('on').textContent = small ? '잠금 화면에도 보이기' : '전화 받기 켜기';
   $('on').hidden = on && !small;
+  $('turn-off').hidden = !(on && app && appVersion(navigator.userAgent) >= 2);
+  if ($('gear').hidden) { $('gear').hidden = false; look().catch(() => {}); } // for the dot, before anyone goes in
+  prefs();
 }
-$('bell').onclick = () => { bell(); $('alarm').showModal(); };
+
+// ---- settings: the menu, and in it what this device allows. The phone's back button leads back out of them (history).
+let allowed = {}; // camera and so on, as the app or the browser tells
+const inOurApp = inApp(navigator.userAgent);
+function prefs() {
+  const at = window.history.state?.prefs, was = $('prefs').hidden;
+  $('prefs').hidden = !at;
+  for (const e of document.querySelectorAll('header, #current, #recent, #people')) e.inert = Boolean(at);
+  $('prefs-title').textContent = at === 'menu' ? '설정' : '일반';
+  $('menu').hidden = at !== 'menu'; $('states').hidden = at === 'menu';
+  $('older').hidden = !inOurApp || appVersion(navigator.userAgent) >= 3;
+  const every = settingRows({ app: inOurApp, alarm: Boolean(app ? app.allowed && app.token : sub), full: app?.full, seen: allowed });
+  const rows = every.filter(r => r.id !== 'location'), place = every.find(r => r.id === 'location'), off = anyOff(rows); // the place is only for sites that ask
+  const item = r => { const b = el('button', { onclick: tried(() => change(r)) }, el('b', { textContent: r.name }), el('span', { className: `is-${r.state}`, textContent: r.label }), el('small', { textContent: r.note })); b.dataset.id = r.id; return b; };
+  $('gear').classList.toggle('off', off);
+  $('gear').setAttribute('aria-label', off ? '설정, 꺼진 항목이 있어요' : '설정');
+  $('general').querySelector('span').hidden = !off;
+  const focused = document.activeElement?.dataset?.id;
+  $('place').hidden = !place; $('place').replaceChildren(...(place ? [item(place)] : []));
+  if (!at) { if (!was) $('gear').focus(); return; }
+  $('states').querySelector('ul').replaceChildren(...rows.map(r => el('li', {}, item(r))));
+  if (focused) $('prefs').querySelector(`[data-id="${focused}"]`)?.focus();
+  else if (was) $('prefs-back').focus();
+}
+async function look() {
+  if (inOurApp) { if (appVersion(navigator.userAgent) >= 3) toApp('settings-look'); return; }
+  const state = name => navigator.permissions?.query({ name }).then(p => p.state, () => undefined);
+  const [camera, microphone, location] = await Promise.all(['camera', 'microphone', 'geolocation'].map(state));
+  allowed = { camera, microphone, location };
+  prefs();
+}
+const go = at => { window.history.pushState({ prefs: at }, ''); prefs(); look(); };
+$('gear').onclick = () => go('menu');
+$('general').onclick = () => go('general');
+$('prefs-back').onclick = () => window.history.back();
+addEventListener('popstate', prefs);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('gear').hidden) look(); }); // back from the phone's settings
+async function change({ id, state }) {
+  if (id === 'alarm' || (id === 'full' && state === 'off')) { alarm(); return $('alarm').showModal(); } // says what to do, and has the button
+  if (inOurApp) return id === 'full' ? (appVersion(navigator.userAgent) >= 2 ? toApp('open-settings') : say('휴대폰 설정의 앱 목록에서 바꿀 수 있어요')) : window.CobrowseApp.postMessage(JSON.stringify({ type: 'settings-change', what: id }));
+  if (state !== 'ask') return say(`주소창 왼쪽 버튼을 누르면 ${state === 'on' ? '끌' : '켤'} 수 있어요`);
+  try {
+    if (id === 'location') await new Promise((y, n) => navigator.geolocation.getCurrentPosition(y, e => (e.code === 1 ? n(e) : y()), { timeout: 5000 }));
+    else (await navigator.mediaDevices.getUserMedia(id === 'camera' ? { video: true } : { audio: true })).getTracks().forEach(t => t.stop()); // only for the question
+  } catch (e) { if (e.name && e.name !== 'NotAllowedError') say(cameraTrouble(e)); }
+  await look();
+}
+$('turn-off').onclick = () => { $('alarm').close(); toApp('open-settings'); }; // no app can do it by itself
+let pressed = false; // in the app: they asked for it, and are told how it went
 async function device() {
   if (!sub) return;
   await api('device', { sub });
 }
 $('on').onclick = async () => {
-  if (app) return hello('button'); // the answer comes to cobrowseApp below
-  if (await Notification.requestPermission() !== 'granted') return void ($('alarm-note').textContent = '알림이 막혀 있어요. 크롬 주소창 왼쪽 버튼에서 이 사이트의 알림을 허용해 주세요.');
+  if (app) { pressed = true; $('alarm-note').textContent = '화면에 뜬 창이나 설정에서 허용해 주세요.'; return hello('button'); } // the answer comes to cobrowseApp below
+  $('on').disabled = true; $('on').textContent = '허용을 기다리는 중…';
+  $('alarm-note').textContent = '화면에 뜬 창에서 알림을 허용해 주세요.';
+  const answer = await Notification.requestPermission().catch(() => 'default');
+  if (answer !== 'granted') {
+    $('on').disabled = false; $('on').textContent = '전화 받기 켜기';
+    return void ($('alarm-note').textContent = answer === 'denied' ? '알림이 막혀 있어서 전화가 와도 울리지 않아요. 크롬 주소창 왼쪽 버튼에서 이 사이트의 알림을 허용한 다음, 다시 눌러 주세요.' : '아직 허용하지 않았어요. 버튼을 다시 누르고 [허용]을 골라 주세요. 허용하기 전에는 전화가 와도 울리지 않아요.');
+  }
   // the first time, the browser signs up with its push service: that can take a while
   $('on').disabled = true; $('on').textContent = '켜는 중…';
   try {
     sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: me.key });
-    await device(); await load(); bell(); $('alarm').close(); say('이제 이 기기로 전화를 받을 수 있어요');
+    await device(); await load(); alarm(); $('alarm').close(); say('이제 이 기기로 전화를 받을 수 있어요');
   } catch (e) { console.warn(e); $('alarm-note').textContent = '켜지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.'; } finally { $('on').disabled = false; $('on').textContent = '전화 받기 켜기'; }
 };
 // Our app (app/lib/ringing.dart): it says where Firebase finds it, and whether the person lets it ring. Older ones do not answer.
@@ -216,13 +284,17 @@ async function remember() {
 }
 function appHello() {
   window.cobrowseApp = tried(async m => {
+    if (m.type === 'settings') { allowed = m; return prefs(); }
     if (m.type !== 'ring-device') return;
     app = m;
     if (m.token) await api('device', { app: { token: m.token, key: m.key }, off: !m.allowed });
-    bell();
+    alarm();
+    if (m.allowed) pressed = false;
     if ($('alarm').open && m.allowed && m.full) { $('alarm').close(); say('이제 앱을 닫아도 전화가 울려요'); }
+    else if (!m.allowed && pressed) $('alarm-note').textContent = '알림이 허용되지 않아서 전화가 와도 울리지 않아요. 버튼을 다시 누르고 허용해 주세요. 창이 뜨지 않으면 설정이 열려요.';
     else if (!m.allowed && !call && !localStorage.asked) { localStorage.asked = 1; $('alarm').showModal(); }
   });
+  alarm(); // off until the person has answered
   hello('once');
   // back from the phone's settings
   document.addEventListener('visibilitychange', () => { if (!document.hidden) hello(); else if (appRings() && call && !mine) over(); });
@@ -249,14 +321,33 @@ async function ready() {
   reg = await navigator.serviceWorker.ready;
   sub = Notification.permission === 'granted' ? await reg.pushManager.getSubscription() : null;
   await device();
-  bell();
+  alarm();
   if (q.has('new')) { window.history.replaceState(null, '', `/phone.html?as=${as}`); if (!sub && !call) $('alarm').showModal(); } // just registered: the one thing left to do
 }
 $('register').onsubmit = tried(async e => { const f = e.target.elements; await api('register', { name: f.name.value, password: f.password.value }); location.replace('/phone.html?as=agent&new'); });
 $('join').onclick = tried(async () => { await api('join', { code }); location.replace('/phone.html?as=customer&new'); });
 
+// Back from a call that is over: what to say about it. Told in the address, or left by the call page above this one (ui.js endCall)
+async function goodbye() {
+  const ended = { me: '상담을 끝냈어요', other: '상대가 상담을 끝냈어요' }[q.get('over') ?? sessionStorage.over];
+  delete sessionStorage.over;
+  if (!ended) return;
+  if (q.has('over')) { q.delete('over'); window.history.replaceState(null, '', `/phone.html?as=${as}`); }
+  await api('hangup', {}).catch(() => {}); // in case the goodbye of the call page got lost on the way here
+  return ended;
+}
+// The phone's back button in our app (app/lib/web_page.dart): out of what is open here; from the list itself only out of the app
+window.cobrowseBack = () => {
+  const open = document.querySelector('dialog[open]');
+  if (!$('ring').hidden) return 'stay';
+  if (open) { open.close(); return 'stay'; }
+  if (!$('prefs').hidden) { window.history.back(); return 'stay'; }
+  return 'exit';
+};
+
 // back from the call page: the browser may show this page as it was left
-addEventListener('pageshow', e => { if (e.persisted && me && !me.nobody) { leaving = false; over(); load().catch(() => {}); } });
+addEventListener('pageshow', e => { if (e.persisted && !me) return location.reload(); // it went into a call at once, and was never a list
+  if (e.persisted && me && !me.nobody) { leaving = false; over(); goodbye().then(async t => { await load(); if (t) say(t); }).catch(() => {}); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && me && !me.nobody) load().catch(() => {}); });
 await tried(async () => {
   const chrome = chromeLink(navigator.userAgent, location.href);
@@ -269,11 +360,7 @@ await tried(async () => {
     const s = await navigator.serviceWorker?.getRegistration(); reg = s; sub = await s?.pushManager.getSubscription();
     try { return await answer(id, true); } catch (e) { tell(''); me = await api('me'); await ready(); if (!me.nobody) show(); return say(e.message); }
   }
-  const ended = { me: '상담을 끝냈어요', other: '상대가 상담을 끝냈어요' }[q.get('over')];
-  if (ended) {
-    window.history.replaceState(null, '', `/phone.html?as=${as}`);
-    await api('hangup', {}).catch(() => {}); // in case the goodbye of the call page got lost on the way here
-  }
+  const ended = await goodbye();
   await load();
   if (alone) return void (me.nobody || watch());
   tell('');

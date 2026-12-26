@@ -1,16 +1,20 @@
+import 'dart:async';
+
 import 'package:cobrowse_app/screen_share.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class FakePhone implements PhoneScreen {
   FakePhone({this.allow = true});
   bool allow;
+  Completer<bool>? answer_;
   final log = <String>[];
+  Future<void> Function()? releasing;
   void Function()? ended, up, lost;
   @override
   Future<bool> capture({required void Function() onEnded}) async {
     log.add('capture');
     ended = onEnded;
-    return allow;
+    return answer_?.future ?? allow;
   }
 
   @override
@@ -26,13 +30,16 @@ class FakePhone implements PhoneScreen {
   @override
   Future<void> mark(Map<String, Object?> m) async => log.add('mark ${m['id']}');
   @override
-  Future<void> release() async => log.add('release');
+  Future<void> release() async {
+    log.add('release');
+    await releasing?.call();
+  }
 }
 
 void main() {
   (ScreenShare, FakePhone, List<Map<String, Object?>>) make({bool allow = true}) {
     final told = <Map<String, Object?>>[], phone = FakePhone(allow: allow);
-    return (ScreenShare(phone, told.add, retryDelay: Duration.zero), phone, told);
+    return (ScreenShare(phone, told.add, retryDelay: Duration.zero, patience: const Duration(milliseconds: 20)), phone, told);
   }
 
   test('captures, connects, and says so once the other end is there', () async {
@@ -90,5 +97,34 @@ void main() {
     await share.onMessage({'type': 'screen-start'});
     await share.onMessage({'type': 'mark', 'id': 2});
     expect(phone.log.last, 'mark 2');
+  });
+  test('taken back while the phone asks, and started again: the late yes to the first ends nothing of the second', () async {
+    final (share, phone, told) = make();
+    final late = phone.answer_ = Completer<bool>();
+    final first = share.onMessage({'type': 'screen-start'});
+    await pumpEventQueue();
+    await share.onMessage({'type': 'screen-stop'});
+    expect(told, [
+      {'type': 'off'},
+    ]);
+    phone.answer_ = null;
+    final second = share.onMessage({'type': 'screen-start'});
+    await pumpEventQueue();
+    expect(phone.log.where((l) => l == 'capture').length, 1, reason: 'the first question is still open');
+    late.complete(true);
+    await first;
+    await second;
+    expect(phone.log.sublist(phone.log.length - 3), ['release', 'capture', 'connect']);
+    expect(told.last['type'], 'offer');
+  });
+  test('ended by Android, and letting go of it fails or hangs: the page is told all the same', () async {
+    for (final releasing in <Future<void> Function()>[() => throw StateError('gone'), () => Completer<void>().future]) {
+      final (share, phone, told) = make();
+      phone.releasing = releasing;
+      await share.onMessage({'type': 'screen-start'});
+      phone.ended!();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(told.last, {'type': 'off'});
+    }
   });
 }

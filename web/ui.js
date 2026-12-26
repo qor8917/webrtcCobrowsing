@@ -26,23 +26,101 @@ export function setIcon(button, icon, label) {
   else { button.setAttribute('aria-label', label); button.title = label; }
 }
 
-// The mic and camera buttons work once the call has its stream.
+// The mic and camera buttons. Without a microphone or camera (not allowed, or none there) they ask for it.
 export function initControls({ $, leave }) {
   setIcon($('leave'), 'leave', '나가기');
   setIcon($('mic'), 'mic', '마이크 끄기');
   setIcon($('cam'), 'cam', '비디오 끄기');
   $('leave').onclick = leave;
-  return (stream, { switchCamera, showToast } = {}) => {
-    if ($('flip')) initFlip($('flip'), switchCamera, showToast);
-    for (const [id, kind, name] of [['mic', 'audio', '마이크'], ['cam', 'video', '비디오']]) {
-      $(id).disabled = false;
-      $(id).onclick = () => {
-        const on = toggleTrack(stream, kind);
+  let flips = false;
+  return (call, { showToast, ask }) => {
+    const buttons = [['mic', 'audio', '마이크'], ['cam', 'video', '비디오']];
+    const update = s => {
+      for (const [id, kind, name] of buttons) {
+        if (!$(id)) return; // the call has ended meanwhile
+        const on = s[kind] && call().stream.getTracks().find(t => t.kind === kind).enabled;
+        $(id).disabled = s.asking && !s[kind];
         setIcon($(id), on ? id : id + '-off', `${name} ${on ? '끄기' : '켜기'}`);
         $(id).classList.toggle('off', !on);
         if (kind === 'video') $('local').classList.toggle('dark', !on);
-      };
-    }
+        $(id).onclick = () => {
+          if (!s[kind]) return ask();
+          toggleTrack(call().stream, kind);
+          update(s);
+        };
+      }
+      if (s.video && !flips) { flips = true; initFlip($('flip'), call().switchCamera, showToast); } // the browser names the cameras only once allowed
+    };
+    return update;
+  };
+}
+
+// What the person has not (yet) allowed, for them and for the other side. In words that say what still works.
+const missing = ({ audio, video, trouble }) => {
+  const what = !audio && !video ? '카메라와 마이크' : video ? '마이크' : '카메라';
+  const why = { NotAllowedError: '허용되지 않았어요', NotFoundError: '연결되어 있지 않아요' }[trouble?.name] ?? '켜지지 않았어요';
+  return `${what}가 ${why}. ${!audio && !video ? '지금은 상대를 보고 듣기만 할 수 있어요' : video ? '상대가 내 목소리를 못 들어요' : '목소리로만 통화해요'}`;
+};
+export const peerMedia = ({ asking, audio, video }) => (asking && !(audio && video) ? '상대가 카메라와 마이크를 허용하는 중이에요. 잠시만 기다려 주세요'
+  : !audio && !video ? '상대가 카메라와 마이크를 켜지 않았어요' : !video ? '상대가 카메라 없이 통화하고 있어요' : !audio ? '상대의 마이크가 꺼져 있어 목소리가 들리지 않아요' : '');
+const SOON_MS = 1500, LONG_MS = 8000;
+// ask(): the question again. openSettings: our app can open the phone's settings; undefined elsewhere.
+export function initMedia({ $, ask, showToast, openSettings, doc = document, trouble = showCameraTrouble }) {
+  const text = doc.createElement('p'), again = Object.assign(doc.createElement('button'), { type: 'button' });
+  const shut = Object.assign(doc.createElement('button'), { type: 'button', className: 'shut', textContent: '닫기' });
+  const note = Object.assign(doc.createElement('div'), { className: 'media-note', hidden: true });
+  text.setAttribute('role', 'status');
+  note.append(text, again, shut);
+  doc.body.append(note);
+  let timer, pressed = false, state = {}, peer = { audio: true, video: true }, theirScreen = false;
+  const waiting = $('status').textContent;
+  const show = (words, label, press) => { note.hidden = false; text.textContent = words; again.hidden = !label; again.textContent = label ?? ''; again.onclick = press; };
+  shut.onclick = () => { note.hidden = true; };
+  const press = () => { pressed = true; ask(); };
+  function theirs() {
+    const words = peerMedia(peer);
+    if (!$('status')) return;
+    if (!peer.video && !theirScreen) $('remote').classList.remove('live');
+    $('status').textContent = words || waiting;
+  }
+  return {
+    press,
+    onState(s) {
+      state = s;
+      clearTimeout(timer);
+      if (s.asking) {
+        note.hidden = true;
+        // the question usually explains itself; who has not answered by then may not have seen it
+        timer = setTimeout(() => {
+          show('화면에 뜬 창에서 카메라와 마이크를 허용해 주세요. 그동안에도 통화는 이어져요');
+          timer = setTimeout(() => (openSettings ? show('허용 창이 보이지 않으면 설정 열기를 누르고, 권한에서 카메라와 마이크를 허용해 주세요', '설정 열기', openSettings) : show('아직 허용을 기다리고 있어요. 허용 창이 보이지 않으면 새로고침해 주세요', '새로고침', () => location.reload())), LONG_MS);
+        }, SOON_MS);
+        return;
+      }
+      const all = s.audio && s.video, refused = pressed && s.trouble;
+      pressed = false;
+      if (all) { note.hidden = true; return; }
+      show(missing(s), '다시 켜기', press);
+      if (!refused) return;
+      // asked for by the button, and not even a question came up, or another no: only the settings help now
+      if (s.trouble.name === 'NotAllowedError' && openSettings) {
+        show('휴대폰 설정의 권한에서 카메라와 마이크를 허용하고 돌아오면 바로 켜져요', '설정 열기', () => {
+          openSettings();
+          const back = () => { if (doc.hidden) return; doc.removeEventListener('visibilitychange', back); ask(); };
+          doc.addEventListener('visibilitychange', back);
+        });
+      } else trouble(s.trouble);
+    },
+    onMessage(m) {
+      if (m.type === 'peer-screen') { theirScreen = m.on; theirs(); }
+      if (m.type === 'peer-left') { peer = { audio: true, video: true }; theirScreen = false; theirs(); }
+      if (m.type !== 'peer-media') return;
+      const was = peerMedia(peer);
+      peer = m;
+      theirs();
+      // with their face in view, the words in the middle are not
+      if (peer.video && !peer.audio && peerMedia(peer) !== was) showToast(peerMedia(peer));
+    },
   };
 }
 
@@ -147,6 +225,13 @@ export function initSmall({ $ }) {
   };
 }
 
+const onList = win => Boolean(win.sessionStorage?.under) && win.sessionStorage.under === win.location.pathname + win.location.search;
+// From the list into a call. The call page then knows that the list is under it.
+export function openCall(url, win = window) {
+  win.sessionStorage.under = url;
+  win.location.href = url;
+}
+
 // Out of the call: the camera light goes off and the other side is told at once.
 // go: straight on to that page instead of a last screen here
 export async function endCall({ sock, channel, call, unguard, go, home, homeText = '새 상담 만들기', title }, win = globalThis) {
@@ -154,12 +239,19 @@ export async function endCall({ sock, channel, call, unguard, go, home, homeText
   sock.close();
   channel.close();
   call?.close();
-  if (go) { await unguard?.(); return win.location.replace(go); }
+  if (go) {
+    await unguard?.();
+    // the list is right under this page: back to it, or every call would leave one more list to go back through
+    if (!onList(win)) return win.location.replace(go);
+    win.sessionStorage.over = new URLSearchParams(go.split('?')[1]).get('over');
+    win.setTimeout(() => win.location.replace(go), 1500); // never stuck here
+    return win.history.back();
+  }
   unguard?.();
   const button = (textContent, onclick) => Object.assign(document.createElement('button'), { type: 'button', textContent, onclick });
   const box = Object.assign(document.createElement('main'), { className: 'ended' });
   box.append(Object.assign(document.createElement('h1'), { textContent: title }));
-  if (home) box.append(button(homeText, () => { location.href = home; }));
+  if (home) box.append(button(homeText, () => { location.replace(home); }));
   document.body.className = 'call';
   document.body.replaceChildren(box);
 }
@@ -177,7 +269,8 @@ export function initAway() {
 
 // The phone's back button is easy to hit in a call: the first press only says what a second one would do.
 // Returns what takes the guard away again, done when it is gone.
-export function guardBack(showToast, win = window) {
+// list: where a second press leads when our app asks (app/lib/web_page.dart), whatever was open before
+export function guardBack(showToast, list, win = window) {
   let on = true, held = true, timer, gone;
   win.history.pushState(null, '');
   win.addEventListener('popstate', () => {
@@ -186,6 +279,10 @@ export function guardBack(showToast, win = window) {
     showToast('한 번 더 누르면 통화에서 나가요');
     timer = setTimeout(() => { held = true; win.history.pushState(null, ''); }, 2500);
   });
+  win.cobrowseBack = () => {
+    if (held || onList(win)) win.history.back(); else win.location.replace(list ?? './');
+    return 'stay';
+  };
   return () => new Promise(done => {
     if (!on) return done();
     on = false;

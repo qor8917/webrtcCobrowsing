@@ -42,4 +42,8 @@ void main() {
     expect(page({'as': 'x'}), null);
     expect(page({'call': '1&x=2'}), null);
   });
+  test('back: only a page that took care of it keeps the app open', () {
+    expect([staysOnBack('stay'), staysOnBack('"stay"')], [true, true]);
+    expect([staysOnBack('exit'), staysOnBack('""'), staysOnBack('null')], [false, false, false]);
+  });
 }

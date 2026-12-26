@@ -80,3 +80,6 @@ export function keepInside({ x, y }, { left, top, width, height }, area, margin 
   const clamp = (v, lo, hi) => Math.max(Math.min(v, hi), lo);
   return { x: clamp(x, margin - left, area.width - margin - width - left), y: clamp(y, margin - top, area.height - margin - height - top) };
 }
+
+// How a phone learns its own address on the internet: that is what lets it and the server's PC reach each other directly
+export const RTC = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };

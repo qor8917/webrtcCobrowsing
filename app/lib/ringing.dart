@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'permissions.dart';
+
 /// Ringing while the app is closed is Android's part (Ringer.kt); this only connects it with the page (web/phone.html).
 class Ringing {
   Ringing(this._tell);
@@ -19,8 +21,14 @@ class Ringing {
   Future<void> hello(Map<String, Object?> m) async {
     final ask = m['ask'];
     var allowed = await Permission.notification.isGranted;
-    if (!allowed && ask != null) allowed = (await Permission.notification.request()).isGranted;
-    if (ask == 'button') allowed ? await _android.invokeMethod<void>('full') : await openAppSettings(); // what Android does not ask itself
+    if (!allowed && ask != null) {
+      final since = Stopwatch()..start();
+      final answer = (await askPhone([Permission.notification]))[Permission.notification]!;
+      allowed = await Permission.notification.isGranted; // before Android 13 there is no question, and it is on unless turned off
+      if (ask == 'button' && needsSettings(refusedForGood: answer.refusedForGood, took: since.elapsed)) await openAppSettings();
+    } else if (ask == 'button') {
+      await _android.invokeMethod<void>('full'); // over the lock screen: what Android does not ask itself
+    }
     final device = await _android.invokeMapMethod<String, Object?>('device', {'as': m['as'], 'origin': m['origin']});
     _tell({'type': 'ring-device', ...?device, 'allowed': allowed});
   }

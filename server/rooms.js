@@ -76,6 +76,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     send(conn, { type: 'joined', role, peerPresent: present(room, other(role)), published: Boolean(room.call?.pub[role]) });
     setAway(room, role, false);
     if (room.screen?.[other(role)]) send(conn, peerScreen(room, other(role)));
+    if (!resumed) room.media = { ...room.media, [role]: null };
+    if (room.media?.[other(role)]) send(conn, { type: 'peer-media', ...room.media[other(role)] });
     if (room.away[other(role)] && present(room, other(role))) send(conn, { type: 'peer-away', away: true });
     if (!resumed) send(room.conns[other(role)], { type: 'peer-joined' });
     applyNet(room);
@@ -90,8 +92,14 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   // dropped: the connection went away and did not come back, nobody pressed leave. A phone does that to a page in the
   // background, such as the agent's while the link is being sent: the room stays, so the customer can come in and wait.
   // their page is in the background: the phone stops its camera, and a picture standing still looks broken
-  // app: a phone's, where our app draws the marks on the screen itself
-  const peerScreen = (room, role) => ({ type: 'peer-screen', on: room.screen[role], app: Boolean(room.screen[role] && room.call?.screen[role]?.up) });
+  // app: a phone's, where our app draws the marks on the screen itself. marks false: that phone does not let it
+  const peerScreen = (room, role) => ({ type: 'peer-screen', on: room.screen[role], app: Boolean(room.screen[role] && room.call?.screen[role]?.up), ...(room.screen[role] && room.noMarks?.[role] && { marks: false }) });
+  function setMarks(room, role, on) {
+    room.noMarks ??= {};
+    if (Boolean(room.noMarks[role]) === !on) return;
+    room.noMarks[role] = !on;
+    if (room.screen?.[role]) send(room.conns[other(role)], peerScreen(room, role));
+  }
   // someone shows their own screen in place of their camera: small writing needs more than a face
   function setScreen(room, role, on) {
     room.screen ??= { agent: false, customer: false };
@@ -110,6 +118,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   async function leave(room, role, { dropped = false } = {}) {
     room.grace[role] = null;
     room.away[role] = false; // peer-left says it
+    if (room.media) room.media[role] = null;
     dropNet(room, role);
     setScreen(room, role, false);
     if (room.share) await stopShare(room, room.share);
@@ -227,7 +236,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     await dropFeed(room, role, { keepSub: true });
     const h = await janus.attach(VIDEOROOM);
     call.pub[role] = h;
-    call.voice[role] = offer.sdp.split(/\r?\nm=/).find(s => s.startsWith('audio'))?.match(/a=mid:(\S+)/)?.[1] ?? '0';
+    call.voice[role] = offer.sdp.split(/\r?\nm=/).find(s => s.startsWith('audio'))?.match(/a=mid:(\S+)/)?.[1] ?? (/^m=/m.test(offer.sdp) ? null : '0'); // null: no microphone
     call.bitrate[role] = undefined; // a new publisher starts at the room's
     const feed = nextFeed++;
     // Janus lets others subscribe to a feed only once its WebRTC media is up ("No such feed" before that)
@@ -243,14 +252,14 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
 
   async function subscribe(room, viewer) {
     const call = room.call, conn = room.conns[viewer];
-    const feed = call?.feed[other(viewer)];
+    const feed = call?.feed[other(viewer)] ?? null;
     const screen = call?.screen[other(viewer)], shown = screen?.up ? screen.feed : null;
-    if (!feed || !conn || (call.sub[viewer]?.feed === feed && call.sub[viewer].shown === shown)) return;
+    if ((!feed && !shown) || !conn || (call.sub[viewer]?.feed === feed && call.sub[viewer].shown === shown)) return;
     if (call.sub[viewer]) await safe('detach', () => janus.detach(call.sub[viewer].h));
     const h = await janus.attach(VIDEOROOM);
     call.sub[viewer] = { h, feed, shown };
     const { data, jsep } = await janus.message(h, { request: 'join', ptype: 'subscriber', room: call.id,
-      streams: shown ? [{ feed, mid: call.voice[other(viewer)] }, { feed: shown }] : [{ feed }] });
+      streams: shown ? [...(feed && call.voice[other(viewer)] ? [{ feed, mid: call.voice[other(viewer)] }] : []), { feed: shown }] : [{ feed }] });
     call.sub[viewer].video = data.streams?.find(s => s.type === 'video')?.mid;
     send(conn, { type: 'call-offer', jsep });
     await fitFace(room, viewer);
@@ -461,10 +470,18 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
         case 'net': return onNet(room, conn.role, msg);
         case 'media': setAway(room, conn.role, msg.hidden); return console.log('media', conn.role, msg.hidden ? 'page hidden,' : 'page shown,', `camera ${msg.camera},`,
           msg.sending ? 'sending,' : 'NOT sending,', msg.receiving ? 'receiving,' : 'NOT receiving,', msg.playing ? 'playing' : 'NOT playing', msg.self ? '' : '(own picture stands still)');
+        case 'my-media': {
+          const { asking, audio, video } = msg;
+          room.media = { ...room.media, [conn.role]: { asking, audio, video } };
+          console.log('allowed', conn.role, asking ? 'being asked' : `microphone ${audio ? 'yes' : 'NO'}, camera ${video ? 'yes' : 'NO'}`);
+          return send(room.conns[other(conn.role)], { type: 'peer-media', asking, audio, video });
+        }
+        case 'screen-asking': return send(room.conns[other(conn.role)], { type: 'peer-screen-asking', on: msg.on });
         case 'screen':
           setScreen(room, conn.role, msg.on);
           if (msg.on) return;
           return callOp(room, async () => { await dropScreen(room, conn.role); await subscribe(room, other(conn.role)); });
+        case 'screen-marks': return setMarks(room, conn.role, msg.on);
         case 'screen-publish': return callOp(room, () => publishScreen(room, conn.role, msg.jsep, msg.n));
         case 'share-start': return startShare(room);
         case 'share-stop': return share && stopShare(room, share);

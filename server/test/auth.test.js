@@ -32,20 +32,15 @@ test('the cookie runs out after 12 hours and is out of reach of scripts and othe
   assert.equal(auth.isAgent(pair(set)), false);
 });
 
-test('ten wrong passwords in a minute lock the login for a minute, not those already in', () => {
+test('wrong passwords close the login for that address, not for others and not for those already in', () => {
   let now = 1e12;
   const auth = make({ now: () => now }), inside = pair(auth.cookie());
-  for (let i = 0; i < 10; i++) assert.equal(auth.login('guess' + i), 'wrong');
-  assert.equal(auth.login(PW), 'locked');
+  for (let i = 0; i < 5; i++) assert.equal(auth.login('guess' + i, '1.1.1.1'), 'wrong');
+  assert.equal(auth.login(PW, '1.1.1.1'), 'locked');
+  assert.equal(auth.login(PW, '2.2.2.2'), 'ok');
   assert.equal(auth.isAgent(inside), true);
-  now += 61e3;
-  assert.equal(auth.login(PW), 'ok');
-});
-
-test('wrong passwords spread over time do not add up', () => {
-  let now = 1e12;
-  const auth = make({ now: () => now });
-  for (let i = 0; i < 30; i++) { assert.equal(auth.login('no'), 'wrong'); now += 7e3; }
+  now += 3600e3;
+  assert.equal(auth.login(PW, '1.1.1.1'), 'ok');
 });
 
 test('a missing password or secret is no open door', () => {
@@ -59,7 +54,8 @@ test('after the login only our own agent pages can be next', () => {
 });
 
 test('over HTTP: agent pages need the login, everything else does not', async t => {
-  const auth = make();
+  let now = Date.now();
+  const auth = make({ now: () => now });
   const server = http.createServer((req, res) => { auth.gate(req, res).then(done => { if (!done) res.end('page'); }); });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
@@ -77,6 +73,9 @@ test('over HTTP: agent pages need the login, everything else does not', async t 
   const wrong = await post('nope');
   assert.equal(wrong.headers.get('set-cookie'), null);
   assert.match(wrong.headers.get('location'), /^\/login\.html\?.*error=wrong/);
+  for (let i = 0; i < 4; i++) await post('nope');
+  assert.match((await post(PW)).headers.get('location'), /error=locked&wait=60/);
+  now += 3600e3;
   const right = await post(PW);
   assert.equal(right.headers.get('location'), '/agent.html?room=r1');
   const cookie = pair(right.headers.get('set-cookie'));
@@ -114,7 +113,8 @@ test('an agent with a name of their own logs in with it; guesses count together 
   const auth = make({ known: h => h === 'mine', personal: async (n, p) => (n === 'lee' && p === 'own' ? 'agent_id=1' : null) });
   assert.equal(auth.isAgent('mine'), true);
   assert.deepEqual(await auth.loginAs('lee', 'own'), { result: 'ok', cookie: 'agent_id=1' });
-  for (let i = 0; i < 10; i++) assert.equal((await auth.loginAs('lee', 'no')).result, 'wrong');
+  const many = await Promise.all(Array.from({ length: 8 }, () => auth.loginAs('lee', 'no')));
+  assert.deepEqual(many.map(r => r.result).sort(), [...Array(3).fill('locked'), ...Array(5).fill('wrong')], 'many at once are many guesses');
   assert.equal((await auth.loginAs('lee', 'own')).result, 'locked');
   assert.equal(auth.login(PW), 'locked');
 });

@@ -1,4 +1,6 @@
 // Signaling socket + the 1:1 call through the Janus VideoRoom (kept separate from the screen-share connection).
+import { RTC } from './lib.js';
+import { inApp, appVersion } from './phone.js';
 export function connect({ room, role, onMessage }) {
   let ws, resume = false, chain = Promise.resolve();
   const queue = [];
@@ -71,41 +73,112 @@ export function toggleTrack(stream, kind) {
 
 // No direct browser-to-browser link: each side sends its camera to Janus ("pub", send-only) and receives the
 // other side's feed from Janus ("sub", receive-only). The server drives both through the VideoRoom plugin.
-export async function startCall({ send, localVideo, remoteVideo, doc = globalThis.document }) {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: 'user' } });
-  localVideo.srcObject = stream;
+// The browser or the phone asks the person about camera and microphone, and they may take their time, allow only one, or
+// say no. The call does not wait for it: the other side is seen and heard meanwhile, and whatever is allowed goes out then.
+// onState({ asking, audio, video, trouble }): what goes out, and why something does not.
+export async function startCall({ send, localVideo, remoteVideo, doc = globalThis.document, onState = () => {} }) {
+  let stream = new MediaStream(), asking = false, joined = false, trouble = null;
   let offers = 0; // each offer has a number and its answer the same one: back from another app, two can be under way at once
   let pub = null, sub = null, facing = 'user', switching = false, closed = false, screen = null, onScreen;
   const newPc = target => {
-    const pc = new RTCPeerConnection(); // Janus announces its own reachable address (nat_1_1_mapping): no STUN
+    const pc = new RTCPeerConnection(RTC);
     pc.onicecandidate = e => { if (pc === (target === 'pub' ? pub : sub)) send({ type: 'call-ice', target, candidate: e.candidate }); };
     return pc;
   };
 
+  const track = kind => stream.getTracks().find(t => t.kind === kind);
+  const has = kind => Boolean(track(kind)) && track(kind).readyState !== 'ended';
+  // Android: Chromium gives a sound output the call's volume only if the microphone is open when it is made, else the media
+  // volume, and never changes it (AudioManagerAndroid::MakeLowLatencyOutputStream). So their voice starts after our microphone;
+  // without one, or when nobody answers the question, it starts all the same.
+  const android = /Android/.test(globalThis.navigator?.userAgent ?? ''), VOICE_WAIT_MS = 15_000;
+  let held = null; // starts their voice
+  const micComing = () => (track('audio') ? lost(track('audio')) : asking);
+  const release = (anyway = false) => { if (held && (anyway || !micComing())) { const start = held; held = null; start(); } };
+  const holdVoice = start => {
+    if (!android) return start();
+    held = start;
+    setTimeout(() => { if (held === start) release(true); }, VOICE_WAIT_MS);
+    release();
+  };
+  let told; // what the page last heard
+  const heard = () => JSON.stringify([has('audio'), has('video'), trouble?.name]);
+  const say = () => {
+    if (closed) return;
+    told = heard();
+    const state = { asking, audio: has('audio'), video: has('video') };
+    if (joined) send({ type: 'my-media', ...state });
+    onState({ ...state, trouble });
+    release();
+  };
+
   async function publish() {
     pub?.close();
+    const out = [track('audio'), screen ?? track('video')].filter(Boolean);
+    if (!out.length) { pub = null; return; }
     const me = pub = newPc('pub'), n = ++offers;
     me.onconnectionstatechange = () => {
       if (me.connectionState === 'failed') setTimeout(() => { if (pub === me && !closed) publish().catch(console.error); }, 1000);
     };
-    stream.getTracks().map(t => t.kind === 'video' && screen ? screen : t).forEach(t => pub.addTransceiver(t, { direction: 'sendonly', streams: [stream] }));
+    out.forEach(t => pub.addTransceiver(t, { direction: 'sendonly', streams: [stream] }));
     await me.setLocalDescription(await me.createOffer());
     await capVideoBitrate(me, screen ? MAX_SCREEN_BPS : undefined); // encodings exist only after setLocalDescription
     if (pub === me) send({ type: 'call-publish', n, jsep: { type: 'offer', sdp: me.localDescription.sdp } });
+  }
+
+  // Both at once: one question. If that fails, what works by itself; but a no is not followed by more questions, only by
+  // what is allowed already (our app cannot tell, but answers without asking again: app/lib/permissions.dart; before version 2 it did ask).
+  async function open(kinds) {
+    const ask = list => navigator.mediaDevices.getUserMedia({ ...(list.includes('audio') && { audio: true }), ...(list.includes('video') && { video: { facingMode: facing } }) });
+    const allowed = kind => navigator.permissions?.query({ name: { audio: 'microphone', video: 'camera' }[kind] }).then(p => p.state === 'granted', () => false);
+    try { return { got: await ask(kinds) }; }
+    catch (error) {
+      const got = [];
+      if (kinds.length > 1) for (const kind of kinds) {
+        if (closed || (error.name === 'NotAllowedError' && !(inApp(navigator.userAgent) ? appVersion(navigator.userAgent) >= 2 : await allowed(kind)))) continue;
+        await ask([kind]).then(s => got.push(...s.getTracks()), () => {});
+      }
+      return { error, got: { getTracks: () => got } };
+    }
+  }
+  async function askMedia() {
+    const kinds = ['audio', 'video'].filter(k => !has(k));
+    if (asking || closed) return;
+    if (!kinds.length) { trouble = null; say(); return revive(); } // back meanwhile, or there but silent
+    asking = true; trouble = null; say();
+    const { got, error } = await open(kinds), fresh = got.getTracks();
+    asking = false; trouble = error ?? null;
+    if (closed) return fresh.forEach(t => t.stop());
+    if (!stream.getTracks().length && got.addTrack) stream = got;
+    else for (const t of fresh) { if (track(t.kind)) stream.removeTrack(track(t.kind)); stream.addTrack(t); }
+    fresh.forEach(guard);
+    if (!screen) localVideo.srcObject = stream;
+    say();
+    if (joined && fresh.length) await publish();
   }
 
   async function watch(offer) {
     sub?.close();
     sub = newPc('sub');
     const remote = new MediaStream();
-    sub.ontrack = e => {
-      remote.addTrack(e.track);
-      if (remoteVideo.srcObject === remote) return; // fires once per track
+    let face = false; // without a camera there is a voice only
+    const me = sub;
+    held = null; // that of the connection before
+    const play = t => {
+      if (sub !== me || closed) return;
+      remote.addTrack(t);
+      if (remoteVideo.srcObject === remote) return; // once per track
       remoteVideo.srcObject = remote;
-      remoteVideo.classList.add('live');
       playRemote(remoteVideo, askTapToUnmute);
     };
+    sub.ontrack = ({ track: t }) => {
+      if (t.kind === 'audio') return holdVoice(() => play(t));
+      face = true;
+      remoteVideo.classList.add('live');
+      play(t);
+    };
     await sub.setRemoteDescription(offer);
+    if (!face) remoteVideo.classList?.remove('live');
     await sub.setLocalDescription(await sub.createAnswer());
     send({ type: 'call-answer', jsep: { type: 'answer', sdp: sub.localDescription.sdp } });
   }
@@ -116,27 +189,34 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
   async function revive() {
     if (closed || switching || doc?.hidden) return;
     switching = true;
-    try {
-      for (const old of stream.getTracks().filter(lost)) {
-        const { kind } = old;
+    let failed = null;
+    const gone = stream.getTracks().filter(lost);
+    for (const old of gone) {
+      const { kind } = old;
+      try { // each by itself: without the camera there is still the voice
         old.stop(); // many phones can't have it open twice
         const next = kind === 'video' ? await camera({ facingMode: facing }) : (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks()[0];
         if (closed) return next.stop();
         next.enabled = old.enabled; // off stays off
+        if (track(kind) !== old) { next.stop(); continue; } // the button was quicker
         stream.removeTrack(old);
         stream.addTrack(next);
         guard(next);
         if (kind === 'video' && screen) continue; // theirs again when the screen ends
         if (kind === 'video') localVideo.srcObject = stream;
         await pub?.getSenders().find(s => s.track?.kind === kind)?.replaceTrack(next);
+      } catch (e) {
+        console.warn(kind, 'back', e.message);
+        failed = e;
       }
-    } catch (e) {
-      console.warn('camera back', e.message);
-      if (e.name !== 'NotAllowedError') setTimeout(revive, 3000); // something else still has it
-    } finally { switching = false; }
+    }
+    switching = false;
+    if (gone.length) trouble = failed;
+    if (failed && failed.name !== 'NotAllowedError') setTimeout(revive, 3000); // something else still has it
+    if (heard() !== told) say(); // the page may have said that they are off
+    release();
   }
   const guard = t => { t.onended = revive; }; // not called for our own stop()
-  stream.getTracks().forEach(guard);
   // what does come back by itself needs a moment
   doc?.addEventListener?.('visibilitychange', () => {
     if (doc.hidden) return;
@@ -148,7 +228,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
 
   // Front <-> back, on the same connection: only the picture changes. True when it did.
   async function switchCamera() {
-    if (switching) return false;
+    if (switching || !has('video')) return false;
     switching = true;
     const old = stream.getTracks().find(t => t.kind === 'video'), to = facing === 'user' ? 'environment' : 'user';
     try {
@@ -169,17 +249,20 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
   }
 
   // Our own screen in place of the camera, on the same connection; the voice goes on. Only computers can: phone browsers have no
-  // getDisplayMedia. False when the person thought better of it.
+  // getDisplayMedia. 'on', or why not: 'denied' by the person, by the computer's own settings ('system'), or allowed only when
+  // something else was already showing (fits() says no: 'taken').
   async function showOut(track, bps) {
-    await pub?.getSenders().find(s => s.track?.kind === 'video')?.replaceTrack(track);
-    if (pub) await capVideoBitrate(pub, bps);
+    const sender = pub?.getSenders().find(s => s.track?.kind === 'video');
+    if (!sender || !track) return joined ? publish() : undefined; // there is no camera whose place it could take
+    await sender.replaceTrack(track);
+    await capVideoBitrate(pub, bps);
   }
-  async function startScreen(changed) {
+  async function startScreen(changed, fits = () => true) {
     let shown;
     try { shown = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: 15 } }, audio: false, selfBrowserSurface: 'exclude', surfaceSwitching: 'include' }); }
-    catch (e) { if (e.name === 'NotAllowedError') return false; throw e; }
+    catch (e) { if (e.name === 'NotAllowedError') return /system/i.test(e.message) ? 'system' : 'denied'; throw e; }
     const [track] = shown.getTracks();
-    if (closed) { track.stop(); return false; }
+    if (closed || !fits()) { track.stop(); return 'taken'; }
     screen = track;
     onScreen = changed;
     track.contentHint = 'detail'; // rather fewer pictures than blurred ones
@@ -188,7 +271,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     await showOut(track, MAX_SCREEN_BPS);
     send({ type: 'screen', on: true });
     onScreen(true);
-    return true;
+    return 'on';
   }
   async function stopScreen() {
     if (!screen) return;
@@ -201,8 +284,11 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     revive(); // the camera may have been lost meanwhile
   }
 
+  const ready = askMedia();
   return {
-    stream,
+    ready, // the first question is answered
+    askMedia,
+    get stream() { return stream; },
     switchCamera,
     startScreen,
     stopScreen,
@@ -213,6 +299,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     async onMessage(m) {
       // a socket-only reconnect keeps the media flowing: the server says we're still published
       if (m.type === 'joined' && screen) send({ type: 'screen', on: true }); // a restarted server does not know
+      if (m.type === 'joined') { joined = true; say(); }
       if (m.type === 'joined' && !m.published) return publish();
       if (m.type === 'call-pub-answer') return m.n === offers ? pub?.setRemoteDescription(m.jsep) : undefined;
       if (m.type === 'call-offer') return watch(m.jsep);

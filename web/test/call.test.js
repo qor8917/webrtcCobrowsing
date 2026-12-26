@@ -114,7 +114,7 @@ class FakePC {
   close() { this.closed = true; }
 }
 globalThis.RTCPeerConnection = FakePC;
-globalThis.MediaStream = class { constructor() { this.tracks = []; } addTrack(t) { this.tracks.push(t); } };
+globalThis.MediaStream = class { constructor() { this.tracks = []; } addTrack(t) { this.tracks.push(t); } removeTrack(t) { this.tracks = this.tracks.filter(x => x !== t); } getTracks() { return [...this.tracks]; } };
 const tracks = [{ kind: 'audio' }, { kind: 'video' }];
 globalThis.navigator = { mediaDevices: { getUserMedia: async () => ({ getTracks: () => tracks }) } };
 
@@ -122,7 +122,8 @@ async function call() {
   FakePC.all = [];
   const sent = [];
   const remoteVideo = { srcObject: null, play: async () => {}, classList: { add() {}, remove() {} } };
-  const c = await startCall({ send: m => sent.push(m), localVideo: {}, remoteVideo });
+  const c = await startCall({ send: m => { if (m.type !== 'my-media') sent.push(m); }, localVideo: {}, remoteVideo });
+  await c.ready;
   return { c, sent, remoteVideo };
 }
 
@@ -198,6 +199,7 @@ async function cameras(open) {
   FakePC.prototype.getSenders = function () { return this.senders ?? []; };
   const sent = [];
   const c = await startCall({ send: m => sent.push(m), localVideo: {}, remoteVideo: {} });
+  await c.ready;
   await c.onMessage({ type: 'joined', published: false });
   const undo = () => { FakePC.prototype.addTransceiver = added; FakePC.prototype.getSenders = senders; };
   const out = (pc = FakePC.all[0]) => pc.senders.map(s => s.track.facing ?? s.track.kind);
@@ -264,17 +266,18 @@ async function phone(open) {
   const added = FakePC.prototype.addTransceiver, senders = FakePC.prototype.getSenders;
   FakePC.prototype.addTransceiver = function (t) { (this.senders ??= []).push({ track: t, async replaceTrack(n) { this.track = n; }, getParameters: () => ({}), async setParameters() {} }); };
   FakePC.prototype.getSenders = function () { return this.senders ?? []; };
-  const sent = [];
-  const c = await startCall({ send: m => sent.push(m), localVideo: {}, remoteVideo: {}, doc });
+  const sent = [], states = [];
+  const c = await startCall({ send: m => sent.push(m), localVideo: {}, remoteVideo: {}, doc, onState: s => states.push(s) });
+  await c.ready;
   await c.onMessage({ type: 'joined', published: false });
   navigator.mediaDevices.getUserMedia = async q => {
     const kind = q.video ? 'video' : 'audio';
     opened.push(q.video ? q.video.facingMode : 'mic');
-    await open?.();
+    await open?.(kind);
     const t = track(kind, q.video?.facingMode);
     return { getTracks: () => [t] };
   };
-  return { c, doc, opened, sent, of: kind => list.find(t => t.kind === kind), sends: kind => FakePC.all.at(-1).senders.find(s => s.track.kind === kind).track,
+  return { c, doc, opened, sent, states, of: kind => list.find(t => t.kind === kind), sends: kind => FakePC.all.at(-1).senders.find(s => s.track.kind === kind).track,
     undo() { FakePC.prototype.addTransceiver = added; FakePC.prototype.getSenders = senders; },
     see(on) { doc.hidden = !on; ears.visibilitychange?.(); } };
 }
@@ -296,6 +299,39 @@ test('back from another app: a camera and microphone that did not come back are 
     assert.deepEqual([p.of(kind).readyState, p.of(kind).muted], ['live', false]);
   }
   assert.equal(p.of('video').enabled, false);
+});
+
+test('connected again while the phone had both, then they come back: the page and the other side hear that too', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = await phone(); t.after(p.undo);
+  p.see(false);
+  p.of('video').readyState = p.of('audio').readyState = 'ended';
+  p.see(true);
+  await p.c.onMessage({ type: 'joined', published: true });
+  assert.deepEqual([p.states.at(-1).audio, p.states.at(-1).video], [false, false]);
+  t.mock.timers.tick(1500); await settle();
+  assert.deepEqual([p.states.at(-1).audio, p.states.at(-1).video], [true, true]);
+  assert.deepEqual(p.sent.filter(m => m.type === 'my-media').at(-1), { type: 'my-media', asking: false, audio: true, video: true });
+});
+
+test('the camera does not come back: the microphone does, and the page can say what is missing, once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = await phone(kind => { if (kind === 'video') throw Object.assign(new Error('in use'), { name: 'NotReadableError' }); }); t.after(p.undo);
+  p.see(false);
+  p.of('video').readyState = p.of('audio').readyState = 'ended';
+  p.see(true); t.mock.timers.tick(1500); await settle();
+  assert.deepEqual([p.states.at(-1).audio, p.states.at(-1).video, p.states.at(-1).trouble.name], [true, false, 'NotReadableError']);
+  const told = p.states.length;
+  t.mock.timers.tick(3000); await settle();
+  assert.equal(p.states.length, told, 'not every three seconds');
+});
+
+test('the button pressed with nothing missing: the page is told so, not left with an old notice', async t => {
+  const p = await phone(); t.after(p.undo);
+  const told = p.states.length;
+  await p.c.askMedia();
+  assert.equal(p.states.length, told + 1);
+  assert.deepEqual([p.states.at(-1).audio, p.states.at(-1).video, p.states.at(-1).trouble], [true, true, null]);
 });
 
 test('back from another app with everything running: nothing is opened', async t => {
@@ -381,7 +417,7 @@ test('own screen: takes the place of the camera on the same connection, and give
     const out = { track: cam, async replaceTrack(t) { this.track = t; }, getParameters: () => ({ encodings: [{}] }), async setParameters(p) { this.bps = p.encodings[0].maxBitrate; } };
     c.pub.getSenders = () => [{ track: mic }, out];
     const states = [];
-    assert.equal(await c.startScreen(on => states.push(on)), true);
+    assert.equal(await c.startScreen(on => states.push(on)), 'on');
     assert.equal(out.track, shown);
     assert.ok(out.bps > 1_000_000, 'small writing needs more');
     assert.deepEqual(sent.at(-1), { type: 'screen', on: true });
@@ -397,4 +433,154 @@ test('own screen: takes the place of the camera on the same connection, and give
     c.close();
     assert.ok(shown.stopped);
   } finally { navigator.mediaDevices = had; }
+});
+
+// ---- the browser's or the phone's own question: answered late, in part, or with no ----
+const refuse = (name = 'NotAllowedError') => { throw Object.assign(new Error('no'), { name }); };
+function asked(answer, permissions) {
+  const was = globalThis.navigator, log = [], states = [], sent = [];
+  globalThis.navigator = { userAgent: '', permissions, mediaDevices: { getUserMedia: async q => {
+    const kinds = Object.keys(q).filter(k => q[k]).sort();
+    log.push(kinds.join('+'));
+    await answer(kinds);
+    const list = kinds.map(kind => ({ kind, enabled: true, readyState: 'live', stop() { this.readyState = 'ended'; } }));
+    return { getTracks: () => [...list], addTrack: t => list.push(t), removeTrack: t => list.splice(list.indexOf(t), 1) };
+  } } };
+  FakePC.all = [];
+  const start = () => startCall({ send: m => sent.push(m), localVideo: {}, remoteVideo: { play: async () => {}, classList: { add() {}, remove() {} } }, onState: s => states.push(s) });
+  return { log, states, sent, start, media: () => sent.filter(m => m.type === 'my-media').at(-1), publishes: () => sent.filter(m => m.type === 'call-publish').length, undo: () => { globalThis.navigator = was; } };
+}
+
+test('while the question is open: in the call already, seeing the other side, who is told; then the camera goes out', async t => {
+  let yes;
+  const k = asked(() => new Promise(r => { yes = r; })); t.after(k.undo);
+  const c = await k.start();
+  await c.onMessage({ type: 'joined', published: false });
+  await c.onMessage({ type: 'call-offer', jsep: { type: 'offer', sdp: 'feed1' } });
+  assert.equal(k.sent.filter(m => m.type === 'call-answer').length, 1);
+  assert.deepEqual(k.media(), { type: 'my-media', asking: true, audio: false, video: false });
+  assert.equal(k.publishes(), 0);
+  yes(); await c.ready;
+  assert.equal(k.publishes(), 1);
+  assert.deepEqual(k.media(), { type: 'my-media', asking: false, audio: true, video: true });
+});
+
+test('answered only after the call has ended: camera and microphone go off at once', async t => {
+  let yes;
+  const k = asked(() => new Promise(r => { yes = r; })); t.after(k.undo);
+  const c = await k.start();
+  await c.onMessage({ type: 'joined', published: false });
+  const was = navigator.mediaDevices.getUserMedia; let got;
+  c.close(); yes(); await c.ready;
+  assert.equal(k.publishes(), 0);
+  assert.deepEqual(c.stream.getTracks().filter(t => t.readyState === 'live'), []);
+});
+
+test('refused: the call goes on without; asked again by the button, and then allowed, it goes out', async t => {
+  let no = true;
+  const k = asked(() => { if (no) refuse(); }); t.after(k.undo);
+  const c = await k.start();
+  await c.onMessage({ type: 'joined', published: false }); await c.ready;
+  assert.deepEqual(k.log, ['audio+video'], 'a no is not followed by more questions');
+  assert.deepEqual([k.states.at(-1).asking, k.states.at(-1).trouble.name], [false, 'NotAllowedError']);
+  assert.deepEqual(k.media(), { type: 'my-media', asking: false, audio: false, video: false });
+  assert.equal(k.publishes(), 0);
+  assert.equal(await c.switchCamera(), false);
+  no = false;
+  await c.askMedia();
+  assert.equal(k.publishes(), 1);
+  assert.deepEqual([k.states.at(-1).video, k.states.at(-1).trouble], [true, null]);
+});
+
+test('no camera, or only the microphone allowed: the voice goes out alone, the camera can follow', async t => {
+  for (const [name, permissions] of [['NotFoundError'], ['NotAllowedError', { query: async ({ name }) => ({ state: name === 'microphone' ? 'granted' : 'denied' }) }]]) {
+    let camera = false;
+    const k = asked(kinds => { if (kinds.includes('video') && !camera) refuse(name); }, permissions); t.after(k.undo);
+    const c = await k.start();
+    await c.onMessage({ type: 'joined', published: false }); await c.ready;
+    assert.deepEqual(FakePC.all.at(-1).transceivers.map(x => x.kind), ['audio'], name);
+    assert.deepEqual(k.media(), { type: 'my-media', asking: false, audio: true, video: false });
+    camera = true;
+    await c.askMedia();
+    assert.equal(k.log.at(-1), 'video', 'the microphone is not asked for again');
+    assert.deepEqual(FakePC.all.at(-1).transceivers.map(x => x.kind), ['audio', 'video']);
+    k.undo();
+  }
+});
+
+test('pressed again while the question is open: one question', async t => {
+  let yes;
+  const k = asked(() => new Promise(r => { yes = r; })); t.after(k.undo);
+  const c = await k.start();
+  c.askMedia(); c.askMedia();
+  yes(); await c.ready;
+  assert.deepEqual(k.log, ['audio+video']);
+});
+
+test('own screen: a no is told apart from one that came too late', async t => {
+  const k = asked(() => refuse()); t.after(k.undo);
+  const c = await k.start(); await c.ready;
+  await c.onMessage({ type: 'joined', published: false });
+  const track = () => ({ kind: 'video', stop() { this.stopped = true; } });
+  navigator.mediaDevices.getDisplayMedia = async () => refuse();
+  assert.equal(await c.startScreen(() => {}), 'denied');
+  navigator.mediaDevices.getDisplayMedia = async () => { throw Object.assign(new Error('Permission denied by system'), { name: 'NotAllowedError' }); };
+  assert.equal(await c.startScreen(() => {}), 'system');
+  const late = track();
+  navigator.mediaDevices.getDisplayMedia = async () => ({ getTracks: () => [late] });
+  assert.equal(await c.startScreen(() => {}, () => false), 'taken');
+  assert.equal(late.stopped, true);
+  // without a camera there is nothing to take the place of: it goes out by itself, and nothing is left after it
+  const shown = track(), seen = [];
+  navigator.mediaDevices.getDisplayMedia = async () => ({ getTracks: () => [shown] });
+  assert.equal(await c.startScreen(on => seen.push(on)), 'on');
+  assert.deepEqual(FakePC.all.at(-1).transceivers.map(x => x.kind), ['video']);
+  await c.stopScreen();
+  assert.deepEqual([seen, FakePC.all.at(-1).closed], [[true, false], true]);
+});
+
+// ---- Android: a sound that starts before the microphone is on goes by the media volume for good, not by the call's
+const VOICE = { kind: 'audio', id: 'their voice' }, FACE = { kind: 'video', id: 'their face' };
+async function hearing(t, answer, userAgent = 'Linux; Android 17') {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const k = asked(answer); t.after(k.undo);
+  navigator.userAgent = userAgent;
+  const added = [], was = globalThis.MediaStream;
+  globalThis.MediaStream = class { addTrack(x) { added.push(x.kind); } getTracks() { return []; } removeTrack() {} }; t.after(() => { globalThis.MediaStream = was; });
+  const c = await k.start();
+  await c.onMessage({ type: 'joined', published: false });
+  await c.onMessage({ type: 'call-offer', jsep: { type: 'offer', sdp: 'feed1' } });
+  const sub = c.sub;
+  added.length = 0;
+  sub.ontrack({ track: FACE }); sub.ontrack({ track: VOICE });
+  return { c, k, added, sub };
+}
+test('Android: their voice starts once the microphone is on, their face at once', async t => {
+  let yes;
+  const { c, added } = await hearing(t, () => new Promise(r => { yes = r; }));
+  assert.deepEqual(added, ['video']);
+  yes(); await c.ready;
+  assert.ok(added.includes('audio'));
+});
+test('Android: refused, or no answer for long: their voice all the same', async t => {
+  let no;
+  const { c, added } = await hearing(t, () => new Promise((_, r) => { no = () => r(Object.assign(new Error('no'), { name: 'NotAllowedError' })); }));
+  no(); await c.ready;
+  assert.deepEqual(added, ['video', 'audio']);
+});
+test('Android: the question is left open: their voice after a while', async t => {
+  const { added } = await hearing(t, () => new Promise(() => {}));
+  t.mock.timers.tick(14_000); assert.deepEqual(added, ['video']);
+  t.mock.timers.tick(2000); assert.deepEqual(added, ['video', 'audio']);
+});
+test('Android: a connection given up meanwhile does not speak later', async t => {
+  let yes;
+  const { c, added } = await hearing(t, () => new Promise(r => { yes = r; }));
+  await c.onMessage({ type: 'peer-left' });
+  yes(); await c.ready;
+  assert.deepEqual(added, ['video']);
+});
+test('elsewhere: their voice at once', async t => {
+  const { added } = await hearing(t, () => new Promise(() => {}), 'Windows NT 10.0');
+  assert.deepEqual(added, ['video', 'audio']);
 });

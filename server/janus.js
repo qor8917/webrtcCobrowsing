@@ -1,9 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 
+// Janus runs in a container and knows only its address in there, and the one the internet sees (STUN). Phones on the LAN and
+// the tailnet reach this PC at `addresses`, on the same port (docker-compose.yml publishes them one to one). Janus' own
+// nat_1_1_mapping would do this, but then it also gives the internet address with the inside port, where nobody answers.
+export function withAddresses(sdp, addresses) {
+  if (!addresses.length) return sdp;
+  return sdp.replace(/^a=candidate:(\d+) (\d+) udp (\d+) (\S+) (\d+) typ (host|srflx).*$/gm, (line, id, part, rank, ip, port, type) => (type === 'srflx'
+    ? `a=candidate:${id} ${part} udp ${rank} ${ip} ${port} typ srflx raddr 0.0.0.0 rport 0`
+    : addresses.map((a, i) => `a=candidate:${id}${i + 1} ${part} udp ${rank - i} ${a} ${port} typ host`).join('\r\n')));
+}
+
 // Minimal Janus WebSocket API client: one session, many handles.
 export class Janus {
-  constructor(url, { keepaliveMs = 25000, apiSecret } = {}) {
+  constructor(url, { keepaliveMs = 25000, apiSecret, addresses = [] } = {}) {
+    this.addresses = addresses;
     this.url = url;
     this.apiSecret = apiSecret;
     this.keepaliveMs = keepaliveMs;
@@ -37,7 +48,7 @@ export class Janus {
     const r = await this.#send({ janus: 'message', handle_id: handleId, body, ...(jsep && { jsep }) });
     const data = r.plugindata?.data;
     if (data?.error_code) throw new Error(`janus plugin error ${data.error_code}: ${data.error}`);
-    return { data, jsep: r.jsep };
+    return { data, jsep: r.jsep && { ...r.jsep, sdp: withAddresses(r.jsep.sdp, this.addresses) } };
   }
 
   async trickle(handleId, candidate) {

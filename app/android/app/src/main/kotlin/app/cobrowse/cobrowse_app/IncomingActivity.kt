@@ -92,6 +92,7 @@ class IncomingActivity : Activity() {
         w.visibility = View.INVISIBLE // until there is something to see
         w.settings.javaScriptEnabled = true
         w.settings.domStorageEnabled = true
+        if (side != "agent") w.settings.textZoom = 100 // it has sizes of its own (web/zoom.js)
         w.settings.userAgentString += " CobrowseApp/1"
         w.addJavascriptInterface(Bridge(), "CobrowseApp")
         w.webViewClient = object : WebViewClient() {

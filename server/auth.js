@@ -1,10 +1,10 @@
+import { createGuard, clientIp } from './guard.js';
 import { createHmac, createHash, timingSafeEqual, randomUUID } from 'node:crypto';
 
 // One password for all agents. A login is a signed cookie, nothing is kept here: a restart logs nobody out,
 // a changed password logs everybody out. Customers need none: their invite link names a room an agent has open, and the
 // first browser that opens it is the customer's (its secret cookie, see rooms.js).
 const COOKIE = 'agent', HOURS = 12;
-const MAX_WRONG = 10, WINDOW_MS = 60_000; // guesses a minute, all together: behind a relay everyone has one address
 const MAX_BODY = 4096;
 const AGENT_PAGES = new Set(['/', '/index.html', '/agent.html']);
 
@@ -14,28 +14,30 @@ export const safeNext = next => (/^\/(index\.html|agent\.html(\?room=[A-Za-z0-9-
 const same = (a, b) => { const h = v => createHash('sha256').update(v).digest(); return timingSafeEqual(h(a), h(b)); };
 
 // known(cookie header), personal(name, password) -> cookie or null: agents with a name of their own (phone.js)
-export function createAuth({ password, secret, now = Date.now, known = () => false, personal = async () => null }) {
+export function createAuth({ password, secret, now = Date.now, known = () => false, personal = async () => null, guard = createGuard({ now }), front = {} }) {
   if (!password || !secret) throw new Error('AGENT_PASSWORD and SESSION_SECRET must be set');
   const key = createHmac('sha256', secret).update(password).digest();
   const sign = exp => createHmac('sha256', key).update(String(exp)).digest('hex');
   const pin = /^\d+$/.test(password) ? '&pin=1' : ''; // the page then shows a phone's number keys
-  let wrong = []; // when
 
-  const locked = () => { wrong = wrong.filter(t => now() - t < WINDOW_MS); return wrong.length >= MAX_WRONG; };
-  function login(given) {
-    if (locked()) return 'locked';
-    if (same(String(given), password)) return 'ok';
-    wrong.push(now());
+  function login(given, ip) {
+    if (guard.wait(ip)) return 'locked';
+    if (same(String(given), password)) { guard.right(ip); return 'ok'; }
+    guard.wrong(ip);
     return 'wrong';
   }
 
-  async function loginAs(name, given) {
-    if (locked()) return { result: 'locked' };
-    wrong.push(now()); // counts while it is being checked: many at once are many guesses
-    const set = await personal(name, given);
-    if (!set) return { result: 'wrong' };
-    wrong.pop();
-    return { result: 'ok', cookie: set };
+  const checking = new Map(); // address -> the check before: one after the other, or many at once would be many guesses for one
+  function loginAs(name, given, ip) {
+    const mine = (checking.get(ip) ?? Promise.resolve()).then(async () => {
+      if (guard.wait(ip)) return { result: 'locked' };
+      const set = await personal(name, given);
+      if (set) guard.right(ip); else guard.wrong(ip);
+      return set ? { result: 'ok', cookie: set } : { result: 'wrong' };
+    });
+    const done = mine.catch(() => {}).then(() => { if (checking.get(ip) === done) checking.delete(ip); });
+    checking.set(ip, done);
+    return mine;
   }
 
   function cookie() {
@@ -64,11 +66,11 @@ export function createAuth({ password, secret, now = Date.now, known = () => fal
         body += chunk;
         if (body.length > MAX_BODY) { res.writeHead(413, { connection: 'close' }); res.end(); return true; }
       }
-      const form = new URLSearchParams(body), next = safeNext(form.get('next')), name = form.get('name')?.trim(), given = form.get('password') ?? '';
-      const { result, cookie: own } = name ? await loginAs(name, given) : { result: login(given) };
+      const form = new URLSearchParams(body), next = safeNext(form.get('next')), name = form.get('name')?.trim(), given = form.get('password') ?? '', ip = clientIp(req, front);
+      const { result, cookie: own } = name ? await loginAs(name, given, ip) : { result: login(given, ip) };
       if (result === 'ok') return go(next, { 'set-cookie': own ?? cookie() });
       console.log('login', result);
-      return go(`/login.html?next=${encodeURIComponent(next)}&error=${result}${pin}`);
+      return go(`/login.html?next=${encodeURIComponent(next)}&error=${result}${result === 'locked' ? `&wait=${Math.ceil(guard.wait(ip) / 60e3)}` : ''}${pin}`);
     }
     if (page === '/customer.html') res.setHeader('set-cookie', `guest=${guestOf(req.headers.cookie)}; Path=/; Max-Age=${HOURS * 3600}; HttpOnly; Secure; SameSite=Lax`);
     if (!AGENT_PAGES.has(page) || isAgent(req.headers.cookie)) return false;

@@ -22,7 +22,7 @@ export const createPhoneApi = ({ phone, isAgent, publicKey, origin }) => async (
   if (req.method === 'GET') {
     if (what === 'invite') { const i = phone.inviter(url.searchParams.get('code')); return out(i ? 200 : 404, i ?? {}); }
     if (what !== 'me') return out(404, {});
-    const base = { origin: origin(), key: publicKey };
+    const base = { origin: origin(req), key: publicKey };
     if (!person) return out(as === 'agent' && !isAgent(req.headers.cookie) ? 401 : 200, { ...base, nobody: true });
     return out(200, { ...base, ...phone.me(as, person) }, phone.cookie(as, person.id));
   }

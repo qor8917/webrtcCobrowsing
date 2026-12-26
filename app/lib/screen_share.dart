@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:math';
-import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:permission_handler/permission_handler.dart';
+
+import 'permissions.dart';
 
 /// Capturing the phone's screen and sending it, apart from when to do what.
 abstract interface class PhoneScreen {
@@ -22,14 +24,16 @@ abstract interface class PhoneScreen {
 
 /// The other half of web/app-screen.js: the page carries the offer and the answer, the picture goes from here to Janus.
 class ScreenShare {
-  ScreenShare(this._phone, this._tell, {this.retryDelay = const Duration(seconds: 1)});
+  ScreenShare(this._phone, this._tell, {this.retryDelay = const Duration(seconds: 1), this.patience = const Duration(seconds: 3)});
   final PhoneScreen _phone;
   final void Function(Map<String, Object?> message) _tell;
   final Duration retryDelay;
+  final Duration patience;
 
   int _run = 0; // which share is on; 0 when none is
   int _last = 0;
   int _failures = 0;
+  Future<void> _asking = Future.value(); // the phone's question, which stays open when the share is taken back meanwhile
 
   Future<void> onMessage(Map<String, Object?> m) async {
     switch (m['type']) {
@@ -57,13 +61,19 @@ class ScreenShare {
     if (_run != 0) return;
     final run = _run = ++_last;
     _failures = 0;
+    final before = _asking, done = Completer<void>();
+    _asking = done.future;
     try {
+      await before;
+      if (run != _run) return;
       final allowed = await _phone.capture(onEnded: () => _end(run));
-      if (!allowed) return await _end(run, 'denied');
       if (run != _run) return await _phone.release(); // left while the phone was asking
+      if (!allowed) return await _end(run, 'denied');
       await _connect(run);
     } catch (e) {
       await _end(run, 'failed');
+    } finally {
+      done.complete();
     }
   }
 
@@ -93,7 +103,11 @@ class ScreenShare {
   Future<void> _end(int run, [String? why]) async {
     if (run == 0 || run != _run) return;
     _run = 0;
-    await _phone.release();
+    try {
+      await _phone.release().timeout(patience);
+    } catch (e) {
+      debugPrint('release: $e'); // Android may have taken it apart already: it is over all the same
+    }
     _tell({'type': 'off', 'why': ?why});
   }
 }
@@ -111,11 +125,11 @@ class AndroidScreen implements PhoneScreen {
 
   @override
   Future<bool> capture({required void Function() onEnded}) async {
-    await Permission.notification.request(); // for the button that ends it from anywhere; it works without
+    await askPhone([Permission.notification]); // for the button that ends it from anywhere; it works without
     // drawing over other apps is allowed only in the settings; sharing works without. Asked once per start of the app
     if (!_asked && !await Permission.systemAlertWindow.isGranted) {
       _asked = true;
-      if (await explainMarks()) await Permission.systemAlertWindow.request();
+      if (await explainMarks()) await questions.ask(Permission.systemAlertWindow.request);
     }
     // every time: Android takes one answer for one share
     if (!await Helper.requestCapturePermission()) return false;
@@ -132,7 +146,13 @@ class AndroidScreen implements PhoneScreen {
   Future<String> connect({required void Function() onUp, required void Function() onLost}) async {
     await _close();
     final stream = _stream!;
-    final pc = _pc = await createPeerConnection({'sdpSemantics': 'unified-plan'}); // Janus announces its own reachable address: no STUN
+    final pc = _pc = await createPeerConnection({
+      'sdpSemantics': 'unified-plan',
+      // straight to Janus from any line, as the page's own (web/lib.js RTC)
+      'iceServers': [
+        {'urls': 'stun:stun.l.google.com:19302'},
+      ],
+    });
     final gathered = Completer<void>();
     pc.onIceGatheringState = (s) {
       if (s == RTCIceGatheringState.RTCIceGatheringStateComplete && !gathered.isCompleted) gathered.complete();

@@ -1,5 +1,6 @@
 // Shared-browser viewer: Janus stream (its own RTCPeerConnection, never the call's). Tabs, address bar, alerts and
 // lists are Chrome's own, in the video.
+import { RTC } from './lib.js';
 import { readingTime } from './ui.js';
 import { playRemote, askTapToUnmute } from './call.js';
 import { createMarks } from './marks.js';
@@ -101,7 +102,7 @@ export function initCobrowse({ send, role, root, onSharing = () => {} }) {
 
   async function onOffer(jsep) {
     pc?.close();
-    pc = new RTCPeerConnection();
+    pc = new RTCPeerConnection(RTC);
     pc.onicecandidate = e => send({ type: 'share-ice', candidate: e.candidate });
     const remote = new MediaStream(); // video + audio tracks, however Janus groups them
     pc.ontrack = e => {

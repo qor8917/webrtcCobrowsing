@@ -7,7 +7,7 @@ test('back in a call: the first press only says so, a second one soon after leav
   let pop, entries = 0; const said = [];
   const win = { history: { pushState() { entries++; }, back() { entries--; pop(); } }, addEventListener: (n, f) => { pop = f; } };
   const press = () => { entries--; if (entries >= 0) pop(); };
-  const off = guardBack(t => said.push(t), win);
+  const off = guardBack(t => said.push(t), undefined, win);
   press(); assert.equal(said.length, 1); assert.equal(entries, 0, 'the next press goes');
   mock.timers.tick(3000); assert.equal(entries, 1);
   press(); assert.equal(said.length, 2);
@@ -55,4 +55,30 @@ test('a notice stays long enough to be read', async () => {
   assert.equal(readingTime('짧은 말'), 3000);
   assert.ok(readingTime('가'.repeat(60)) >= 6000);
   assert.ok(readingTime('가'.repeat(900)) <= 10000);
+});
+
+test('a call opened from the list goes back to that list when it ends: no second one on top of it', async () => {
+  const { endCall, openCall } = await import('../ui.js');
+  const log = [], saved = {}, part = { send() {}, close() {} };
+  const win = { sessionStorage: saved, setTimeout: () => {}, history: { back: () => log.push('back') }, location: { href: '', pathname: '/customer.html', search: '?room=r1&phone=1', replace: u => log.push(u) } };
+  const end = () => endCall({ sock: part, channel: part, go: 'phone.html?as=customer&over=other' }, win);
+  openCall('/customer.html?room=r1&phone=1', win);
+  assert.equal(win.location.href, '/customer.html?room=r1&phone=1');
+  await end();
+  assert.deepEqual([log, saved.over], [['back'], 'other']);
+  win.location.search = '?room=r2&phone=1'; // this one was opened by the ringing: there is no list under it
+  await end();
+  assert.equal(log[1], 'phone.html?as=customer&over=other');
+});
+
+test('our app asks the call page what the back button does: a warning first, then the list', () => {
+  const said = [], log = [];
+  const win = { history: { pushState() {}, back() { win.pop(); } }, addEventListener: (n, f) => { win.pop = f; }, location: { replace: u => log.push(u) } };
+  mock.timers.enable({ apis: ['setTimeout'] });
+  guardBack(t => said.push(t), 'phone.html?as=agent', win);
+  assert.equal(win.cobrowseBack(), 'stay');
+  assert.deepEqual([said.length, log], [1, []]);
+  assert.equal(win.cobrowseBack(), 'stay');
+  assert.deepEqual(log, ['phone.html?as=agent']);
+  mock.timers.reset();
 });

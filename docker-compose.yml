@@ -3,8 +3,6 @@ services:
   janus:
     build: ./janus
     environment:
-      - HOST_IP=${HOST_IP:?set HOST_IP in .env}
-      - TAILSCALE_IP=${TAILSCALE_IP:-}
       - JANUS_SECRET=${JANUS_SECRET:?set JANUS_SECRET in .env}
     ports:
       - "20000-20100:20000-20100/udp"
@@ -19,6 +17,11 @@ services:
       dockerfile: server/Dockerfile
     environment:
       - JANUS_URL=ws://janus:8188
+      # where phones reach this PC on the LAN and the tailnet
+      - HOST_IP=${HOST_IP:?set HOST_IP in .env}
+      - TAILSCALE_IP=${TAILSCALE_IP:-}
+      # the address on the internet, when a proxy stands in front (server/guard.js)
+      - PUBLIC_URL=${PUBLIC_URL:-}
       - JANUS_SECRET=${JANUS_SECRET:?set JANUS_SECRET in .env}
       - AGENT_WS=ws://server:3001/agent
       # empty = found by itself; set it only to pick another one (/dev/dri/renderD...)
@@ -27,7 +30,7 @@ services:
       - AGENT_PASSWORD=${AGENT_PASSWORD:?set AGENT_PASSWORD in .env}
       - SESSION_SECRET=${SESSION_SECRET:?set SESSION_SECRET in .env}
     ports:
-      - "8443:8443"
+      - "0.0.0.0:8443:8443" # not IPv6: Docker would pass those on under its own address, as if they came by the proxy
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./certs:/app/certs:ro

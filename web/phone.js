@@ -1,6 +1,7 @@
 // What the phone page needs besides its own buttons.
 
 // Our own app (app/) shows these pages and says so in the browser's name.
+export const appVersion = ua => Number(/\bCobrowseApp\/(\d+)/.exec(ua)?.[1] ?? 0); // 2: opens the phone's settings when told to, 3: says what the phone allows
 export const inApp = ua => /\bCobrowseApp\/\d/.test(ua);
 
 // In-app browsers (Naver, KakaoTalk, ...) get no notifications: the same page in Chrome, or null when this one will do.
@@ -9,13 +10,31 @@ export function chromeLink(ua, href) {
   return `intent://${href.replace(/^https:\/\//, '')}#Intent;scheme=https;package=com.android.chrome;end`;
 }
 
-export function when(at, now = new Date()) {
-  const d = new Date(at), time = d.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
-  return d.toDateString() === now.toDateString() ? time : `${d.getMonth() + 1}월 ${d.getDate()}일 ${time}`;
+export const timeOf = at => new Date(at).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+
+function dayOf(at, now) {
+  const d = new Date(at), ago = n => new Date(now.getFullYear(), now.getMonth(), now.getDate() - n).toDateString() === d.toDateString();
+  if (ago(0)) return '오늘';
+  if (ago(1)) return '어제';
+  return d.toLocaleDateString('ko-KR', { ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }), month: 'long', day: 'numeric', weekday: 'long' });
+}
+// calls in the order given, under a row for each day
+export function days(calls, now = new Date()) {
+  const list = [];
+  for (const c of calls) {
+    const day = dayOf(c.at, now);
+    if (list.at(-1)?.[0] === day) list.at(-1)[1].push(c); else list.push([day, [c]]);
+  }
+  return list;
 }
 
-const RESULT = { missed: ['응답 없음', '부재중'], declined: ['거절됨', '거절'], accepted: ['건 전화', '받은 전화'] };
-export const resultText = c => RESULT[c.result]?.[c.mine ? 0 : 1] ?? '';
+// As a phone's own list has it: a call made is one icon whatever became of it.
+const MADE = { missed: '발신, 응답 없음', declined: '발신, 상대가 거절' };
+const GOT = { missed: ['missed', '부재중'], declined: ['declined', '거부'] };
+export function callKind({ result, mine }) {
+  const [icon, label] = mine ? ['out', MADE[result] ?? '발신'] : GOT[result] ?? ['in', '수신'];
+  return { icon, label };
+}
 
 export const WHY = {
   busy: '지금 통화 중이에요', off: '상대가 아직 전화 받기를 켜지 않았어요', slow: '방금 여러 번 걸었어요. 1분 뒤에 다시 걸어 주세요',
@@ -66,7 +85,8 @@ export function slidable(button, act, far = 80) {
     if (!from) return;
     moved = Math.max(moved, dist(e));
     if (moved < 16) return; // a finger is never quite still
-    button.style.translate = `${e.clientX - from[0]}px ${e.clientY - from[1]}px`;
+    const z = Number(button.ownerDocument?.documentElement.style.getPropertyValue('--z')) || 1; // the page may be enlarged (zoom.js)
+    button.style.translate = `${(e.clientX - from[0]) / z}px ${(e.clientY - from[1]) / z}px`;
     button.classList.toggle('moving', true);
     button.classList.toggle('far', dist(e) >= far);
   });
@@ -77,3 +97,21 @@ export function slidable(button, act, far = 80) {
 
 // calls come latest first; on the page they read downwards, the latest next to the call button
 export const history = (calls, latest = calls.length) => calls.slice(0, latest).reverse();
+
+// for the dot on the settings button
+export const anyOff = rows => rows.some(r => r.state === 'off');
+
+// The settings page: what this phone allows us, and what is lost without it. seen: camera, microphone, overlay, location as the
+// app (true, false) or the browser ('granted', 'prompt', 'denied') tells; what neither tells is left out.
+const STATE = { on: '켜짐', off: '꺼짐', ask: '쓸 때 물어봄' };
+export function settingRows({ app, alarm, full, seen }) {
+  const of = v => ({ true: 'on', granted: 'on', false: 'off', denied: 'off', prompt: 'ask' })[v];
+  return [
+    ['alarm', '전화 알림', alarm, '꺼져 있으면 전화가 와도 이 기기가 울리지 않아요'],
+    ['full', '잠금 화면에 전화 표시', app ? full : undefined, '화면이 꺼져 있어도 받기와 거절 버튼이 크게 나와요'],
+    ['camera', '카메라', seen.camera, '꺼져 있으면 상대가 내 얼굴을 못 봐요'],
+    ['microphone', '마이크', seen.microphone, '꺼져 있으면 상대가 내 목소리를 못 들어요'],
+    ['overlay', '화면 공유 중 상대 표시 보기', app ? seen.overlay : undefined, '꺼져 있으면 상대가 그린 표시가 나에게도, 상대에게도 안 보여요'],
+    ['location', '위치', seen.location, '코브라우징 중인 사이트가 내 위치를 물을 때만 써요'],
+  ].map(([id, name, value, note]) => ({ id, name, note, state: of(value), label: STATE[of(value)] })).filter(r => r.state);
+}

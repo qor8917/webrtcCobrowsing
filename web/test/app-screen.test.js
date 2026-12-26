@@ -50,3 +50,18 @@ test('what the other side draws is for the app to show, over whatever the person
   s.onMessage(mark);
   assert.deepEqual(app.at(-1), mark);
 });
+
+test('marks: the app is asked with every offer whether the phone shows them, and the server told', () => {
+  const sent = [], app = [], win = {}, shown = [];
+  const s = createAppScreen({ send: m => sent.push(m), bridge: { postMessage: t => app.push(JSON.parse(t).type) }, win, changed() {}, asks: true, onShown: f => shown.push(f) });
+  s.start();
+  win.cobrowseApp({ type: 'offer', sdp: 'x' });
+  assert.ok(app.includes('settings-look'));
+  win.cobrowseApp({ type: 'settings', overlay: false });
+  assert.deepEqual(sent.at(-1), { type: 'screen-marks', on: false });
+  win.cobrowseApp({ type: 'on' });
+  app.length = 0; shown[0](); assert.deepEqual(app, ['settings-look'], 'back from the settings');
+  win.cobrowseApp({ type: 'off' });
+  app.length = 0; shown[0](); assert.deepEqual(app, []);
+  sent.length = 0; win.cobrowseApp({ type: 'settings', overlay: false }); assert.deepEqual(sent, []);
+});

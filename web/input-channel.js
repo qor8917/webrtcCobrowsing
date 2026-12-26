@@ -1,6 +1,7 @@
 // What people do on the shared screen (touch, mouse, wheel, keys, text) goes over a data channel straight to Janus on
 // the server's PC, not over the signaling websocket. A connection of its own: on the camera's, the other side would
 // receive what is typed, and someone without a camera could not touch anything.
+import { RTC } from './lib.js';
 const RETRY_MS = 1000;
 
 export function createInputChannel({ send, Pc = globalThis.RTCPeerConnection }) {
@@ -10,7 +11,7 @@ export function createInputChannel({ send, Pc = globalThis.RTCPeerConnection }) 
 
   async function open() {
     close();
-    const me = pc = new Pc();
+    const me = pc = new Pc(RTC);
     n = 0;
     const offer = ++offers;
     ch = me.createDataChannel('input'); // in order, nothing lost: a missing "finger up" would leave Chrome pressing

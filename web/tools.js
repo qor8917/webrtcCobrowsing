@@ -1,12 +1,12 @@
 // The buttons and settings of a call beyond microphone, camera and leaving: the same for both sides.
 import { setIcon } from './ui.js';
 import { createAppScreen, WHY_NOT } from './app-screen.js';
-import { inApp } from './phone.js';
+import { appVersion, inApp } from './phone.js';
 import { createMarks, initDrawing } from './marks.js';
 
 // link: to invite the other side with; none when they were called. call(): the running call, once there is one.
 export function initTools({ $, small, send, draw, cb, call, link }) {
-  let joined = false, sharing = false, starting = false, screen = false; // one of the two at a time: both want the whole screen
+  let joined = false, sharing = false, starting = false, screen = false, asking = false; // one of the two at a time: both want the whole screen
 
   const showPanel = on => {
     $('panel').classList.toggle('hidden', !on);
@@ -27,12 +27,12 @@ export function initTools({ $, small, send, draw, cb, call, link }) {
 
   const theirs = () => document.body.classList.contains('peer-screen');
   function update() {
-    $('share').disabled = !joined || starting || screen || theirs();
+    $('share').disabled = !joined || starting || screen || asking || theirs();
     $('share').classList.toggle('off', sharing);
     setIcon($('share'), 'browse', sharing ? '코브라우징 종료' : starting ? '시작 중…' : '코브라우징');
-    $('screen').disabled = !joined || !call() || starting || sharing || (theirs() && !screen);
+    $('screen').disabled = !joined || !call() || starting || sharing || (theirs() && !screen) || (asking && !app); // the app's question can be taken back here
     $('screen').classList.toggle('off', screen);
-    setIcon($('screen'), 'screen', screen ? '화면 공유 종료' : '화면 공유');
+    setIcon($('screen'), 'screen', screen ? '화면 공유 종료' : asking ? (app ? '화면 공유 취소' : '허용을 기다리는 중…') : '화면 공유');
   }
   $('share').onclick = () => {
     if (sharing) send({ type: 'share-stop' });
@@ -59,15 +59,25 @@ export function initTools({ $, small, send, draw, cb, call, link }) {
     if (!on) { onScreen.set(false); marks.clear(); }
   };
 
-  const screenChanged = (on, why) => { screen = on; if (!app) setScreen('my-screen', on); update(); cb.showToast(on ? '상대에게 내 화면이 보여요' : WHY_NOT[why] ?? '화면 공유를 끝냈어요'); };
-  const app = window.CobrowseApp ? createAppScreen({ send, changed: screenChanged }) : null;
+  // the phone or the browser is asking which screen, if any: the other side knows what we are waiting for
+  const setAsking = (on, refused) => {
+    if (asking === on) return;
+    asking = on;
+    if (on || refused) send({ type: 'screen-asking', on });
+    update();
+  };
+  const fits = () => !sharing && !starting && !theirs();
+  const screenChanged = (on, why) => { screen = on; setAsking(false, !on); if (!app) setScreen('my-screen', on); update(); cb.showToast(on ? '상대에게 내 화면이 보여요' : WHY_NOT[why] ?? '화면 공유를 끝냈어요'); };
+  const app = window.CobrowseApp ? createAppScreen({ send, changed: screenChanged, fits, asks: appVersion(navigator.userAgent) >= 3,
+    onShown: look => document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); }) }) : null;
   $('screen').onclick = async () => {
-    if (app) return screen ? app.stop() : app.start();
+    if (app) { if (screen || asking) return app.stop(); setAsking(true); return app.start(); }
     if (screen) return call().stopScreen();
     if (inApp(navigator.userAgent)) return cb.showToast('앱을 새 버전으로 다시 설치하면 화면을 공유할 수 있어요');
     if (!navigator.mediaDevices.getDisplayMedia) return cb.showToast('폰 브라우저는 자기 화면을 공유할 수 없어요. PC나 앱으로 들어오면 쓸 수 있어요');
-    try { await call().startScreen(screenChanged); }
-    catch (e) { console.warn('screen', e.message); cb.showToast('화면을 공유하지 못했어요. 다른 창을 골라 다시 해 주세요'); }
+    setAsking(true);
+    try { const how = await call().startScreen(screenChanged, fits); if (how !== 'on') { setAsking(false, true); cb.showToast(WHY_NOT[how]); } }
+    catch (e) { setAsking(false, true); console.warn('screen', e.message); cb.showToast('화면을 공유하지 못했어요. 다른 창을 골라 다시 해 주세요'); }
   };
 
   const onChange = on => {
@@ -76,7 +86,7 @@ export function initTools({ $, small, send, draw, cb, call, link }) {
   };
   const onBrowser = initDrawing({ layer: cb.layer, draw: cb.draw, send: draw, onChange });
   // a phone's screen comes back with the mark on it, drawn there by the app: not a second time here
-  let drawnThere = false;
+  let drawnThere = false, unseen = false; // unseen: that phone shows no marks, to nobody
   const onScreen = initDrawing({ layer, draw: m => { if (!drawnThere) marks.draw(m); }, send: draw, onChange });
   setIcon($('draw'), 'draw', '화면에 그려서 설명');
   $('draw').onclick = () => (sharing ? onBrowser : onScreen).toggle();
@@ -89,10 +99,12 @@ export function initTools({ $, small, send, draw, cb, call, link }) {
     onSharing(on) { sharing = on; starting = false; if (!on) onBrowser.set(false); update(); },
     onMessage(m) {
       if (m.type === 'joined') joined = true;
-      if (m.type === 'peer-screen') { drawnThere = Boolean(m.app); setScreen('peer-screen', m.on); }
-      if (m.type === 'peer-left') setScreen('peer-screen', false);
+      if (m.type === 'peer-screen-asking') cb.showToast(m.on ? '상대가 화면 공유를 준비하고 있어요' : '상대가 화면 공유를 취소했어요');
+      if (m.type === 'peer-screen') { drawnThere = Boolean(m.app); unseen = m.marks === false; setScreen('peer-screen', m.on); if (unseen) onScreen.set(false); }
+      if (m.type === 'peer-left') { unseen = false; setScreen('peer-screen', false); }
       if (m.type === 'mark' && !sharing && !app?.on) marks.draw({ ...m, id: `their ${m.id}` });
       app?.onMessage(m);
+      $('draw').hidden = unseen;
       update();
     },
   };

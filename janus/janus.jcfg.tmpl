@@ -12,7 +12,9 @@ media: {
 	rtp_port_range = "20000-20100"
 }
 nat: {
-	nat_1_1_mapping = "${HOST_IP}"
+	# phones outside the LAN and the tailnet: finds this PC's address on the internet, with no open port in the router
+	stun_server = "stun.l.google.com" # not every one answers Janus: Cloudflare's does not
+	stun_port = 19302
 	# not the browsers' network (docker-compose.yml): clients come in by the published ports, which lead to the other one
 	ice_ignore_list = "vmnet,172.30.77."
 }

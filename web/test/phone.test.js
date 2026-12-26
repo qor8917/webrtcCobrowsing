@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chromeLink, resultText, when } from '../phone.js';
+import { callKind, chromeLink, days, timeOf } from '../phone.js';
 
 test('in-app browsers are sent to Chrome, with the whole link; Chrome itself stays', () => {
   const page = 'https://pc.ts.net:8443/phone.html?code=ab';
@@ -10,10 +10,22 @@ test('in-app browsers are sent to Chrome, with the whole link; Chrome itself sta
   assert.equal(chromeLink('Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/159.0.0.0 Mobile Safari/537.36', page), null);
 });
 
-test('a call in the list says what it was, from this side', () => {
-  assert.equal(resultText({ result: 'missed', mine: false }), '부재중');
-  assert.equal(resultText({ result: 'missed', mine: true }), '응답 없음');
-  assert.match(when(new Date(2026, 11, 24, 9, 5), new Date(2026, 11, 26)), /^12월 24일 .*9:05$/);
+test('a call in the list: which icon, and what it says to who cannot see it', () => {
+  const of = (result, mine) => { const { icon, label } = callKind({ result, mine }); return [icon, label]; };
+  assert.deepEqual(of('accepted', false), ['in', '수신']);
+  assert.deepEqual(of('missed', false), ['missed', '부재중']);
+  assert.deepEqual(of('declined', false), ['declined', '거부']);
+  assert.deepEqual(of('accepted', true), ['out', '발신']);
+  assert.deepEqual(of('missed', true), ['out', '발신, 응답 없음']);
+  assert.deepEqual(of('declined', true), ['out', '발신, 상대가 거절']);
+});
+
+test('the date has a row of its own, a call only its time', () => {
+  const now = new Date(2026, 11, 27, 16, 0), at = (...d) => ({ at: new Date(...d).getTime() });
+  const calls = [at(2025, 11, 31, 9, 5), at(2026, 11, 24, 23, 59), at(2026, 11, 26, 0, 1), at(2026, 11, 26, 13, 0), at(2026, 11, 27, 9, 5)];
+  assert.deepEqual(days(calls, now).map(([day, l]) => [day, l.length]), [['2025년 12월 31일 수요일', 1], ['12월 24일 목요일', 1], ['어제', 2], ['오늘', 1]]);
+  assert.match(timeOf(new Date(2026, 11, 24, 9, 5)), /^\S+ 9:05$/);
+  assert.deepEqual(days([]), []);
 });
 
 test('names are grouped by their first consonant, as in a phone\'s contacts; others by letter, the rest last', async () => {
@@ -50,4 +62,28 @@ test('our own app: knows itself, and is not sent to Chrome', async () => {
   assert.equal(inApp(app), true);
   assert.equal(chromeLink(app, 'https://a.b/phone.html'), null);
   assert.equal(inApp(app.replace(' CobrowseApp/1', '')), false);
+});
+
+// ---- the settings page: what this phone allows
+const { settingRows } = await import('../phone.js');
+const states = rows => Object.fromEntries(rows.map(r => [r.id, r.state]));
+test('settings in our app: each of the phone\'s permissions, with what is lost without it', () => {
+  const rows = settingRows({ app: true, alarm: true, full: false, seen: { camera: true, microphone: true, overlay: false, location: false } });
+  assert.deepEqual(states(rows), { alarm: 'on', full: 'off', camera: 'on', microphone: 'on', overlay: 'off', location: 'off' });
+  assert.match(rows.find(r => r.id === 'overlay').note, /상대에게도/);
+  assert.ok(rows.every(r => r.name && r.note && r.label));
+});
+test('the dot on the settings button: something is turned off; what will still be asked is not', async () => {
+  const { anyOff } = await import('../phone.js');
+  const with_ = (alarm, seen) => anyOff(settingRows({ app: false, alarm, seen }));
+  assert.equal(with_(true, { camera: 'granted', microphone: 'prompt' }), false);
+  assert.equal(with_(true, { camera: 'denied' }), true);
+  assert.equal(with_(false, {}), true);
+});
+test('settings in a browser: nothing that only the app has; what will be asked when needed is not called off', () => {
+  const rows = settingRows({ app: false, alarm: false, seen: { camera: 'granted', microphone: 'prompt', location: 'denied' } });
+  assert.deepEqual(states(rows), { alarm: 'off', camera: 'on', microphone: 'ask', location: 'off' });
+});
+test('settings: what cannot be known is left out (an older app, a browser that does not tell)', () => {
+  assert.deepEqual(states(settingRows({ app: true, alarm: true, full: true, seen: {} })), { alarm: 'on', full: 'on' });
 });

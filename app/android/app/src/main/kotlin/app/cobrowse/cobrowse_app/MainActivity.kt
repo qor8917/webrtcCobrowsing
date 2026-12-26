@@ -3,6 +3,7 @@ package app.cobrowse.cobrowse_app
 import android.app.NotificationManager
 import android.content.Intent
 import android.hardware.display.DisplayManager
+import android.media.projection.MediaProjection
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -24,6 +25,8 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var watch: Runnable? = null
     private val marks by lazy { MarkOverlay(applicationContext) }
+
+    private val asker by lazy { Asker(this) }
 
     // ---- being called while the app was closed
     private var ring: MethodChannel? = null
@@ -56,10 +59,16 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         Ringer.pageInFront = true
         Ringer(this).stop() // the page rings now
+        asker.onResume()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (!asker.onResult(requestCode)) super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 
     override fun onPause() {
         Ringer.pageInFront = false
+        asker.onPause()
         CookieManager.getInstance().flush() // who this is: written down only now and then, and the app may be swiped away next
         super.onPause()
     }
@@ -112,6 +121,9 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         ring = ringChannel(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cobrowse/permissions").setMethodCallHandler { call, result ->
+            if (call.method == "ask") asker.ask(call.arguments<List<String>>()!!, result::success) else result.notImplemented()
+        }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cobrowse/share").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -140,13 +152,18 @@ class MainActivity : FlutterActivity() {
     private fun ended() { channel?.invokeMethod("ended", null) }
 
     /**
-     * Once a second. flutter_webrtc says nothing when the person ends the share from Android's own status bar chip: then the
-     * captured display is gone. And a screen on which nothing moves gives no frames: whoever starts watching, or lost
+     * flutter_webrtc says nothing when the person ends the share from Android's own status bar chip, or locks the phone: so
+     * Android tells us as well. Once a second, besides: is the captured display still there. And a screen on which nothing moves gives no frames: whoever starts watching, or lost
      * something on the way, would wait for the next movement. So the last frame goes out again.
      */
     private fun startWatch(trackId: String) {
         stopWatch()
         val displays = getSystemService(DisplayManager::class.java)
+        runCatching {
+            val projection = capturer(trackId).field("mediaProjection") as MediaProjection
+            onStop = object : MediaProjection.Callback() { override fun onStop() { if (onStop === this) ended() } }
+                .also { projection.registerCallback(it, main) }
+        }.onFailure { Log.w("share", "no word of its end", it) }
         val again = runCatching { lastFrameAgain(trackId) }.onFailure { Log.w("share", "no frame source", it) }.getOrNull()
         var seen = false
         var missing = 0
@@ -162,24 +179,31 @@ class MainActivity : FlutterActivity() {
         }.also { main.postDelayed(it, 1000) }
     }
 
+    private var onStop: MediaProjection.Callback? = null
+
     private fun stopWatch() {
+        onStop = null // ended by us
         watch?.let(main::removeCallbacks)
         watch = null
     }
 
     // flutter_webrtc keeps these to itself; its own keep rules leave the names as they are in a release build
-    private fun lastFrameAgain(trackId: String): () -> Unit {
-        fun Any.field(name: String): Any? {
-            var type: Class<*>? = javaClass
-            while (type != null) {
-                type.declaredFields.firstOrNull { it.name == name }?.let { it.isAccessible = true; return it.get(this) }
-                type = type.superclass
-            }
-            error("$name in ${javaClass.name}")
+    private fun Any.field(name: String): Any? {
+        var type: Class<*>? = javaClass
+        while (type != null) {
+            type.declaredFields.firstOrNull { it.name == name }?.let { it.isAccessible = true; return it.get(this) }
+            type = type.superclass
         }
+        error("$name in ${javaClass.name}")
+    }
+
+    private fun capturer(trackId: String): Any {
         val media = FlutterWebRTCPlugin.sharedSingleton.field("methodCallHandler")!!.field("getUserMediaImpl")!!
-        val info = (media.field("mVideoCapturers") as Map<*, *>)[trackId]!!
-        val source = info.field("capturer")!!.field("surfaceTextureHelper")!!
+        return (media.field("mVideoCapturers") as Map<*, *>)[trackId]!!.field("capturer")!!
+    }
+
+    private fun lastFrameAgain(trackId: String): () -> Unit {
+        val source = capturer(trackId).field("surfaceTextureHelper")!!
         val force = source.javaClass.getMethod("forceFrame")
         return { force.invoke(source) }
     }

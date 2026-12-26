@@ -163,3 +163,10 @@ test('screen: either side says that their picture is now their screen; the app s
   assert.equal(parseClientMessage('{"type":"screen-publish","jsep":{"type":"answer","sdp":"x"}}', 'agent'), null);
   assert.equal(parseClientMessage('{"type":"screen","on":true}', null), null);
 });
+
+test('what a side may use, and a screen being asked for', () => {
+  const m = { type: 'my-media', asking: false, audio: true, video: false };
+  for (const role of ['agent', 'customer']) { assert.ok(validateClient(m, role)); assert.ok(validateClient({ type: 'screen-asking', on: true }, role)); }
+  assert.equal(validateClient({ ...m, video: 'yes' }, 'agent'), false);
+  assert.equal(validateClient({ type: 'screen-asking' }, 'agent'), false);
+});

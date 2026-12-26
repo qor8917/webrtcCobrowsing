@@ -25,7 +25,7 @@ beforeEach(async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phone-')); pushed = []; apps = []; inRoom = new Set(); openRooms = ongoing = false; hung = []; isOver = false; clock = 1e12;
   phone = make();
-  lee = phone.who('agent', cookieOf((await phone.register('이상담', '1234')).cookie));
+  lee = phone.who('agent', cookieOf((await phone.register('이상담', '123456')).cookie));
   kim = (await enrol(lee, '김고객')).who;
   phone.act('agent', lee, 'device', { sub: sub('lee') });
   phone.act('customer', kim, 'device', { sub: sub('kim') });
@@ -33,10 +33,10 @@ beforeEach(async () => {
 afterEach(() => { mock.timers.reset(); fs.rmSync(dir, { recursive: true }); });
 
 test('an agent signs up once with a name and a password of their own, and logs in with them', async () => {
-  assert.equal((await phone.register('이상담', '9999')).status, 409);
-  assert.equal((await phone.register(' ', '9999')).status, 400);
+  assert.equal((await phone.register('이상담', '999999')).status, 409);
+  assert.equal((await phone.register(' ', '999999')).status, 400);
   assert.equal((await phone.register('박상담', '123')).status, 400);
-  assert.ok(await phone.login('이상담', '1234'));
+  assert.ok(await phone.login('이상담', '123456'));
   assert.equal(await phone.login('이상담', '4321'), null);
   assert.equal(await phone.login('없는이', '1234'), null);
   assert.ok(!fs.readFileSync(path.join(dir, 'phone.json'), 'utf8').includes('1234"'));
@@ -56,16 +56,16 @@ test('an invite works once and for a week; a customer with two agents stays one 
   const late = phone.act('agent', lee, 'invite', { name: '늦은이' }).body.code;
   clock += 8 * 864e5;
   assert.equal(phone.act('customer', null, 'join', { code: late }).status, 404);
-  await phone.register('최상담', '5678');
-  const choi = phone.who('agent', cookieOf(await phone.login('최상담', '5678')));
+  await phone.register('최상담', '567890');
+  const choi = phone.who('agent', cookieOf(await phone.login('최상담', '567890')));
   assert.equal((await enrol(choi, '김씨', kim)).who.id, kim.id);
   assert.deepEqual(phone.me('customer', kim).people.map(p => p.name), ['이상담', '최상담']);
   assert.deepEqual(phone.me('agent', choi).people.map(p => p.name), ['김씨']);
 });
 
 test('the customer calls: only their agent rings, again and again, and after the answer both get the same room', async () => {
-  await phone.register('최상담', '5678');
-  const choi = phone.who('agent', cookieOf(await phone.login('최상담', '5678')));
+  await phone.register('최상담', '567890');
+  const choi = phone.who('agent', cookieOf(await phone.login('최상담', '567890')));
   phone.act('agent', choi, 'device', { sub: sub('choi') });
   phone.act('agent', lee, 'device', { sub: sub('lee2') });
   const { call } = phone.act('customer', kim, 'call', { to: lee.id }).body;
@@ -124,8 +124,8 @@ test('someone in a call is busy, and free again after leaving; both calling each
 test('no device to ring, a stranger, or call after call: refused', async () => {
   const park = (await enrol(lee, '박고객')).who;
   assert.equal(phone.act('agent', lee, 'call', { to: park.id }).body.error, 'off');
-  await phone.register('최상담', '5678');
-  const choi = phone.who('agent', cookieOf(await phone.login('최상담', '5678')));
+  await phone.register('최상담', '567890');
+  const choi = phone.who('agent', cookieOf(await phone.login('최상담', '567890')));
   assert.equal(phone.act('agent', choi, 'call', { to: kim.id }).status, 404);
   for (let i = 0; i < 3; i++) phone.act('agent', lee, 'cancel', phone.act('agent', lee, 'call', { to: kim.id }).body);
   assert.equal(phone.act('agent', lee, 'call', { to: kim.id }).body.error, 'slow');
@@ -263,4 +263,16 @@ test('a phone that lost its cookie (the app was closed right after signing up) i
     assert.ok(no.status >= 400 && !no.cookie, JSON.stringify(wrong));
   }
   assert.equal(phone.act('agent', null, 'recover', { app: app('p') }).status, 404, 'as who they are only');
+});
+
+test('a password of an agent\'s own has six characters at least', async () => {
+  assert.equal((await phone.register('짧은이', '12345')).status, 400);
+  assert.equal((await phone.register('긴이', '123456')).status, 200);
+});
+
+test('the history goes back a hundred calls, latest first', () => {
+  for (let i = 0; i < 101; i++) { clock += 61_000; phone.act('agent', lee, 'cancel', phone.act('agent', lee, 'call', { to: kim.id }).body); }
+  const { calls } = phone.me('customer', kim);
+  assert.equal(calls.length, 100);
+  assert.ok(calls[0].at > calls[99].at);
 });

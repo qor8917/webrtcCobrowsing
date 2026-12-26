@@ -31,6 +31,7 @@ const RULES = {
   'input-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string' && (m.n === undefined || isInt(m.n, 0, 1e9))],
   leave: [ANY, () => true], // the call's own button: no reconnect grace
   screen: [ANY, m => typeof m.on === 'boolean'], // their own screen goes out in place of their camera
+  'screen-marks': [ANY, m => typeof m.on === 'boolean'], // whether what the other side draws can be seen on that phone
   // our app sends the phone's screen on a connection of its own (web/app-screen.js)
   'screen-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string' && (m.n === undefined || isInt(m.n, 0, 1e9))],
   'share-start': [ANY, () => true],
@@ -57,6 +58,9 @@ const RULES = {
   // only the customer's device answers a site's location request, with its own position
   // how their line does (web/net.js), or that they stopped measuring
   net: [ANY, m => m.off === true || (isNum(m.loss, 0, 100) && (m.delay === undefined || isNum(m.delay, 0, 60000)))],
+  // what they let the page use, or are still being asked for; and that they are choosing a screen to show
+  'my-media': [ANY, m => ['asking', 'audio', 'video'].every(k => typeof m[k] === 'boolean')],
+  'screen-asking': [ANY, m => typeof m.on === 'boolean'],
   // for the log: why a picture stands still (web/media.js)
   media: [ANY, m => ['live', 'muted', 'ended', 'off'].includes(m.camera) && ['hidden', 'sending', 'receiving', 'playing', 'self'].every(k => typeof m[k] === 'boolean')],
   'geo-reply': [['customer'], m => isStr(m.id, 16) && typeof m.ok === 'boolean'

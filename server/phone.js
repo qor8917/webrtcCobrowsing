@@ -36,7 +36,7 @@ export function createPhone({ file, secret, push, pushApp = null, occupied, isOp
 
   async function register(name, password) {
     name = nameOf(name);
-    if (!name || typeof password !== 'string' || password.length < 4 || password.length > 200) return no(400, 'bad');
+    if (!name || typeof password !== 'string' || password.length < 6 || password.length > 200) return no(400, 'bad');
     const salt = randomBytes(16).toString('hex'), pass = (await hash(password, salt, 32)).toString('hex');
     if (data.agents.some(a => a.name === name)) return no(409, 'taken');
     const agent = { id: randomUUID(), name, salt, pass };
@@ -93,7 +93,7 @@ export function createPhone({ file, secret, push, pushApp = null, occupied, isOp
   function me(role, person) {
     // looking at the list: no longer on the way into a room
     for (const c of live.values()) if (c.state === 'accepted') for (const s of [c.from, c.to]) if (is(s, role, person)) s.back = true;
-    const calls = data.calls.filter(c => is(c.from, role, person) || is(c.to, role, person)).slice(0, 10).map(c => {
+    const calls = data.calls.filter(c => is(c.from, role, person) || is(c.to, role, person)).slice(0, 100).map(c => {
       const mine = is(c.from, role, person), link = linkOf(role, person, (mine ? c.to : c.from).id);
       return { name: link ? nameFor(role, link) : '(지운 사람)', mine, at: c.at, result: c.result };
     });

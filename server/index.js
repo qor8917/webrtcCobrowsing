@@ -8,6 +8,7 @@ import { createDocker } from './docker.js';
 import { attachClientSockets, attachAgentSockets } from './sockets.js';
 import { createRooms } from './rooms.js';
 import { createAuth } from './auth.js';
+import { createGuard, originFor, gatewayIn } from './guard.js';
 import { createPool } from './pool.js';
 import { createCerts } from './tls.js';
 import { createAppPush } from './fcm.js';
@@ -26,7 +27,7 @@ if (process.env.AGENT_PASSWORD.length < 12) console.warn('AGENT_PASSWORD is shor
 
 async function connectJanus() {
   for (let i = 0; ; i++) {
-    try { const j = new Janus(JANUS_URL, { apiSecret: process.env.JANUS_SECRET }); await j.connect(); return j; }
+    try { const j = new Janus(JANUS_URL, { apiSecret: process.env.JANUS_SECRET, addresses: [process.env.HOST_IP, process.env.TAILSCALE_IP].filter(Boolean) }); await j.connect(); return j; }
     catch (e) { if (i >= 29) throw e; await new Promise(r => setTimeout(r, 1000)); }
   }
 }
@@ -47,13 +48,16 @@ const vapid = JSON.parse(fs.readFileSync(vapidFile));
 const account = fs.readdirSync(DATA_DIR).filter(f => f.endsWith('.json')).map(f => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, f))); } catch { return null; } }).find(a => a?.type === 'service_account');
 console.log('firebase', account ? 'on' : 'off');
 const phone = createPhone({ file: path.join(DATA_DIR, 'phone.json'), secret: process.env.SESSION_SECRET, push: createPush(vapid), pushApp: account && createAppPush(account), occupied: rooms.occupied, isOpen: rooms.isOpen, isOngoing: rooms.isOngoing, isOver: rooms.isOver, hangUp: rooms.hangUp });
-const auth = createAuth({ password: process.env.AGENT_PASSWORD, secret: process.env.SESSION_SECRET, known: h => Boolean(phone.who('agent', h)), personal: phone.login });
+const front = { gateway: gatewayIn(fs.readFileSync('/proc/net/route', 'utf8')), publicUrl: process.env.PUBLIC_URL && new URL(process.env.PUBLIC_URL).origin };
+const auth = createAuth({ password: process.env.AGENT_PASSWORD, secret: process.env.SESSION_SECRET, known: h => Boolean(phone.who('agent', h)), personal: phone.login,
+  guard: createGuard({ file: path.join(DATA_DIR, 'logins.json') }), front });
 const certs = createCerts(CERT_DIR);
-const phoneApi = createPhoneApi({ phone, isAgent: auth.isAgent, publicKey: vapid.publicKey, origin: () => (certs.name() ? `https://${certs.name()}:${HTTPS_PORT}` : null) });
+const originOf = req => originFor(req, front, certs.name() ? `https://${certs.name()}:${HTTPS_PORT}` : null);
+const phoneApi = createPhoneApi({ phone, isAgent: auth.isAgent, publicKey: vapid.publicKey, origin: originOf });
 
 const httpsServer = https.createServer(certs.options, (statik => async (req, res) => {
   // page loads only (not every asset): enough to see whether a phone reaches the server
-  if (/\.html|\/$/.test(req.url.split('?')[0])) console.log('page', req.url.replace(/code=\w+/, 'code=…'), req.headers['user-agent']?.slice(0, 300));
+  if (/\.html|\/$/.test(req.url.split('?')[0])) console.log('page', req.url.replace(/code=\w+/, 'code=…'), originOf(req) === front.publicUrl ? 'public' : 'tailnet/LAN', req.headers['user-agent']?.slice(0, 300));
   try { if (!await phoneApi(req, res) && !await auth.gate(req, res)) statik(req, res); }
   catch (e) { console.error('request', e.message); res.destroy(); } // e.g. gone in the middle of a login
 })(serveStatic(WEB_DIR)));

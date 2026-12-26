@@ -10,6 +10,8 @@ import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import 'address.dart';
+import 'permissions.dart';
+import 'phone_settings.dart';
 import 'ringing.dart';
 import 'screen_share.dart';
 
@@ -31,6 +33,22 @@ class _WebPageState extends State<WebPage> {
 
   late final _ringing = Ringing(_tell);
 
+  late final _settings = PhoneSettings<Permission>(
+    const {'camera': Permission.camera, 'microphone': Permission.microphone, 'overlay': Permission.systemAlertWindow, 'location': Permission.locationWhenInUse},
+    look: (kind) => kind.isGranted,
+    ask: (kind) async {
+      final since = Stopwatch()..start();
+      if (kind == Permission.systemAlertWindow) {
+        await questions.ask(kind.request);
+        return (refusedForGood: false, took: since.elapsed); // its question is a settings page already
+      }
+      final answer = (await askPhone([kind]))[kind]!;
+      return (refusedForGood: answer.refusedForGood, took: since.elapsed);
+    },
+    openSettings: openAppSettings,
+    tell: _tell,
+  );
+
   void _tell(Map<String, Object?> message) => _web?.runJavaScript('window.cobrowseApp?.(${jsonEncode(message)})');
 
   Future<bool> _explainMarks() async =>
@@ -39,7 +57,7 @@ class _WebPageState extends State<WebPage> {
             context: context,
             builder: (context) => AlertDialog(
               title: const Text('상대가 그린 표시도 볼까요?'),
-              content: const Text('다른 앱을 쓰는 동안에도 상대가 짚어 주는 곳이 화면에 보여요. 다음 화면의 목록에서 ‘상담 전화’를 찾아 켠 뒤 뒤로 돌아오세요.'),
+              content: const Text('다른 앱을 쓰는 동안에도 상대가 짚어 주는 곳이 화면에 보여요. 다음 화면의 목록에서 ‘상담 전화’를 찾아 켠 뒤 뒤로 돌아오세요. 켜지 않으면 상대는 화면에 표시할 수 없어요.'),
               actions: [
                 TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('나중에')),
                 FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('설정 열기')),
@@ -60,19 +78,30 @@ class _WebPageState extends State<WebPage> {
         : const PlatformWebViewControllerCreationParams();
     final web = WebViewController.fromPlatformCreationParams(params, onPermissionRequest: _allow);
     await web.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await web.setUserAgent('${await web.getUserAgent() ?? ''} CobrowseApp/1');
+    await web.setUserAgent('${await web.getUserAgent() ?? ''} CobrowseApp/4');
     if (Platform.isAndroid) {
       // the page offers sharing where it finds this (web/app-screen.js)
       await web.addJavaScriptChannel('CobrowseApp', onMessageReceived: (m) {
         final message = jsonDecode(m.message) as Map<String, Object?>;
-        message['type'] == 'ring-hello' ? _ringing.hello(message) : _share.onMessage(message);
+        switch (message['type']) {
+          case 'ring-hello':
+            _ringing.hello(message);
+          case 'open-settings':
+            openAppSettings();
+          case 'settings-look' || 'settings-change':
+            _settings.onMessage(message);
+          default:
+            _share.onMessage(message);
+        }
       });
     }
     final platform = web.platform;
     if (platform is AndroidWebViewController) {
+      // a customer's page has three sizes of its own (web/zoom.js), whatever the phone is set to
+      if (widget.start.queryParameters['as'] != 'agent') await platform.setTextZoom(100);
       await platform.setMediaPlaybackRequiresUserGesture(false); // the other side's voice, without a tap first
       await platform.setGeolocationPermissionsPromptCallbacks(
-        onShowPrompt: (_) async => GeolocationPermissionsResponse(allow: await Permission.locationWhenInUse.request().isGranted, retain: false),
+        onShowPrompt: (_) async => GeolocationPermissionsResponse(allow: (await askPhone([Permission.locationWhenInUse]))[Permission.locationWhenInUse]!.granted, retain: false),
       );
     }
     await web.setNavigationDelegate(
@@ -116,15 +145,31 @@ class _WebPageState extends State<WebPage> {
     const known = {WebViewPermissionResourceType.camera: Permission.camera, WebViewPermissionResourceType.microphone: Permission.microphone};
     final wanted = request.types.map((t) => known[t]).toList();
     if (wanted.contains(null)) return request.deny();
-    final got = await wanted.cast<Permission>().request();
-    return got.values.every((s) => s.isGranted) ? request.grant() : request.deny();
+    var allowed = false;
+    try {
+      allowed = await _media.allow(wanted.cast<Permission>());
+    } catch (e) {
+      debugPrint('camera and microphone: $e'); // the page must have an answer
+    }
+    return allowed ? request.grant() : request.deny();
   }
 
-  // the phone's back button goes back in the page; the call page itself asks before it is left
+  final _media = MediaAnswers<Permission>(
+    ask: (kinds) async => (await askPhone(kinds)).map((k, a) => MapEntry(k, a.granted)),
+    look: (kind) => kind.isGranted,
+  );
+
+  // the phone's back button: the page knows what is open in it. Pages seen before are not gone back to: a login, a call that is over
   Future<void> _back() async {
     final web = _web;
-    if (web != null && !_failed && await web.canGoBack()) return web.goBack();
-    await SystemNavigator.pop();
+    if (web == null || _failed) return SystemNavigator.pop();
+    Object answer = '';
+    try {
+      answer = await web.runJavaScriptReturningResult('window.cobrowseBack?.() ?? ""').timeout(const Duration(seconds: 1));
+    } catch (e) {
+      debugPrint('back: $e'); // a page that hangs must not keep anyone in
+    }
+    if (!staysOnBack(answer)) await SystemNavigator.pop();
   }
 
   @override
@@ -160,7 +205,7 @@ class _Trouble extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('서버에 연결할 수 없어요. Tailscale이 켜져 있는지 확인해 주세요.', textAlign: TextAlign.center),
+          const Text('서버에 연결할 수 없어요. 인터넷 연결을 확인하고 다시 연결해 주세요.', textAlign: TextAlign.center),
           const SizedBox(height: 16),
           FilledButton(onPressed: onRetry, child: const Text('다시 연결')),
           TextButton(onPressed: onReset, child: const Text('주소 다시 입력')),
