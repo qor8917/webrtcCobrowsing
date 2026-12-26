@@ -29,7 +29,7 @@ if (!isRoomId(room)) {
 }
 const $ = id => document.getElementById(id);
 let call = null;
-const withStream = initControls({ $, leave: () => endCall({ sock, channel, call }) });
+const withStream = initControls({ $, leave: () => endCall({ sock, channel, call, ...(new URLSearchParams(location.search).has('phone') && { home: 'phone.html?as=customer', homeText: '전화 목록으로' }) }) });
 const small = initSmall({ $ });
 // Chromium only (Safari has none): the client hints the shared browser should send as this device
 const uaData = uaMeta(await navigator.userAgentData?.getHighEntropyValues(UA_HINTS).catch(() => null));

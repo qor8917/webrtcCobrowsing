@@ -4,6 +4,7 @@
 <h1>상담사 로그인</h1>
 <form method="post" action="/login" class="login">
   <input type="hidden" name="next">
+  <input name="name" aria-label="이름" placeholder="이름 (처음이면 비워 두세요)" maxlength="30" autocomplete="username">
   <input type="password" name="password" aria-label="비밀번호" placeholder="비밀번호" autocomplete="current-password" required autofocus>
   <button>들어가기</button>
   <p id="error" role="alert"></p>
@@ -11,7 +12,9 @@
 <script>
 const q = new URLSearchParams(location.search);
 document.querySelector('[name=next]').value = q.get('next') ?? '/';
-if (q.has('pin')) document.querySelector('[name=password]').inputMode = 'numeric';
+// the shared password may be digits only; an agent's own need not be
+const name = document.querySelector('[name=name]'), keys = () => { document.querySelector('[name=password]').inputMode = q.has('pin') && !name.value ? 'numeric' : ''; };
+name.oninput = keys; keys();
 document.getElementById('error').textContent = {
   wrong: '비밀번호가 맞지 않아요', locked: '여러 번 틀려서 잠시 막혔어요. 1분 뒤에 다시 해 주세요',
 }[q.get('error')] ?? '';

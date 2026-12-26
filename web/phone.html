@@ -1,0 +1,145 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#111111">
+<title>상담 전화</title><link rel="icon" href="icon-192.png"><link rel="stylesheet" href="style.css">
+<body class="phone">
+<h1 id="title">상담 전화</h1>
+<p id="say" role="status">여는 중…</p>
+<a id="chrome" class="button" hidden>크롬으로 열기</a>
+<button id="join" hidden>등록하기</button>
+<form id="register" class="login" hidden>
+  <input name="name" aria-label="이름" placeholder="내 이름" maxlength="30" autocomplete="username" required>
+  <input name="password" type="password" aria-label="내 비밀번호" placeholder="내 비밀번호 (4자 이상)" minlength="4" autocomplete="new-password" required>
+  <button>상담사로 등록</button>
+</form>
+<div id="setup"><button id="install" hidden>홈 화면에 추가</button><button id="on" hidden>전화 받기 켜기</button></div>
+<ul id="people"></ul>
+<form id="invite" hidden><input name="name" aria-label="고객 이름" placeholder="새 고객 이름" maxlength="30" required><button>등록 링크 만들기</button></form>
+<section id="recent" hidden><h2>최근 전화</h2><ul id="calls"></ul></section>
+<div id="ring" role="alertdialog" aria-labelledby="who" hidden><b id="who"></b><span id="what"></span><button id="accept">받기</button><button id="decline">거절</button></div>
+<script type="module">
+import { chromeLink, createRinger, resultText, when, WHY } from './phone.js';
+const $ = id => document.getElementById(id), q = new URLSearchParams(location.search), code = q.get('code');
+const as = q.get('as') === 'agent' ? 'agent' : 'customer', ringer = createRinger();
+const say = t => { $('say').textContent = t; };
+const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+document.head.append(el('link', { rel: 'manifest', href: `/phone-${as}.json` }));
+async function api(what, body) {
+  const r = await fetch(`/api/${what}${what.includes('?') ? '&' : '?'}as=${as}`, body && { method: 'POST', body: JSON.stringify(body) });
+  const m = await r.json();
+  if (r.status === 401) { location.href = '/login.html?next=' + encodeURIComponent('/phone.html?as=agent'); return new Promise(() => {}); }
+  if (!r.ok) throw Object.assign(new Error(WHY[m.error] ?? '잠시 뒤에 다시 해 주세요'), { why: m.error });
+  return m;
+}
+const tried = f => async e => { e?.preventDefault?.(); try { await f(e); } catch (x) { console.warn(x); say(x.why || !(x instanceof TypeError) ? x.message : '서버에 연결할 수 없어요. Tailscale이 켜져 있는지 확인해 주세요.'); } };
+
+let me, reg, sub, asked, call = null, mine = false;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); asked = e; $('install').hidden = false; });
+addEventListener('appinstalled', () => { $('install').hidden = true; });
+$('install').onclick = () => asked?.prompt();
+addEventListener('pointerdown', () => ringer.unlock(), { once: true });
+
+// ---- the list
+function show() {
+  $('people').replaceChildren(...me.people.map(p => {
+    const button = el('button', { textContent: as === 'agent' ? '전화' : '상담사에게 전화', onclick: tried(() => dial(p)) });
+    const gone = el('button', { className: 'quiet', textContent: '삭제', onclick: tried(async () => { if (confirm(`${p.name} 님을 지울까요? 서로 전화할 수 없게 돼요.`)) { await api('remove', { id: p.id }); await load(); } }) });
+    return el('li', {}, el('span', { textContent: p.name }, p.ready ? '' : el('small', { textContent: '전화 받기 꺼짐' })), gone, button);
+  }));
+  $('calls').replaceChildren(...me.calls.map(c => el('li', { className: c.result === 'missed' && !c.mine ? 'missed' : '' }, el('span', { textContent: c.name }), el('small', { textContent: `${resultText(c)} · ${when(c.at)}` }))));
+  $('recent').hidden = !me.calls.length;
+  $('invite').hidden = as !== 'agent';
+}
+async function load() {
+  me = await api('me');
+  if (me.nobody) return;
+  show();
+  if (me.ringing) incoming(me.ringing); else if (call && !mine) over();
+}
+$('invite').onsubmit = tried(async e => {
+  const form = e.target, name = form.elements.name.value, { code } = await api('invite', { name }), link = `${me.origin}/phone.html?code=${code}`;
+  form.reset();
+  try { await navigator.clipboard.writeText(link); say(`${name} 님의 등록 링크를 복사했어요. 한 번만 쓸 수 있고 7일 뒤 끝나요.`); }
+  catch { prompt(`${name} 님에게 이 링크를 보내 주세요`, link); }
+});
+
+// ---- being called
+const box = (who, what, answer) => { $('who').textContent = who; $('what').textContent = what; $('accept').hidden = !answer; $('decline').textContent = answer ? '거절' : '끊기'; $('ring').hidden = false; };
+function over(text) { call = null; mine = false; ringer.stop(); $('ring').hidden = true; if (text) say(text); }
+function incoming(m) {
+  if (mine) return;
+  if (call !== m.call) { call = m.call; box(`📞 ${m.name}`, '전화가 왔어요', true); }
+  if (!ringer.start()) reg?.showNotification(`📞 ${m.name} 전화`, { tag: 'call', renotify: true, icon: '/icon-192.png', vibrate: [900, 400, 900], data: { call, as } });
+}
+async function answer(id, accept) {
+  over();
+  for (const n of await reg?.getNotifications({ tag: 'call' }) ?? []) n.close();
+  const { url } = await api('answer', { call: id, accept, endpoint: sub?.endpoint });
+  if (url) { say('연결하는 중…'); location.href = url; } else await load();
+}
+$('accept').onclick = tried(() => answer(call, true));
+$('decline').onclick = tried(async () => {
+  if (!mine) return answer(call, false);
+  const id = call; over('전화를 끊었어요'); await api('cancel', { call: id }); await load();
+});
+
+// ---- calling
+async function dial(p) {
+  const r = await api('call', { to: p.id });
+  if (r.url) { location.href = r.url; return; }
+  call = r.call; mine = true; box(p.name, '전화를 거는 중…', false);
+  while (call === r.call) {
+    await new Promise(f => setTimeout(f, 1000));
+    if (call !== r.call) return;
+    const s = await api('status', { call: r.call }).catch(e => { if (e.why) throw e; return { state: 'ringing' }; }).catch(() => ({ state: 'missed' }));
+    if (call !== r.call) return;
+    if (s.url) { mine = false; location.href = s.url; return; }
+    if (s.state !== 'ringing') { over(s.state === 'declined' ? '상대가 거절했어요' : '상대가 받지 않았어요'); await load(); }
+  }
+}
+addEventListener('pagehide', () => { if (mine) navigator.sendBeacon(`/api/cancel?as=${as}`, JSON.stringify({ call })); });
+
+// ---- this device
+const HELLO = { agent: '고객을 고르면 전화를 걸어요', customer: '버튼을 누르면 상담사의 폰이 울려요' };
+async function device() {
+  if (!sub) return;
+  await api('device', { sub });
+  $('on').hidden = true;
+}
+$('on').onclick = tried(async () => {
+  if (await Notification.requestPermission() !== 'granted') return say('알림이 막혀 있어요. 크롬 주소창 왼쪽 버튼에서 이 사이트의 알림을 허용해 주세요.');
+  sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: me.key });
+  await device(); await load(); say('이제 이 기기로 전화를 받을 수 있어요');
+});
+async function ready() {
+  if (me.origin && me.origin !== location.origin) { location.replace(me.origin + location.pathname + location.search); return; }
+  if (me.nobody) {
+    $('register').hidden = as !== 'agent';
+    return say(as === 'agent' ? '처음이면 이름과 내 비밀번호를 정해 주세요. 다음부터 이걸로 로그인해요.' : '아직 등록하지 않았어요. 상담사가 보낸 등록 링크를 열어 주세요.');
+  }
+  if (!('serviceWorker' in navigator && 'PushManager' in window)) return say('이 브라우저로는 전화를 받을 수 없어요. 크롬으로 열어 주세요.');
+  navigator.serviceWorker.addEventListener('message', ({ data: m }) => { if (m.type === 'ring') incoming(m); else if (m.call === call && !mine) { over(m.reason === 'missed' ? `부재중 전화: ${m.name}` : '다른 기기에서 받았거나 거절했어요'); load().catch(() => {}); } });
+  await navigator.serviceWorker.register('/sw.js');
+  reg = await navigator.serviceWorker.ready;
+  sub = Notification.permission === 'granted' ? await reg.pushManager.getSubscription() : null;
+  await device();
+  $('on').hidden = Boolean(sub);
+  if (!call) say(sub ? HELLO[as] : '전화를 받으려면 [전화 받기 켜기]를 눌러 주세요');
+}
+$('register').onsubmit = tried(async e => { const f = e.target.elements; await api('register', { name: f.name.value, password: f.password.value }); location.reload(); });
+$('join').onclick = tried(async () => { await api('join', { code }); location.replace('/phone.html?as=customer'); });
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden && me && !me.nobody) load().catch(() => {}); });
+await tried(async () => {
+  const chrome = chromeLink(navigator.userAgent, location.href);
+  if (chrome) { Object.assign($('chrome'), { href: chrome, hidden: false }); return say('이 앱에서는 전화를 받을 수 없어요. 크롬으로 열어 주세요.'); }
+  if (code) { const { agent } = await api(`invite?code=${encodeURIComponent(code)}`); $('join').hidden = false; return say(`${agent} 상담사와 전화할 수 있게 등록할까요?`); }
+  const id = q.get('accept');
+  if (id) {
+    history.replaceState(null, '', `/phone.html?as=${as}`);
+    const s = await navigator.serviceWorker?.getRegistration(); reg = s; sub = await s?.pushManager.getSubscription();
+    try { return await answer(id, true); } catch (e) { say(e.message); me = await api('me'); await ready(); show(); return say(e.message); }
+  }
+  await load();
+  $('title').textContent = me.name ? `${me.name} 상담사` : '상담 전화';
+  await ready();
+})();
+</script>

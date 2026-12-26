@@ -1,0 +1,168 @@
+import { test, beforeEach, afterEach, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createPhone } from '../phone.js';
+
+let dir, phone, pushed, inRoom, lee, kim, clock;
+const sub = n => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/' + n, keys: { p256dh: 'p', auth: 'a' } });
+const make = () => createPhone({ file: path.join(dir, 'phone.json'), secret: 's', now: () => clock,
+  push: async (s, m) => { pushed.push([s.endpoint.split('/').at(-1), m.type, m.reason ?? m.name]); return s.endpoint.endsWith('dead') ? 'gone' : 'ok'; },
+  occupied: (room, role) => inRoom.has(role) });
+const pass = ms => { for (let t = 0; t < ms; t += 1000) { clock += 1000; mock.timers.tick(1000); } };
+const cookieOf = set => set.split(';')[0];
+const enrol = async (agent, name, as) => {
+  const { body: { code } } = phone.act('agent', agent, 'invite', { name });
+  const r = phone.act('customer', as ?? null, 'join', { code });
+  return { r, code, who: phone.who('customer', cookieOf(r.cookie)) };
+};
+
+beforeEach(async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phone-')); pushed = []; inRoom = new Set(); clock = 1e12;
+  phone = make();
+  lee = phone.who('agent', cookieOf((await phone.register('이상담', '1234')).cookie));
+  kim = (await enrol(lee, '김고객')).who;
+  phone.act('agent', lee, 'device', { sub: sub('lee') });
+  phone.act('customer', kim, 'device', { sub: sub('kim') });
+});
+afterEach(() => { mock.timers.reset(); fs.rmSync(dir, { recursive: true }); });
+
+test('an agent signs up once with a name and a password of their own, and logs in with them', async () => {
+  assert.equal((await phone.register('이상담', '9999')).status, 409);
+  assert.equal((await phone.register(' ', '9999')).status, 400);
+  assert.equal((await phone.register('박상담', '123')).status, 400);
+  assert.ok(await phone.login('이상담', '1234'));
+  assert.equal(await phone.login('이상담', '4321'), null);
+  assert.equal(await phone.login('없는이', '1234'), null);
+  assert.ok(!fs.readFileSync(path.join(dir, 'phone.json'), 'utf8').includes('1234"'));
+});
+
+test('a cookie is good for its own role and person only, and survives a restart', () => {
+  const c = cookieOf(phone.cookie('customer', kim.id));
+  assert.equal(make().who('customer', c).id, kim.id);
+  assert.equal(phone.who('agent', c.replace('customer=', 'agent_id=')), null);
+  assert.equal(phone.who('customer', c.slice(0, -1) + (c.endsWith('0') ? '1' : '0')), null);
+  assert.equal(phone.who('customer', undefined), null);
+});
+
+test('an invite works once and for a week; a customer with two agents stays one person', async () => {
+  const { code } = await enrol(lee, '박고객');
+  assert.equal(phone.act('customer', null, 'join', { code }).status, 404);
+  const late = phone.act('agent', lee, 'invite', { name: '늦은이' }).body.code;
+  clock += 8 * 864e5;
+  assert.equal(phone.act('customer', null, 'join', { code: late }).status, 404);
+  await phone.register('최상담', '5678');
+  const choi = phone.who('agent', cookieOf(await phone.login('최상담', '5678')));
+  assert.equal((await enrol(choi, '김씨', kim)).who.id, kim.id);
+  assert.deepEqual(phone.me('customer', kim).people.map(p => p.name), ['이상담', '최상담']);
+  assert.deepEqual(phone.me('agent', choi).people.map(p => p.name), ['김씨']);
+});
+
+test('the customer calls: only their agent rings, again and again, and after the answer both get the same room', async () => {
+  await phone.register('최상담', '5678');
+  const choi = phone.who('agent', cookieOf(await phone.login('최상담', '5678')));
+  phone.act('agent', choi, 'device', { sub: sub('choi') });
+  phone.act('agent', lee, 'device', { sub: sub('lee2') });
+  const { call } = phone.act('customer', kim, 'call', { to: lee.id }).body;
+  pass(9000);
+  assert.deepEqual([...new Set(pushed.map(p => p[0]))], ['lee', 'lee2']);
+  assert.equal(pushed.filter(p => p[0] === 'lee').length, 3);
+  assert.deepEqual(pushed[0], ['lee', 'ring', '김고객']);
+  assert.equal(phone.me('agent', lee).ringing.call, call);
+  pushed.length = 0;
+  const a = phone.act('agent', lee, 'answer', { call, accept: true, endpoint: sub('lee2').endpoint }).body;
+  assert.deepEqual(pushed, [['lee', 'end', 'elsewhere']]);
+  const c = phone.act('customer', kim, 'status', { call }).body;
+  assert.equal(c.state, 'accepted');
+  assert.match(a.url, /^\/agent\.html\?room=[0-9a-f-]{36}&phone=1$/);
+  assert.equal(c.url.replace('customer', 'agent'), a.url);
+  pass(9000);
+  assert.equal(pushed.length, 1, 'no more ringing');
+});
+
+test('nobody answers: over after 5 minutes, missed for both; turned down is told as well', () => {
+  const { call } = phone.act('agent', lee, 'call', { to: kim.id }).body;
+  pass(295_000);
+  assert.equal(phone.act('agent', lee, 'status', { call }).body.state, 'ringing');
+  pass(6000);
+  assert.equal(phone.act('agent', lee, 'status', { call }).body.state, 'missed');
+  assert.deepEqual(pushed.at(-1), ['kim', 'end', 'missed']);
+  assert.equal(phone.me('customer', kim).calls[0].result, 'missed');
+  assert.equal(phone.act('customer', kim, 'answer', { call, accept: true }).status, 410);
+  const two = phone.act('agent', lee, 'call', { to: kim.id }).body.call;
+  phone.act('customer', kim, 'answer', { call: two, accept: false });
+  assert.equal(phone.act('agent', lee, 'status', { call: two }).body.state, 'declined');
+});
+
+test('the caller hangs up: the ringing stops and it was a missed call', () => {
+  const { call } = phone.act('agent', lee, 'call', { to: kim.id }).body;
+  phone.act('agent', lee, 'cancel', { call });
+  assert.deepEqual(pushed.at(-1), ['kim', 'end', 'missed']);
+  pushed.length = 0; pass(9000);
+  assert.deepEqual(pushed, []);
+});
+
+test('someone in a call is busy, and free again after leaving; both calling each other are connected', async () => {
+  const park = (await enrol(lee, '박고객')).who;
+  phone.act('customer', park, 'device', { sub: sub('park') });
+  const { call } = phone.act('customer', kim, 'call', { to: lee.id }).body;
+  assert.equal(phone.act('customer', park, 'call', { to: lee.id }).body.error, 'busy');
+  const met = phone.act('agent', lee, 'call', { to: kim.id }).body;
+  assert.match(met.url, /^\/agent\.html/);
+  assert.equal(phone.act('customer', kim, 'status', { call }).body.state, 'accepted');
+  inRoom.add('agent'); clock += 60e3;
+  assert.equal(phone.act('customer', park, 'call', { to: lee.id }).body.error, 'busy');
+  inRoom.clear();
+  assert.ok(phone.act('customer', park, 'call', { to: lee.id }).body.call);
+});
+
+test('no device to ring, a stranger, or call after call: refused', async () => {
+  const park = (await enrol(lee, '박고객')).who;
+  assert.equal(phone.act('agent', lee, 'call', { to: park.id }).body.error, 'off');
+  await phone.register('최상담', '5678');
+  const choi = phone.who('agent', cookieOf(await phone.login('최상담', '5678')));
+  assert.equal(phone.act('agent', choi, 'call', { to: kim.id }).status, 404);
+  for (let i = 0; i < 3; i++) phone.act('agent', lee, 'cancel', phone.act('agent', lee, 'call', { to: kim.id }).body);
+  assert.equal(phone.act('agent', lee, 'call', { to: kim.id }).body.error, 'slow');
+  clock += 61e3;
+  assert.ok(phone.act('agent', lee, 'call', { to: kim.id }).body.call);
+});
+
+test('only the two of a call can look at it, answer it or end it', async () => {
+  const park = (await enrol(lee, '박고객')).who;
+  const { call } = phone.act('agent', lee, 'call', { to: kim.id }).body;
+  for (const what of ['status', 'answer', 'cancel']) assert.equal(phone.act('customer', park, what, { call, accept: true }).status, 404, what);
+  assert.equal(phone.act('agent', lee, 'answer', { call, accept: true }).status, 404, 'not the caller');
+  assert.equal(phone.act('customer', kim, 'cancel', { call }).status, 404, 'not the called');
+});
+
+test('removed by the customer: the agent can no longer call; not signed in: nothing works', () => {
+  phone.act('customer', kim, 'remove', { id: lee.id });
+  assert.equal(phone.act('agent', lee, 'call', { to: kim.id }).status, 404);
+  assert.deepEqual(phone.me('agent', lee).people, []);
+  for (const what of ['call', 'invite', 'device', 'status', 'answer', 'cancel', 'remove', 'nonsense']) assert.ok(phone.act('agent', null, what, {}).status >= 400, what);
+  assert.equal(phone.act('customer', kim, 'invite', { name: 'x' }).status, 403);
+});
+
+test('only push services are ever contacted, and a device that is gone is forgotten', async () => {
+  for (const endpoint of ['https://evil.com/x', 'http://fcm.googleapis.com/x', 'https://fcm.googleapis.com.evil.com/', 'https://janus:8188/', 5]) {
+    assert.equal(phone.act('customer', kim, 'device', { sub: { ...sub('x'), endpoint } }).status, 400, String(endpoint));
+  }
+  phone.act('customer', kim, 'remove', { id: 'nobody' });
+  phone.act('customer', kim, 'device', { sub: sub('dead') });
+  phone.act('agent', lee, 'call', { to: kim.id });
+  await new Promise(r => setImmediate(r));
+  pushed.length = 0; pass(4000);
+  assert.deepEqual(pushed.map(p => p[0]), ['kim']);
+});
+
+test('hung up within seconds and back at the list: free at once', () => {
+  const { call } = phone.act('customer', kim, 'call', { to: lee.id }).body;
+  phone.act('agent', lee, 'answer', { call, accept: true });
+  inRoom.add('agent').add('customer'); inRoom.clear();
+  assert.equal(phone.act('agent', lee, 'call', { to: kim.id }).body.error, 'busy', 'still on the way into the room');
+  phone.me('agent', lee); phone.me('customer', kim);
+  assert.ok(phone.act('agent', lee, 'call', { to: kim.id }).body.call);
+});

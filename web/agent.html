@@ -29,10 +29,11 @@ import { startMediaWatch } from './media.js';
 import { initDrawing } from './marks.js';
 const room = new URLSearchParams(location.search).get('room');
 if (!room) location.href = './';
+const phone = new URLSearchParams(location.search).has('phone'); // came from a call (phone.html)
 const link = `${location.origin}/customer.html?room=${room}`;
 const $ = id => document.getElementById(id);
 let call = null;
-const withStream = initControls({ $, leave: () => endCall({ sock, channel, call, home: './' }) });
+const withStream = initControls({ $, leave: () => endCall({ sock, channel, call, ...(phone ? { home: 'phone.html?as=agent', homeText: '전화 목록으로' } : { home: './' }) }) });
 const small = initSmall({ $ });
 
 const showPanel = on => {

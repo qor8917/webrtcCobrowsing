@@ -31,6 +31,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./certs:/app/certs:ro
+      - ./data:/app/data # agents, customers and their phones (server/phone.js)
       - /dev/dri:/dev/dri:ro # only to read which group owns the render node (docker.js); this gives no access to the GPU
     networks: *both
     depends_on:

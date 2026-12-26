@@ -350,6 +350,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   }
 
   return {
+    occupied: (id, role) => Boolean(rooms.get(id)?.conns[role]),
     async onClientMessage(conn, msg) {
       if (msg.type === 'join') { console.log('join', msg.room, msg.role, msg.resume ? 'resume' : ''); if (!conn.room) await join(conn, msg); return; }
       const room = conn.room;

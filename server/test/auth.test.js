@@ -54,7 +54,7 @@ test('a missing password or secret is no open door', () => {
 });
 
 test('after the login only our own agent pages can be next', () => {
-  for (const ok of ['/', '/index.html', '/agent.html?room=ab-12']) assert.equal(safeNext(ok), ok);
+  for (const ok of ['/', '/index.html', '/agent.html?room=ab-12', '/agent.html?room=ab-12&phone=1', '/phone.html?as=agent']) assert.equal(safeNext(ok), ok);
   for (const bad of ['//evil.com', 'https://evil.com', '/\\evil.com', '/agent.html?room=<x>', '/agent.html\r\nX: y', null, undefined, '/other']) assert.equal(safeNext(bad), '/', String(bad));
 });
 
@@ -108,4 +108,13 @@ test('the customer page gives a browser its own secret, and leaves one it has', 
   assert.equal((await visit('a=1; ' + mine)).split(';')[0], mine);
   assert.notEqual((await visit()).split(';')[0], mine);
   assert.notEqual(auth.guestOf(''), auth.guestOf(''), 'without one: nobody else');
+});
+
+test('an agent with a name of their own logs in with it; guesses count together with the others', async () => {
+  const auth = make({ known: h => h === 'mine', personal: async (n, p) => (n === 'lee' && p === 'own' ? 'agent_id=1' : null) });
+  assert.equal(auth.isAgent('mine'), true);
+  assert.deepEqual(await auth.loginAs('lee', 'own'), { result: 'ok', cookie: 'agent_id=1' });
+  for (let i = 0; i < 10; i++) assert.equal((await auth.loginAs('lee', 'no')).result, 'wrong');
+  assert.equal((await auth.loginAs('lee', 'own')).result, 'locked');
+  assert.equal(auth.login(PW), 'locked');
 });

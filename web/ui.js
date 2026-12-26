@@ -142,7 +142,7 @@ export function initSmall({ $ }) {
 }
 
 // Out of the call: the camera light goes off and the other side is told at once.
-export function endCall({ sock, channel, call, home }) {
+export function endCall({ sock, channel, call, home, homeText = '새 상담 만들기' }) {
   sock.send({ type: 'leave' });
   sock.close();
   channel.close();
@@ -150,7 +150,7 @@ export function endCall({ sock, channel, call, home }) {
   const button = (textContent, onclick) => Object.assign(document.createElement('button'), { type: 'button', textContent, onclick });
   const box = Object.assign(document.createElement('main'), { className: 'ended' });
   box.append(Object.assign(document.createElement('h1'), { textContent: '상담에서 나왔어요' }), button('다시 들어가기', () => location.reload()));
-  if (home) box.append(button('새 상담 만들기', () => { location.href = home; }));
+  if (home) box.append(button(homeText, () => { location.href = home; }));
   document.body.className = 'call';
   document.body.replaceChildren(box);
 }

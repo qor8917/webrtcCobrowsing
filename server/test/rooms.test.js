@@ -186,3 +186,10 @@ test('an in-app browser cuts the connection at once: away too, also for who come
   await rooms.onClientMessage(fakeConn(), { type: 'join', room: 'r1', role: 'agent', resume: true });
   assert.deepEqual(away(c2), [true, false]);
 });
+
+test('who is in a room right now (a phone call to them is then answered with busy)', async () => {
+  assert.equal(rooms.occupied('r1', 'agent'), true);
+  assert.equal(rooms.occupied('nowhere', 'agent'), false);
+  await rooms.onClientMessage(a, { type: 'leave' });
+  assert.equal(rooms.occupied('r1', 'agent'), false);
+});
