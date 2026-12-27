@@ -187,4 +187,6 @@ test('what was done about a picture that stood still, for the log', () => {
 test('why a phone could not show its screen, for the log', () => {
   assert.ok(validateClient({ type: 'screen-trouble', detail: 'SecurityException' }, 'customer'));
   for (const detail of [undefined, 5, 'x'.repeat(301)]) assert.ok(!validateClient({ type: 'screen-trouble', detail }, 'customer'));
+  assert.ok(validateClient({ type: 'screen-sends', detail: 'H264 1280x576' }, 'customer'));
+  assert.ok(!validateClient({ type: 'screen-sends', detail: 5 }, 'customer'));
 });

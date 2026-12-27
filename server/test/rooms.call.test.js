@@ -61,6 +61,7 @@ test('call-publish: one VideoRoom per room, a publisher handle, and the answer b
   assert.equal(janus.plugins[create[1]], 'janus.plugin.videoroom');
   assert.equal(create[2].publishers, 6); // each side: camera, input, the phone's screen
   assert.equal(create[2].bitrate, 1_000_000);
+  assert.deepEqual([create[2].videocodec, create[2].h264_profile], ['h264', '42e01f'], 'one format for faces and screens: Janus switches between no others');
   const [join] = janus.calls.filter(x => x[2]?.ptype === 'publisher');
   assert.equal(join[2].room, create[2].room);
   const [publish] = requests(janus, 'publish');
@@ -189,7 +190,7 @@ test('a phone\'s screen: the other side gets it with the voice of the call, and 
   assert.equal(of(c, 'peer-screen').length, 0);
   const sub = janus.calls.filter(x => x[2]?.ptype === 'subscriber' && x[2].streams[0].feed === face).at(-1)[1], offers = of(a, 'call-offer').length;
   assert.deepEqual(requests(janus, 'switch').map(x => [x[1], x[2].streams]), [[sub, [{ feed: feedOf(h), mid: '0', sub_mid: '1' }]]], 'only the picture changes: the voice goes on');
-  assert.equal(janus.calls.filter(x => x[1] === h && x[2]?.request === 'configure').at(-1)[2].bitrate, 2_500_000);
+  assert.equal(janus.calls.filter(x => x[1] === h && x[2]?.request === 'configure').at(-1)[2].bitrate, 1_500_000);
   await rooms.onClientMessage(c, { type: 'call-ice', target: 'screen', candidate: null });
   assert.deepEqual(janus.calls.at(-1), ['trickle', h, null]);
   await rooms.onClientMessage(c, { type: 'screen', on: false }); await flush();

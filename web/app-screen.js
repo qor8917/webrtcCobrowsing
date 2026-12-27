@@ -16,6 +16,7 @@ export function createAppScreen({ send, changed, fits = () => true, bridge = glo
     }
     if (m.type === 'settings' && n && typeof m.overlay === 'boolean') send({ type: 'screen-marks', on: m.overlay });
     if (m.type === 'trouble') send({ type: 'screen-trouble', detail: String(m.detail).slice(0, 300) });
+    if (m.type === 'sends') send({ type: 'screen-sends', detail: String(m.detail).slice(0, 300) });
     if (m.type === 'on' && !on) { on = true; changed(true); }
     if (m.type === 'off') {
       const was = on || n > 0;

@@ -207,10 +207,10 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
   // what the viewer sees of the other side: Janus tells that browser how much to send
   async function fitFace(room, viewer) {
     const call = room.call, sender = other(viewer), pub = call.pub[sender], sub = call.sub[viewer];
-    const step = STEPS[levelOf(room, viewer)], forScreen = Math.round(step.screen * 5 / 3) * 1000, screen = call.screen[sender];
-    if (screen && screen.bitrate !== forScreen) {
-      screen.bitrate = forScreen;
-      await janus.message(screen.h, { request: 'configure', bitrate: forScreen });
+    const step = STEPS[levelOf(room, viewer)], forScreen = Math.round(step.screen * 5 / 3) * 1000, screen = call.screen[sender], forPhone = step.screen * 1000;
+    if (screen && screen.bitrate !== forPhone) {
+      screen.bitrate = forPhone;
+      await janus.message(screen.h, { request: 'configure', bitrate: forPhone });
     }
     // while the app sends the screen, nobody looks at the camera
     const bitrate = screen?.up ? 64_000 : room.screen?.[sender] ? forScreen : step.face * 1000;
@@ -238,6 +238,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     const call = room.call;
     if (!call.created) {
       await createFresh(await ctrl(), { request: 'create', room: call.id, permanent: false, is_private: true, publishers: 6, bitrate: CALL_BITRATE,
+        videocodec: 'h264', h264_profile: '42e01f', // phones have a chip for it. One format only: Janus switches from face to screen within one
         opus_fec: true }, // a lost bit of voice is rebuilt from the next packet
         427, { room: call.id });
       call.created = true;
@@ -521,6 +522,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
           if (msg.on) return;
           return callOp(room, async () => { await dropScreen(room, conn.role, { look: true }); await subscribe(room, other(conn.role)); });
         case 'screen-trouble': return console.log('screen', conn.role, 'trouble', JSON.stringify(msg.detail));
+        case 'screen-sends': return console.log('screen', conn.role, 'sends', JSON.stringify(msg.detail));
         case 'screen-marks': return setMarks(room, conn.role, msg.on);
         case 'screen-publish': return callOp(room, () => publishScreen(room, conn.role, msg.jsep, msg.n));
         case 'share-start': return startShare(room);

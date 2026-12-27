@@ -20,6 +20,8 @@ import com.google.firebase.messaging.FirebaseMessaging
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import kotlin.concurrent.thread
+import org.webrtc.CapturerObserver
 
 /** What the screen share (lib/screen_share.dart) and the ringing (lib/ringing.dart) need from Android. */
 class MainActivity : FlutterActivity() {
@@ -168,6 +170,18 @@ class MainActivity : FlutterActivity() {
                         serve(result) { ShareService.share(this@MainActivity) }
                     }
                     "watch" -> { startWatch(call.arguments as String); result.success(null) }
+                    "state" -> {
+                        val did = runCatching { state() }.getOrElse { "state: $it" }
+                        thread { encoderSaid().let { main.post { result.success("$did$it") } } }
+                    }
+                    "size" -> answer(result) { capturer(shared!!).let { listOf(it.field("width") as Int, it.field("height") as Int) } }
+                    "resize" -> answer(result) {
+                        val (width, height) = call.arguments<List<Int>>()!!
+                        val capturer = capturer(shared!!)
+                        // on the capture's own thread: from another one it can wait for this one for ever
+                        handlerOf(capturer).post { runCatching { capturer.javaClass.getMethod("changeCaptureFormat", Int::class.java, Int::class.java, Int::class.java).invoke(capturer, width, height, 30) }.onFailure { Log.w("share", "resize", it) } }
+                        null
+                    }
                     "mark" -> {
                         runCatching { marks.draw(call.argument<Int>("id")!!, call.argument<String>("phase")!!, call.argument("points")!!) }
                             .onFailure { Log.w("share", "mark", it) }
@@ -185,6 +199,17 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    private fun answer(result: MethodChannel.Result, get: () -> Any?) {
+        runCatching(get).fold({ result.success(it) }, { result.error("share", it.toString(), null) })
+    }
+
+    /** Why the phone's encoder does not work is only in this app's own log. */
+    private fun encoderSaid() = runCatching {
+        ProcessBuilder("logcat", "-d", "-t", "600", "-v", "raw").redirectErrorStream(true).start().inputStream.bufferedReader().useLines { all ->
+            all.filter { "HardwareVideoEncoder" in it && ("lign" in it || "fail" in it || "rror" in it || "xception" in it || "initEncode" in it) }.toList().takeLast(2)
+        }.joinToString("") { ", " + it.take(120) }
+    }.getOrDefault("")
 
     private fun serve(result: MethodChannel.Result, start: () -> Unit) {
         ShareService.onStarted = { error -> if (error == null) result.success(null) else result.error("service", error, null) }
@@ -206,10 +231,15 @@ class MainActivity : FlutterActivity() {
         val displays = getSystemService(DisplayManager::class.java)
         runCatching {
             val projection = capturer(trackId).field("mediaProjection") as MediaProjection
-            onStop = object : MediaProjection.Callback() { override fun onStop() { if (onStop === this) ended() } }
+            onStop = object : MediaProjection.Callback() {
+                override fun onStop() { if (onStop === this) ended() }
+                override fun onCapturedContentVisibilityChanged(isVisible: Boolean) { content = if (isVisible) "seen" else "not seen" }
+            }
                 .also { projection.registerCallback(it, main) }
         }.onFailure { Log.w("share", "no word of its end", it) }
         val again = runCatching { lastFrameAgain(trackId) }.onFailure { Log.w("share", "no frame source", it) }.getOrNull()
+        shared = trackId
+        content = "unknown"
         var seen = false
         var missing = 0
         watch = object : Runnable {
@@ -218,16 +248,28 @@ class MainActivity : FlutterActivity() {
                 seen = seen || there
                 missing = if (there || !seen) 0 else missing + 1
                 if (missing >= 2) return ended()
-                if (there) runCatching { again?.invoke() }
+                listed = there
+                // whether it is listed or not: some phones do not list it, and nobody saw a screen that stood still from the start
+                runCatching { again?.invoke() }.onFailure { Log.w("share", "again", it) }
                 main.postDelayed(this, 1000)
             }
         }.also { main.postDelayed(it, 1000) }
     }
 
     private var onStop: MediaProjection.Callback? = null
+    private var shared: String? = null
+    private var listed = false
+    private var content = "unknown" // the app they picked, as far as Android says
+
+    /** No picture goes out: what there is to say about it, for the log. */
+    private fun state(): String {
+        val display = capturer(shared ?: return "not shared").field("virtualDisplay")
+        return "display ${if (display == null) "gone" else "there"}, listed $listed, content $content, app ${if (Ringer.pageInFront) "in front" else "behind"}"
+    }
 
     private fun stopWatch() {
         onStop = null // ended by us
+        shared = null
         watch?.let(main::removeCallbacks)
         watch = null
     }
@@ -247,10 +289,15 @@ class MainActivity : FlutterActivity() {
         return (media.field("mVideoCapturers") as Map<*, *>)[trackId]!!.field("capturer")!!
     }
 
+    private fun handlerOf(capturer: Any) = capturer.field("surfaceTextureHelper")!!.let { it.javaClass.getMethod("getHandler").invoke(it) as Handler }
+
     private fun lastFrameAgain(trackId: String): () -> Unit {
-        val source = capturer(trackId).field("surfaceTextureHelper")!!
+        val capturer = capturer(trackId)
+        val source = capturer.field("surfaceTextureHelper")!!
         val force = source.javaClass.getMethod("forceFrame")
-        return { force.invoke(source) }
+        val fresh = FreshFrames(capturer.field("capturerObserver") as CapturerObserver)
+        capturer.javaClass.getDeclaredField("capturerObserver").apply { isAccessible = true }.set(capturer, fresh)
+        return { if (fresh.any) force.invoke(source) }
     }
 
     override fun onDestroy() {

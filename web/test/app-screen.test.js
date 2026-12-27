@@ -71,3 +71,9 @@ test('what went wrong on the phone goes into the log', () => {
   from({ type: 'trouble', detail: 'x'.repeat(900) });
   assert.deepEqual(sent, [{ type: 'screen-trouble', detail: 'x'.repeat(300) }]);
 });
+
+test('how the phone sends its screen goes into the log', () => {
+  const { sent, from } = setup();
+  from({ type: 'sends', detail: 'H264 c2.qti.avc.encoder' });
+  assert.deepEqual(sent, [{ type: 'screen-sends', detail: 'H264 c2.qti.avc.encoder' }]);
+});

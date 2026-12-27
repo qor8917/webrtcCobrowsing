@@ -31,7 +31,7 @@ class WebPage extends StatefulWidget {
 class _WebPageState extends State<WebPage> {
   WebViewController? _web;
   bool _failed = false;
-  late final _share = ScreenShare(Platform.isAndroid ? AndroidScreen(explainMarks: _explainMarks) : IosScreen(), _tell);
+  late final _share = ScreenShare(Platform.isAndroid ? AndroidScreen(explainMarks: _explainMarks, note: (detail) => _tell({'type': 'trouble', 'detail': detail}), sends: (detail) => _tell({'type': 'sends', 'detail': detail})) : IosScreen(), _tell);
 
   late final _ringing = Ringing(_tell);
   late final _sound = Sound(_tell);

@@ -165,4 +165,44 @@ void main() {
       expect(told.last, {'type': 'off'});
     }
   });
+
+  group('a shared screen of which no picture goes out', () {
+    List<bool> looks(StillWatch w, int n, {int sent = 0}) => List.generate(n, (_) => w.look(sent));
+    test('is told of after three seconds, and then less and less often', () {
+      final w = StillWatch();
+      final drawn = looks(w, 40);
+      expect([for (final (i, d) in drawn.indexed) if (d) i], [3, 6, 12, 24]);
+    });
+    test('is left alone while pictures go out, one a second is enough', () {
+      final w = StillWatch();
+      for (var i = 0; i < 40; i++) {
+        expect(w.look(i ~/ 2), isFalse);
+      }
+      expect(looks(w, 4, sent: 20), [false, false, false, true], reason: 'counted from the last picture on');
+    });
+  });
+
+  group('how a screen is sent', () {
+    test('1280 along its longer side, both sides even: the phone\'s encoder refuses odd ones', () {
+      expect(ScreenQuality.size(1080, 2340), (590, 1280));
+      expect(ScreenQuality.size(2340, 1080), (1280, 590));
+      for (var short = 700; short < 2200; short++) {
+        for (final long in [2208, 2316, 2340, 2341, 2400, 3088, 3120]) {
+          final (w, h) = ScreenQuality.size(short, long);
+          expect(w.isEven && h.isEven && w <= 1280 && h <= 1280, isTrue, reason: '$short x $long: $w x $h');
+          expect((w / h - short / long).abs(), lessThan(.003), reason: '$short x $long: $w x $h');
+        }
+      }
+    });
+    test('a small screen is not made larger', () => expect(ScreenQuality.size(721, 1200), (720, 1200)));
+    test('30 pictures a second in at most 1.5 Mbps', () {
+      expect((ScreenQuality.fps, ScreenQuality.bitrate), (30, 1500000));
+    });
+    test('is told with its format, encoder, size and rate since the last look', () {
+      final log = SendingLog();
+      Map<String, Object?> out(int bytes) => {'bytesSent': bytes, 'frameWidth': 576, 'frameHeight': 1280, 'framesPerSecond': 29.0, 'encoderImplementation': 'c2.qti.avc.encoder', 'qualityLimitationReason': 'none'};
+      expect(log.look(out(1000), 'video/H264', 0), isNull, reason: 'nothing to compare with yet');
+      expect(log.look(out(1000 + 750000), 'video/H264', 4), 'H264 c2.qti.avc.encoder 576x1280 29fps 1500kbps limit none');
+    });
+  });
 }

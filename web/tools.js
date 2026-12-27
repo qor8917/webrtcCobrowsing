@@ -85,9 +85,9 @@ export function initTools({ $, small, send, draw, cb, call, link }) {
     $('drawing').hidden = !on;
   };
   const onBrowser = initDrawing({ layer: cb.layer, draw: cb.draw, send: draw, onChange });
-  // a phone's screen comes back with the mark on it, drawn there by the app: not a second time here
-  let drawnThere = false, unseen = false; // unseen: that phone shows no marks, to nobody
-  const onScreen = initDrawing({ layer, draw: m => { if (!drawnThere) marks.draw(m); }, send: draw, onChange });
+  // Here too, though a phone's app draws them on its screen: when a single app is shared, Android leaves them out of the picture
+  let unseen = false; // that phone shows no marks, to nobody
+  const onScreen = initDrawing({ layer, draw: marks.draw, send: draw, onChange });
   setIcon($('draw'), 'draw', '화면에 그려서 설명');
   $('draw').onclick = () => (sharing ? onBrowser : onScreen).toggle();
   $('drawing').onclick = () => { onBrowser.set(false); onScreen.set(false); };
@@ -100,7 +100,7 @@ export function initTools({ $, small, send, draw, cb, call, link }) {
     onMessage(m) {
       if (m.type === 'joined') joined = true;
       if (m.type === 'peer-screen-asking') cb.showToast(m.on ? '상대가 화면 공유를 준비하고 있어요' : '상대가 화면 공유를 취소했어요');
-      if (m.type === 'peer-screen') { drawnThere = Boolean(m.app); unseen = m.marks === false; setScreen('peer-screen', m.on); if (unseen) onScreen.set(false); }
+      if (m.type === 'peer-screen') { unseen = m.marks === false; setScreen('peer-screen', m.on); if (unseen) onScreen.set(false); }
       if (m.type === 'peer-left') { unseen = false; setScreen('peer-screen', false); }
       if (m.type === 'mark' && !sharing && !app?.on) marks.draw({ ...m, id: `their ${m.id}` });
       app?.onMessage(m);

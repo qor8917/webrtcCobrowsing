@@ -83,5 +83,6 @@ flutter {
 }
 
 dependencies {
+    compileOnly("io.github.webrtc-sdk:android:150.7871.10") // flutter_webrtc brings it along; here only its types (FreshFrames.kt)
     implementation("com.google.firebase:firebase-messaging:26.0.3")
 }

@@ -33,6 +33,7 @@ const RULES = {
   screen: [ANY, m => typeof m.on === 'boolean'], // their own screen goes out in place of their camera
   'screen-marks': [ANY, m => typeof m.on === 'boolean'], // whether what the other side draws can be seen on that phone
   'screen-trouble': [ANY, m => isStr(m.detail, 300)], // for the log: why our app could not show it
+  'screen-sends': [ANY, m => isStr(m.detail, 300)], // for the log: format, encoder, size and rate of the phone's screen
   // our app sends the phone's screen on a connection of its own (web/app-screen.js)
   'screen-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string' && (m.n === undefined || isInt(m.n, 0, 1e9))],
   'share-start': [ANY, () => true],

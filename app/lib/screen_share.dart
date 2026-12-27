@@ -132,8 +132,59 @@ class ScreenShare {
   }
 }
 
+/// Looked at once a second: true when no picture went out for a while, though the last one is sent again every second.
+class StillWatch {
+  int? _sent;
+  int _still = 0, _next = 3;
+
+  bool look(int sent) {
+    if (sent != _sent) {
+      _sent = sent;
+      _still = 0;
+      _next = 3;
+      return false;
+    }
+    if (++_still != _next) return false;
+    _next *= 2;
+    return true;
+  }
+}
+
+/// As the person who runs it wants it. The server allows no more than this either (server/quality.js STEPS).
+abstract final class ScreenQuality {
+  static const longest = 1280, fps = 30, bitrate = 1500000;
+
+  /// The phone's encoder takes even sides only, and for H.264 there is no other encoder to fall back on.
+  static (int, int) size(int width, int height) {
+    final by = max(1.0, max(width, height) / longest);
+    int even(int side) => (side / by / 2 + 1e-9).floor() * 2;
+    return (even(width), even(height));
+  }
+}
+
+/// For the server's log: what really goes out, from one look to the next.
+class SendingLog {
+  int? _bytes;
+  num _at = 0;
+
+  String? look(Map<Object?, Object?> out, String codec, num seconds) {
+    final bytes = (out['bytesSent'] as num?)?.toInt() ?? 0, before = _bytes, passed = seconds - _at;
+    _bytes = bytes;
+    _at = seconds;
+    if (before == null || passed <= 0) return null;
+    return '${codec.split('/').last} ${out['encoderImplementation'] ?? 'unknown'} ${out['frameWidth']}x${out['frameHeight']} '
+        '${(out['framesPerSecond'] as num?)?.round() ?? 0}fps ${((bytes - before) * 8 / passed / 1000).round()}kbps limit ${out['qualityLimitationReason']}';
+  }
+}
+
 class AndroidScreen implements PhoneScreen {
-  AndroidScreen({required this.explainMarks});
+  AndroidScreen({required this.explainMarks, required this.note, required this.sends});
+
+  /// For the server's log too, but nothing is wrong.
+  final void Function(String detail) sends;
+
+  /// For the server's log: what this phone did with the screen.
+  final void Function(String detail) note;
 
   /// Android's settings page says nothing of why: true when the person wants to go there.
   final Future<bool> Function() explainMarks;
@@ -142,6 +193,7 @@ class AndroidScreen implements PhoneScreen {
   MediaStream? _stream;
   RTCPeerConnection? _pc;
   Timer? _patience;
+  Timer? _looking;
 
   @override
   Future<bool> capture({required void Function() onEnded}) async {
@@ -166,6 +218,14 @@ class AndroidScreen implements PhoneScreen {
     await _android.invokeMethod<void>('start');
     final stream = _stream = await navigator.mediaDevices.getDisplayMedia({'video': true, 'audio': false});
     await _android.invokeMethod<void>('watch', stream.getVideoTracks().first.id);
+    // Captured in the size it is sent in. Made smaller only on its way out (scaleResolutionDownBy), a side can become odd.
+    try {
+      final from = (await _android.invokeListMethod<int>('size'))!;
+      final (width, height) = ScreenQuality.size(from[0], from[1]);
+      await _android.invokeMethod<void>('resize', [width, height]);
+    } catch (e) {
+      note('full size: $e'); // goes out all the same
+    }
     return true;
   }
 
@@ -196,6 +256,7 @@ class AndroidScreen implements PhoneScreen {
       if (_pc != pc) return;
       if (s == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
         _patience?.cancel();
+        _lookAfter(pc);
         onUp();
       }
       if (s == RTCPeerConnectionState.RTCPeerConnectionStateFailed) lost();
@@ -206,14 +267,11 @@ class AndroidScreen implements PhoneScreen {
     );
     await pc.setLocalDescription(await pc.createOffer());
     final sender = transceiver.sender;
-    final parameters = sender.parameters..degradationPreference = RTCDegradationPreference.MAINTAIN_RESOLUTION; // rather fewer pictures than blurred ones
-    // small writing has to stay readable, and a phone's full size is more than the line needs to carry
-    final screen = PlatformDispatcher.instance.displays.first.size;
+    final parameters = sender.parameters..degradationPreference = RTCDegradationPreference.MAINTAIN_FRAMERATE; // rather less sharp for a moment than jerky
     for (final e in parameters.encodings ?? <RTCRtpEncoding>[]) {
       e
-        ..maxBitrate = 2500000
-        ..maxFramerate = 15
-        ..scaleResolutionDownBy = max(1.0, screen.longestSide / 1600);
+        ..maxBitrate = ScreenQuality.bitrate
+        ..maxFramerate = ScreenQuality.fps;
     }
     await sender.setParameters(parameters);
     await gathered.future.timeout(const Duration(milliseconds: 1500), onTimeout: () {});
@@ -227,8 +285,40 @@ class AndroidScreen implements PhoneScreen {
   @override
   Future<void> mark(Map<String, Object?> mark) => _android.invokeMethod<void>('mark', mark);
 
+  // For the server's log: what goes out, and what the phone says when nothing does
+  void _lookAfter(RTCPeerConnection pc) {
+    _looking?.cancel();
+    final watch = StillWatch();
+    final log = SendingLog(), since = Stopwatch()..start();
+    var notes = 0, busy = false, looks = 0;
+    _looking = Timer.periodic(const Duration(seconds: 1), (_) async {
+      if (busy || _pc != pc) return;
+      busy = true;
+      try {
+        int count(List<StatsReport> all, String type, String key) =>
+            all.where((s) => s.type == type && s.values['kind'] == 'video').fold(0, (n, s) => n + ((s.values[key] as num?)?.toInt() ?? 0));
+        final all = await pc.getStats();
+        if (looks++ % 10 == 0 && looks <= 300) {
+          final out = all.where((s) => s.type == 'outbound-rtp' && s.values['kind'] == 'video').firstOrNull;
+          final codec = all.where((s) => s.id == out?.values['codecId']).firstOrNull?.values['mimeType'];
+          final said = out == null ? null : log.look(out.values, '${codec ?? 'unknown'}', since.elapsedMilliseconds / 1000);
+          if (said != null && _pc == pc) sends(said);
+        }
+        final sent = count(all, 'outbound-rtp', 'framesSent');
+        if (_pc != pc || !watch.look(sent)) return;
+        final did = await _android.invokeMethod<String>('state');
+        if (++notes <= 3) note('no picture: sent $sent, taken ${count(all, 'media-source', 'frames')}, $did');
+      } catch (e) {
+        if (++notes <= 3) note('no picture, and $e');
+      } finally {
+        busy = false;
+      }
+    });
+  }
+
   Future<void> _close() async {
     _patience?.cancel();
+    _looking?.cancel();
     final pc = _pc;
     _pc = null;
     await pc?.close();
