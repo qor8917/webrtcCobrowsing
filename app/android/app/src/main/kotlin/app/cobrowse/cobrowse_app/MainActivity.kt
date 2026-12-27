@@ -1,7 +1,9 @@
 package app.cobrowse.cobrowse_app
 
+import android.Manifest
 import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.media.projection.MediaProjection
 import android.net.Uri
@@ -61,7 +63,7 @@ class MainActivity : FlutterActivity() {
         Ringer.pageInFront = true
         Ringer(this).stop() // the page rings now
         asker.onResume()
-        ShareService.back(this)
+        ShareService.back()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -154,14 +156,16 @@ class MainActivity : FlutterActivity() {
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cobrowse/share").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
+                    // the call has microphone or camera
+                    "call" -> {
+                        val allowed = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA).any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+                        if (Build.VERSION.SDK_INT < 30 || !allowed) result.success(null) // there is no kind of service for it
+                        else serve(result) { ShareService.call(this@MainActivity) }
+                    }
                     // before the capture: Android allows one only while such a service is in the foreground
                     "start" -> {
-                        ShareService.onStarted = { error -> if (error == null) result.success(null) else result.error("service", error, null) }
                         ShareService.onStopPressed = { main.post { ended() } }
-                        runCatching { ShareService.start(this@MainActivity) }.onFailure {
-                            ShareService.onStarted = null
-                            result.error("service", it.toString(), null)
-                        }
+                        serve(result) { ShareService.share(this@MainActivity) }
                     }
                     "watch" -> { startWatch(call.arguments as String); result.success(null) }
                     "mark" -> {
@@ -172,13 +176,21 @@ class MainActivity : FlutterActivity() {
                     "stop" -> {
                         stopWatch()
                         marks.clear()
-                        if (Ringer.pageInFront) ShareService.stop(this@MainActivity) else ShareService.stay()
+                        ShareService.shareOver(Ringer.pageInFront)
                         result.success(null)
                     }
                     "over" -> { ShareService.stop(this@MainActivity); result.success(null) }
                     else -> result.notImplemented()
                 }
             }
+        }
+    }
+
+    private fun serve(result: MethodChannel.Result, start: () -> Unit) {
+        ShareService.onStarted = { error -> if (error == null) result.success(null) else result.error("service", error, null) }
+        runCatching(start).onFailure {
+            ShareService.onStarted = null
+            result.error("service", it.toString(), null)
         }
     }
 

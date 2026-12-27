@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createWatch, createNudge } from '../media.js';
+import { createWatch, createNudge, createMend } from '../media.js';
 
 let n0 = 0; // our own small picture plays on
 const track = (o = {}) => ({ enabled: true, muted: false, readyState: 'live', ...o });
@@ -75,4 +75,38 @@ test('a video with nothing to show, or that nobody sees, is left alone', () => {
   v.seen = true; v.live = null;
   for (let i = 0; i < 9; i++) nudge(true);
   assert.deepEqual(v.log, []);
+});
+
+// ---- back from a screen share, a phone's camera says it is on, and yet no picture goes out ----
+const looks = (mend, n, o) => Array.from({ length: n }, () => mend({ can: true, sent: 100, source: 100, limited: false, ...o })?.how ?? null);
+
+test('a camera that is on but sends nothing: opened again after 2 seconds, then once a new connection', () => {
+  const mend = createMend();
+  assert.deepEqual(looks(mend, 9), [null, null, 'camera', null, null, null, null, null, 'connection']);
+  assert.ok(!looks(mend, 200).includes('connection'), 'a new connection interrupts the voice: not over and over');
+});
+
+test('a stall after a new connection does not bring the next one at once, a later one does', () => {
+  const mend = createMend();
+  looks(mend, 9);
+  mend({ can: true, sent: 3, source: 3 });
+  assert.ok(!looks(mend, 30, { sent: 3 }).includes('connection'));
+  for (let i = 4; i < 20; i++) mend({ can: true, sent: i, source: i });
+  assert.ok(looks(mend, 10, { sent: 19 }).includes('connection'));
+});
+
+test('nothing is mended while pictures go out, nobody could send any, or the line is too weak for them', () => {
+  const mend = createMend();
+  for (let i = 0; i < 30; i++) assert.equal(mend({ can: true, sent: i, source: i }), null);
+  assert.deepEqual(looks(mend, 30, { can: false }).filter(Boolean), []);
+  assert.equal(mend({ can: true, sent: 100, source: 100 }), null, 'counted from the return on');
+  const weak = createMend();
+  for (let i = 0; i < 30; i++) assert.equal(weak({ can: true, sent: 5, source: i, limited: true }), null);
+});
+
+test('it says whether the camera or the sending stands still; an old word about the line does not hide a camera that does', () => {
+  const still = createMend(), moving = createMend();
+  let a, b;
+  for (let i = 0; i < 3; i++) { a = still({ can: true, sent: 5, source: 9, limited: true }); b = moving({ can: true, sent: 5, source: i }); }
+  assert.deepEqual([a, b], [{ how: 'camera', source: false }, { how: 'camera', source: true }]);
 });

@@ -23,6 +23,14 @@ void main() {
     expect(homeOf(Uri.parse('https://a.b:8443/phone.html?code=ab')), isNull);
     expect(homeOf(Uri.parse('https://a.b:8443/customer.html?room=x')), isNull);
   });
+  test('only the page of a call goes on behind another app', () {
+    for (final s in ['https://a.b/agent.html?room=x&phone=1', 'https://a.b:8443/customer.html?room=x']) {
+      expect(isCall(s), isTrue, reason: s);
+    }
+    for (final s in [null, '', 'https://a.b/phone.html?as=agent', 'https://a.b/login.html?next=/agent.html']) {
+      expect(isCall(s), isFalse, reason: s);
+    }
+  });
   test('only our own server is shown inside the app, where camera and microphone are open', () {
     final home = Uri.parse('https://a.b:8443/phone.html?as=agent');
     expect(sameServer(Uri.parse('https://a.b:8443/agent.html?room=x'), home), isTrue);

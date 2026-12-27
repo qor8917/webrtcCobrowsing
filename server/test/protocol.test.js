@@ -177,3 +177,14 @@ test('sound: by which volume the other side is heard, for the log', () => {
   assert.equal(validateClient({ ...m, uses: [] }, 'agent'), true);
   for (const bad of [{ mode: 'x\ny' }, { uses: ['x'] }, { uses: 'voice' }, { uses: Array(9).fill('voice') }, { aec: 1 }]) assert.equal(validateClient({ ...m, ...bad }, 'agent'), false);
 });
+
+test('what was done about a picture that stood still, for the log', () => {
+  const m = { type: 'mend', how: 'camera', source: false };
+  for (const role of ['agent', 'customer']) assert.ok(validateClient(m, role));
+  for (const bad of [{ how: 'magic' }, { source: 'yes' }]) assert.ok(!validateClient({ ...m, ...bad }, 'agent'));
+});
+
+test('why a phone could not show its screen, for the log', () => {
+  assert.ok(validateClient({ type: 'screen-trouble', detail: 'SecurityException' }, 'customer'));
+  for (const detail of [undefined, 5, 'x'.repeat(301)]) assert.ok(!validateClient({ type: 'screen-trouble', detail }, 'customer'));
+});

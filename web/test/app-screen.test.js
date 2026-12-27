@@ -65,3 +65,9 @@ test('marks: the app is asked with every offer whether the phone shows them, and
   app.length = 0; shown[0](); assert.deepEqual(app, []);
   sent.length = 0; win.cobrowseApp({ type: 'settings', overlay: false }); assert.deepEqual(sent, []);
 });
+
+test('what went wrong on the phone goes into the log', () => {
+  const { sent, from } = setup();
+  from({ type: 'trouble', detail: 'x'.repeat(900) });
+  assert.deepEqual(sent, [{ type: 'screen-trouble', detail: 'x'.repeat(300) }]);
+});

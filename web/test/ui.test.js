@@ -82,3 +82,21 @@ test('our app asks the call page what the back button does: a warning first, the
   assert.deepEqual(log, ['phone.html?as=agent']);
   mock.timers.reset();
 });
+
+// back from another app the camera is reported off, and a second later on again: on the same connection, so nothing else shows the face
+test('their face, hidden while they have no camera, is seen again with it; never without a picture', async () => {
+  const { createFace } = await import('../ui.js');
+  const classes = new Set(['live']);
+  let tracks = ['v'];
+  const remote = { classList: { contains: c => classes.has(c), add: c => classes.add(c), remove: c => classes.delete(c) }, get srcObject() { return tracks && { getVideoTracks: () => tracks }; } };
+  const face = createFace(remote);
+  face(true);
+  assert.ok(classes.has('live'));
+  face(false); face(false);
+  assert.ok(!classes.has('live'));
+  face(true);
+  assert.ok(classes.has('live'));
+  for (tracks of [[], null]) { classes.add('live'); face(false); face(true); assert.ok(!classes.has('live')); }
+  tracks = ['v']; face(true);
+  assert.ok(!classes.has('live'), 'only what was hidden here');
+});

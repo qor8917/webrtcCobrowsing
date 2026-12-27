@@ -63,6 +63,16 @@ const missing = ({ audio, video, trouble }) => {
 };
 export const peerMedia = ({ asking, audio, video }) => (asking && !(audio && video) ? '상대가 카메라와 마이크를 허용하는 중이에요. 잠시만 기다려 주세요'
   : !audio && !video ? '상대가 카메라와 마이크를 켜지 않았어요' : !video ? '상대가 카메라 없이 통화하고 있어요' : !audio ? '상대의 마이크가 꺼져 있어 목소리가 들리지 않아요' : '');
+// Their big picture, hidden for as long as they have no camera. When the camera is back it comes on the same connection: nothing
+// but this shows the picture again (call.js does so for a new connection only).
+export function createFace(remote) {
+  let hidden = false;
+  return on => {
+    if (!on) { hidden ||= remote.classList.contains('live'); remote.classList.remove('live'); return; }
+    if (hidden && remote.srcObject?.getVideoTracks().length) remote.classList.add('live');
+    hidden = false;
+  };
+}
 const SOON_MS = 1500, LONG_MS = 8000;
 // ask(): the question again. openSettings: our app can open the phone's settings; undefined elsewhere.
 export function initMedia({ $, ask, showToast, openSettings, doc = document, trouble = showCameraTrouble }) {
@@ -73,14 +83,14 @@ export function initMedia({ $, ask, showToast, openSettings, doc = document, tro
   note.append(text, again, shut);
   doc.body.append(note);
   let timer, pressed = false, state = {}, peer = { audio: true, video: true }, theirScreen = false;
-  const waiting = $('status').textContent;
+  const waiting = $('status').textContent, face = createFace($('remote'));
   const show = (words, label, press) => { note.hidden = false; text.textContent = words; again.hidden = !label; again.textContent = label ?? ''; again.onclick = press; };
   shut.onclick = () => { note.hidden = true; };
   const press = () => { pressed = true; ask(); };
   function theirs() {
     const words = peerMedia(peer);
     if (!$('status')) return;
-    if (!peer.video && !theirScreen) $('remote').classList.remove('live');
+    face(peer.video || theirScreen);
     $('status').textContent = words || waiting;
   }
   return {
@@ -256,14 +266,24 @@ export async function endCall({ sock, channel, call, unguard, go, home, homeText
   document.body.replaceChildren(box);
 }
 
-// The other person is looking at another app: their phone stops the camera, and without a word that looks broken.
+// The other person is looking at another app: their phone stops the camera, and without a word that looks broken. Or they are
+// here and their camera sends nothing: it is being opened again (media.js).
 export function initAway() {
-  const el = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'away', hidden: true, textContent: '상대방이 다른 앱을 보고 있어요. 돌아오면 이어져요' }));
+  const el = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'away', hidden: true }));
   el.setAttribute('role', 'status');
-  const show = on => { el.hidden = !on; document.body.classList.toggle('peer-away', on); };
+  let away = false, still = false;
+  const show = () => {
+    const on = away || still;
+    if (on) el.textContent = away ? '상대방이 다른 앱을 보고 있어요. 돌아오면 얼굴이 다시 보여요' : '상대 영상을 다시 연결하고 있어요';
+    el.hidden = !on;
+    document.body.classList.toggle('peer-away', on);
+  };
   return m => {
-    if (m.type === 'peer-away') show(m.away);
-    if (m.type === 'peer-left') show(false);
+    if (m.type === 'peer-away') away = m.away;
+    else if (m.type === 'peer-still') still = m.still;
+    else if (m.type === 'peer-left') away = still = false;
+    else return;
+    show();
   };
 }
 

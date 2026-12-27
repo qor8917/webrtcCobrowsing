@@ -55,6 +55,22 @@ test('a room not open yet (or finished): the page is told, and asks again every 
   assert.deepEqual(got, ['no-room', 'no-room']);
 });
 
+// the customer's page may be there a moment before the agent's: in all the same, and a line lost later is only a line lost
+test('let in only at the second try: a lost connection is resumed, not begun again', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  connect({ room: 'r', role: 'customer', onMessage: () => {} });
+  const first = FakeWS.last;
+  first.open();
+  first.deliver({ type: 'no-room' });
+  t.mock.timers.tick(3000);
+  first.deliver({ type: 'joined' });
+  first.onclose({ code: 1006 });
+  t.mock.timers.tick(1000);
+  assert.notEqual(FakeWS.last, first);
+  FakeWS.last.open();
+  assert.equal(FakeWS.last.sent[0].resume, true);
+});
+
 function fakeVideo({ allowSound }) {
   return { muted: false, playing: false,
     play() { if (!this.muted && !allowSound) return Promise.reject(Object.assign(new Error('blocked'), { name: 'NotAllowedError' }));
@@ -353,6 +369,39 @@ test('the end of a call: the other side falls silent before the microphone goes 
   p.c.close();
   assert.equal(then, 'live');
   assert.equal(p.of('audio').readyState, 'ended');
+});
+
+test('a camera that is on but gives no picture: opened again on the same connection, the microphone left alone; off stays off', async t => {
+  const p = await phone(); t.after(p.undo);
+  const old = p.of('video'), mic = p.of('audio');
+  old.enabled = false;
+  await p.c.mend('camera');
+  assert.deepEqual(p.opened, ['user']);
+  assert.equal(old.readyState, 'ended');
+  assert.notEqual(p.of('video'), old);
+  assert.equal(p.sends('video'), p.of('video'));
+  assert.equal(p.of('video').enabled, false);
+  assert.equal(p.sends('audio'), mic);
+  assert.equal(p.sent.filter(m => m.type === 'call-publish').length, 1);
+});
+
+test('that did not help: a new connection with the same camera and microphone', async t => {
+  const p = await phone(); t.after(p.undo);
+  const cam = p.of('video');
+  await p.c.mend('connection');
+  assert.deepEqual(p.opened, []);
+  assert.equal(p.sent.filter(m => m.type === 'call-publish').length, 2);
+  assert.equal(p.sends('video'), cam);
+});
+
+test('nothing is mended from the background or after the call', async t => {
+  const p = await phone(); t.after(p.undo);
+  p.doc.hidden = true;
+  await p.c.mend('camera'); await p.c.mend('connection');
+  p.doc.hidden = false; p.c.close();
+  await p.c.mend('camera'); await p.c.mend('connection');
+  assert.deepEqual(p.opened, []);
+  assert.equal(p.sent.filter(m => m.type === 'call-publish').length, 1);
 });
 
 test('back from another app with everything running: nothing is opened', async t => {

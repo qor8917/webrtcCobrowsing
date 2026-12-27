@@ -21,6 +21,9 @@ abstract interface class PhoneScreen {
   Future<void> mark(Map<String, Object?> mark);
   Future<void> release();
 
+  /// The call has the microphone or the camera now: it goes on in another app, shared or not.
+  Future<void> callOn();
+
   /// The page of the call is gone: microphone and camera need not go on in another app.
   Future<void> callOver();
 }
@@ -54,6 +57,9 @@ class ScreenShare {
     }
   }
 
+  /// The page of a call was just allowed microphone or camera.
+  Future<void> callOn() => _phone.callOn();
+
   /// The page of the call is gone, and the call with it.
   Future<void> pageLeft() async {
     if (_run != 0) {
@@ -77,6 +83,7 @@ class ScreenShare {
       if (!allowed) return await _end(run, 'denied');
       await _connect(run);
     } catch (e) {
+      if (run == _run) _tell({'type': 'trouble', 'detail': '$e'});
       await _end(run, 'failed');
     } finally {
       done.complete();
@@ -143,6 +150,13 @@ class AndroidScreen implements PhoneScreen {
     if (!_asked && !await Permission.systemAlertWindow.isGranted) {
       _asked = true;
       if (await explainMarks()) await questions.ask(Permission.systemAlertWindow.request);
+    }
+    // Whoever picks a single app has it in front of ours at once. From back there Android starts nothing that uses the microphone,
+    // and stops ours with the call in it: so the call's notification has to be there before the question.
+    try {
+      await callOn().timeout(const Duration(seconds: 3));
+    } catch (e) {
+      debugPrint('call: $e'); // the whole screen can be shared without
     }
     // every time: Android takes one answer for one share
     if (!await Helper.requestCapturePermission()) return false;
@@ -234,6 +248,9 @@ class AndroidScreen implements PhoneScreen {
   }
 
   @override
+  Future<void> callOn() => _android.invokeMethod<void>('call');
+
+  @override
   Future<void> callOver() => _android.invokeMethod<void>('over');
 }
 
@@ -249,6 +266,8 @@ class IosScreen implements PhoneScreen {
   Future<void> mark(Map<String, Object?> mark) async {}
   @override
   Future<void> release() async {}
+  @override
+  Future<void> callOn() async {}
   @override
   Future<void> callOver() async {}
 }

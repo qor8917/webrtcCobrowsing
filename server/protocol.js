@@ -32,6 +32,7 @@ const RULES = {
   leave: [ANY, () => true], // the call's own button: no reconnect grace
   screen: [ANY, m => typeof m.on === 'boolean'], // their own screen goes out in place of their camera
   'screen-marks': [ANY, m => typeof m.on === 'boolean'], // whether what the other side draws can be seen on that phone
+  'screen-trouble': [ANY, m => isStr(m.detail, 300)], // for the log: why our app could not show it
   // our app sends the phone's screen on a connection of its own (web/app-screen.js)
   'screen-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string' && (m.n === undefined || isInt(m.n, 0, 1e9))],
   'share-start': [ANY, () => true],
@@ -63,6 +64,8 @@ const RULES = {
   'screen-asking': [ANY, m => typeof m.on === 'boolean'],
   // for the log: why a picture stands still (web/media.js)
   media: [ANY, m => ['live', 'muted', 'ended', 'off'].includes(m.camera) && ['hidden', 'sending', 'receiving', 'playing', 'self'].every(k => typeof m[k] === 'boolean')],
+  // for the log: what was done about their camera's picture not going out, and whether the camera still gave any
+  mend: [ANY, m => ['camera', 'connection'].includes(m.how) && typeof m.source === 'boolean'],
   // for the log: by which of Android's volumes the other side is heard (web/app-sound.js)
   sound: [ANY, m => ['normal', 'call', 'other'].includes(m.mode) && typeof m.aec === 'boolean' && Array.isArray(m.uses) && m.uses.length <= 4 && m.uses.every(u => ['voice', 'media', 'ring', 'other'].includes(u))],
   'geo-reply': [['customer'], m => isStr(m.id, 16) && typeof m.ok === 'boolean'

@@ -27,5 +27,8 @@ Uri? callPage(Uri home, Map<Object?, Object?> call) {
 
 bool sameServer(Uri page, Uri home) => page.scheme == 'https' && page.host == home.host && page.port == home.port;
 
+/// The page of a call, while it has microphone and camera.
+bool isCall(String? page) => const {'/agent.html', '/customer.html'}.contains(Uri.tryParse(page ?? '')?.path);
+
 /// What the page answered to the phone's back button (window.cobrowseBack): 'stay' when it took care of it. Else out of the app.
 bool staysOnBack(Object answer) => '$answer'.contains('stay');

@@ -159,7 +159,10 @@ class _WebPageState extends State<WebPage> {
     } catch (e) {
       debugPrint('camera and microphone: $e'); // the page must have an answer
     }
-    return allowed ? request.grant() : request.deny();
+    await (allowed ? request.grant() : request.deny());
+    if (!allowed || !isCall(await _web?.currentUrl())) return;
+    // without it Android silences and then stops the app a few seconds after the person looks at another one
+    await _share.callOn().catchError((Object e) => debugPrint('call goes on: $e'));
   }
 
   final _media = MediaAnswers<Permission>(

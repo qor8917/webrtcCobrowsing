@@ -76,7 +76,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     send(conn, { type: 'joined', role, peerPresent: present(room, other(role)), published: Boolean(room.call?.pub[role]) });
     setAway(room, role, false);
     if (room.screen?.[other(role)]) send(conn, peerScreen(room, other(role)));
-    if (!resumed) room.media = { ...room.media, [role]: null };
+    if (!resumed) { room.media = { ...room.media, [role]: null }; room.sending = { ...room.sending, [role]: null }; lookStill(room, role); }
+    if (room.still?.[other(role)]) send(conn, { type: 'peer-still', still: true });
     if (room.media?.[other(role)]) send(conn, { type: 'peer-media', ...room.media[other(role)] });
     if (room.away[other(role)] && present(room, other(role))) send(conn, { type: 'peer-away', away: true });
     if (!resumed) send(room.conns[other(role)], { type: 'peer-joined' });
@@ -105,6 +106,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     room.screen ??= { agent: false, customer: false };
     if (room.screen[role] === on) return;
     room.screen[role] = on;
+    console.log('screen', role, on ? 'shown' : 'over');
+    lookStill(room, role);
     send(room.conns[other(role)], peerScreen(room, role));
     if (room.call) callOp(room, () => fitFace(room, other(role)));
   }
@@ -115,10 +118,21 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     send(room.conns[other(role)], { type: 'peer-away', away });
   }
 
+  // they are here and their camera is on, but no picture comes
+  function lookStill(room, role) {
+    const seen = room.sending?.[role], still = Boolean(seen && !seen.sending && !seen.hidden && seen.camera !== 'off' && room.media?.[role]?.video && !room.screen?.[role]);
+    room.still ??= {};
+    if (Boolean(room.still[role]) === still) return;
+    room.still[role] = still;
+    send(room.conns[other(role)], { type: 'peer-still', still });
+  }
+
   async function leave(room, role, { dropped = false } = {}) {
     room.grace[role] = null;
     room.away[role] = false; // peer-left says it
     if (room.media) room.media[role] = null;
+    if (room.sending) room.sending[role] = null;
+    if (room.still) room.still[role] = false; // peer-left says it
     dropNet(room, role);
     setScreen(room, role, false);
     if (room.share) await stopShare(room, room.share);
@@ -490,12 +504,14 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
           return syncDevice(room);
         }
         case 'net': return onNet(room, conn.role, msg);
-        case 'media': setAway(room, conn.role, msg.hidden); return console.log('media', conn.role, msg.hidden ? 'page hidden,' : 'page shown,', `camera ${msg.camera},`,
+        case 'media': setAway(room, conn.role, msg.hidden); room.sending = { ...room.sending, [conn.role]: msg }; lookStill(room, conn.role); return console.log('media', conn.role, msg.hidden ? 'page hidden,' : 'page shown,', `camera ${msg.camera},`,
           msg.sending ? 'sending,' : 'NOT sending,', msg.receiving ? 'receiving,' : 'NOT receiving,', msg.playing ? 'playing' : 'NOT playing', msg.self ? '' : '(own picture stands still)');
+        case 'mend': return console.log('mend', conn.role, `opens the ${msg.how} again, the camera`, msg.source ? 'gives pictures' : 'gives none');
         case 'sound': return console.log('sound', conn.role, `phone in ${msg.mode} mode, heard by`, msg.uses.join(' and ') || 'nothing', msg.aec ? '' : '(no echo canceller of its own)');
         case 'my-media': {
           const { asking, audio, video } = msg;
           room.media = { ...room.media, [conn.role]: { asking, audio, video } };
+          lookStill(room, conn.role);
           console.log('allowed', conn.role, asking ? 'being asked' : `microphone ${audio ? 'yes' : 'NO'}, camera ${video ? 'yes' : 'NO'}`);
           return send(room.conns[other(conn.role)], { type: 'peer-media', asking, audio, video });
         }
@@ -504,6 +520,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
           setScreen(room, conn.role, msg.on);
           if (msg.on) return;
           return callOp(room, async () => { await dropScreen(room, conn.role, { look: true }); await subscribe(room, other(conn.role)); });
+        case 'screen-trouble': return console.log('screen', conn.role, 'trouble', JSON.stringify(msg.detail));
         case 'screen-marks': return setMarks(room, conn.role, msg.on);
         case 'screen-publish': return callOp(room, () => publishScreen(room, conn.role, msg.jsep, msg.n));
         case 'share-start': return startShare(room);

@@ -10,12 +10,12 @@ export function connect({ room, role, onMessage }) {
     const mine = ws, join = () => mine.send(JSON.stringify({ type: 'join', room, role, ...(resume && { resume: true }) }));
     ws.onopen = () => {
       join();
-      resume = true;
       queue.splice(0).forEach(s => ws.send(s));
     };
     // handlers are async (SDP/ICE); run them in arrival order
     ws.onmessage = e => {
       const m = JSON.parse(e.data);
+      if (m.type === 'joined') resume = true; // not before: the first try may find no room yet
       // not open yet, finished, or the server restarted and the agent isn't back: keep asking
       if (m.type === 'no-room') { resume = false; setTimeout(() => { if (mine === ws && ws.readyState === 1) join(); }, 3000); }
       chain = chain.then(() => onMessage(m)).catch(console.error);
@@ -178,11 +178,12 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
   // A phone takes the camera, and a little later the microphone, from a page in the background or for another app. They
   // do not always come back by themselves: the other side then keeps looking at a picture that stands still.
   const lost = t => t.readyState === 'ended' || t.muted;
-  async function revive() {
+  // still: the camera says it is on but gives no picture (media.js)
+  async function revive({ still = false } = {}) {
     if (closed || switching || doc?.hidden) return;
     switching = true;
     let failed = null;
-    const gone = stream.getTracks().filter(lost).sort((a, b) => a.kind.localeCompare(b.kind)); // the microphone first
+    const gone = stream.getTracks().filter(t => lost(t) || (still && t.kind === 'video')).sort((a, b) => a.kind.localeCompare(b.kind)); // the microphone first
     for (const old of gone) {
       const { kind } = old;
       try { // each by itself: without the camera there is still the voice
@@ -206,17 +207,23 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     }
     switching = false;
     if (gone.length) trouble = failed;
-    if (failed && failed.name !== 'NotAllowedError') setTimeout(revive, 3000); // something else still has it
+    if (failed && failed.name !== 'NotAllowedError') setTimeout(() => revive(), 3000); // something else still has it
     if (heard() !== told) say(); // the page may have said that they are off
     tellGate();
   }
-  const guard = t => { t.onended = revive; }; // not called for our own stop()
+  const guard = t => { t.onended = () => revive(); }; // not called for our own stop()
   // what does come back by itself needs a moment
   doc?.addEventListener?.('visibilitychange', () => {
     if (doc.hidden) return;
     for (const v of [localVideo, remoteVideo]) if (v.paused && v.srcObject) v.play().catch(() => {});
-    setTimeout(revive, 1500);
+    setTimeout(() => revive(), 1500);
   });
+
+  // no picture goes out though it should: the camera again, or a new connection for both
+  async function mend(how) {
+    if (closed || switching || screen || doc?.hidden) return;
+    return how === 'camera' ? revive({ still: true }) : publish();
+  }
 
   const camera = async video => (await navigator.mediaDevices.getUserMedia({ video })).getTracks()[0];
 
@@ -284,6 +291,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     askMedia,
     get stream() { return stream; },
     switchCamera,
+    mend,
     startScreen,
     stopScreen,
     get voice() { return gate.heard; },

@@ -37,6 +37,8 @@ class FakePhone implements PhoneScreen {
 
   @override
   Future<void> callOver() async => log.add('over');
+  @override
+  Future<void> callOn() async => log.add('on');
 }
 
 void main() {
@@ -66,6 +68,16 @@ void main() {
     ]);
     expect(phone.log, ['capture', 'release']);
   });
+  test('the phone does not let it: the page hears that, and why, for the log', () async {
+    final (share, phone, told) = make();
+    phone.answer_ = Completer()..completeError('SecurityException');
+    await share.onMessage({'type': 'screen-start'});
+    expect(told, [
+      {'type': 'trouble', 'detail': 'SecurityException'},
+      {'type': 'off', 'why': 'failed'},
+    ]);
+    expect(phone.log.last, 'release');
+  });
   test('ended from the status bar: the page is told; a second start asks anew', () async {
     final (share, phone, told) = make();
     await share.onMessage({'type': 'screen-start'});
@@ -92,6 +104,12 @@ void main() {
     expect(phone.log.sublist(phone.log.length - 2), ['release', 'over']);
     await share.pageLeft();
     expect(phone.log.where((l) => l == 'release').length, 1);
+  });
+  test('a call goes on in another app without any sharing: from its microphone on, until its page is gone', () async {
+    final (share, phone, _) = make();
+    await share.callOn();
+    await share.pageLeft();
+    expect(phone.log, ['on', 'over']);
   });
   test('ended while in another app: the call goes on, until its page is gone', () async {
     final (share, phone, _) = make();

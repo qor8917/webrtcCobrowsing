@@ -185,6 +185,28 @@ test('the other side is told when someone leaves the page for another app, and w
   assert.deepEqual(away(c), []);
 });
 
+// back from a screen share a phone's camera may send nothing for a while: a face standing still looks like a broken call
+test('the other side is told while a face does not come, but not when a screen, an absence or no camera explains it', async () => {
+  const media = o => ({ type: 'media', hidden: false, camera: 'live', sending: true, receiving: true, playing: true, self: true, ...o });
+  const still = () => a.sent.filter(m => m.type === 'peer-still').map(m => m.still);
+  const has = video => rooms.onClientMessage(c, { type: 'my-media', asking: false, audio: true, video });
+  await rooms.onClientMessage(c, media({ sending: false }));
+  assert.deepEqual(still(), [], 'no camera allowed yet');
+  await has(true);
+  assert.deepEqual(still(), [true]);
+  await rooms.onClientMessage(c, media({ sending: false, hidden: true }));
+  assert.deepEqual(still(), [true, false], 'away says it');
+  await rooms.onClientMessage(c, { type: 'screen', on: true });
+  await rooms.onClientMessage(c, media({ sending: false }));
+  assert.deepEqual(still(), [true, false], 'their screen is what is looked at');
+  await rooms.onClientMessage(c, { type: 'screen', on: false });
+  assert.deepEqual(still(), [true, false, true]);
+  await rooms.onClientMessage(c, media());
+  assert.deepEqual(still(), [true, false, true, false]);
+  await rooms.onClientMessage(c, media({ sending: false, camera: 'off' }));
+  assert.equal(still().length, 4, 'turned off by the person');
+});
+
 test('an in-app browser cuts the connection at once: away too, also for who comes in meanwhile; back on joining', async () => {
   const away = x => x.sent.filter(m => m.type === 'peer-away').map(m => m.away);
   await rooms.onClientClose(a);
