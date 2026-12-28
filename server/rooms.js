@@ -99,6 +99,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     room.noMarks ??= {};
     if (Boolean(room.noMarks[role]) === !on) return;
     room.noMarks[role] = !on;
+    console.log('screen', role, on ? 'marks can be seen on that phone' : 'marks NOT allowed on that phone: the other side gets no drawing button');
     if (room.screen?.[role]) send(room.conns[other(role)], peerScreen(room, role));
   }
   // someone shows their own screen in place of their camera: small writing needs more than a face
@@ -106,6 +107,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     room.screen ??= { agent: false, customer: false };
     if (room.screen[role] === on) return;
     room.screen[role] = on;
+    room.drawn = false;
     console.log('screen', role, on ? 'shown' : 'over');
     lookStill(room, role);
     send(room.conns[other(role)], peerScreen(room, role));
@@ -373,7 +375,11 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     const { n, ...rest } = msg;
     if (n > input.next) console.error(`input: ${n - input.next} lost from ${role}`);
     input.next = n + 1;
-    if (rest.type === 'mark') { if (room.share?.ready || room.screen?.agent || room.screen?.customer) send(room.conns[other(role)], rest); return; } // for the other person, not the page
+    if (rest.type === 'mark') { // for the other person, not the page
+      if (!room.drawn && (room.screen?.agent || room.screen?.customer)) { room.drawn = true; console.log('screen first mark by', role); }
+      if (room.share?.ready || room.screen?.agent || room.screen?.customer) send(room.conns[other(role)], rest);
+      return;
+    }
     toBrowser(room, role, rest);
   }
 

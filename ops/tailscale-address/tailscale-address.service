@@ -1,0 +1,12 @@
+[Unit]
+Description=Restart Tailscale when its address is missing after a start of this PC
+Wants=network-online.target
+After=network-online.target tailscaled.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tailscale-address-check
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
