@@ -125,12 +125,14 @@ const SPRING = new RegExp('(?<![\\p{L}\\p{N}])(?:'
   + `|(?<=\\d\\s?년도?\\s)봄(?=${END})`
   + `|봄(?=(?:${AFTER})+(?![\\p{L}\\p{N}]))`
   + '|(?<!(?:거|것|걸|건|을|를|는|은|도|랑)\\s)봄(?=\\s*(?:사진|날)))', 'gu');
-// Christmas is the day unless a thing of the season is one of the next two words (a tree, a red hat), or the question
-// is about the time around it. A particle on the word ("크리스마스에 트리 앞") makes it the day again.
+// Christmas is the day unless a thing of the season follows it, with only describing words between ("크리스마스 트리",
+// "크리스마스 빨간 모자"), or the question is about the time around it. Any other word between them, or a particle on
+// the word itself, makes it the day: "크리스마스 아침 선물", "크리스마스에 트리 앞".
 const CHRISTMAS_THINGS = '트리|장식|모자|머리띠|꼬깔|고깔|화환|루돌프|옷|선물|리스|케이크|카드|양말|인형|노래|캐럴|분위기|느낌|담요|스웨터|리본|목도리|조끼|망토|오너먼트|전구|쿠키|소품|의상|컨셉|풍|배경|방석|쿠션|장난감|산타';
+const DESCRIBING = '[^\\s]*(?:색|빨간|빨강|파란|파랑|노란|노랑|하얀|까만|검은|검정|초록|분홍|핑크|쁜|운|한)|흰|큰|작은|긴|짧은';
 const AROUND = '(?:전|후|뒤)(?:에|날|부터|까지|쯤)?(?![\\p{L}])|다음|지나|지난|직전|직후|이전|이후';
 const christmas = names => new RegExp(`(?<![\\p{L}\\p{N}])(?:${names})`
-  + `(?!절?(?:\\s*이브)?(?:용|의)?(?:\\s*|\\s+[^\\s]+\\s+)(?:${CHRISTMAS_THINGS}))`
+  + `(?!절?(?:용|의)?(?:\\s+(?:${DESCRIBING}))*\\s*(?:${CHRISTMAS_THINGS}))`
   + `(?!절?(?:\\s*(?:날|때|당일))?\\s*(?:${AROUND}))`, 'gu');
 
 // "3일 전", "3일 동안" count time, they do not name it. A year of four digits is always a year, unless the question is

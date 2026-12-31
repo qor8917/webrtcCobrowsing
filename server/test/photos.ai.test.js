@@ -359,6 +359,24 @@ test('review 3: before or after christmas is not christmas, the eve is', async (
     ['성탄절 아침 까미', { cats: ['까미'], when: { event: 'christmas' } }]], { when: null });
 });
 
+test('review 4: only describing words between 크리스마스 and a thing make it about the thing', async () => {
+  const day = { when: { event: 'christmas' } };
+  await either([
+    ['작년 크리스마스 아침 선물 뜯는 까미', { cats: ['까미'], when: { year: 'last', event: 'christmas' } }],
+    ['크리스마스 아침 선물상자에 들어간 까미', { cats: ['까미'], ...day }],
+    ['크리스마스 때 인형 안고 자던 거', day],
+    ['크리스마스 때 방석에서 자던 까미', { cats: ['까미'], ...day }],
+    ['크리스마스 소파에서 담요 덮고 자던 거', day],
+    ['작년 크리스마스 집에서 옷 입은 까미', { cats: ['까미'], when: { year: 'last', event: 'christmas' } }],
+    ['크리스마스 까미가 자는', { cats: ['까미'], ...day }], ['크리스마스 이브 선물 뜯는 거', day],
+  ], { when: null });
+  await either([
+    ['크리스마스 트리 앞에 있는 나비', { cats: ['나비'] }], ['크리스마스 모자 쓴 까미', { cats: ['까미'] }],
+    ...['크리스마스 머리띠', '크리스마스 빨간색 옷', '크리스마스 새빨간 모자', '크리스마스 작은 빨간 모자', '크리스마스 귀여운 양말',
+      '크리스마스 따뜻한 담요', '크리스마수 초록 리본'].map(q => [q, {}]),
+  ], { when: { event: 'christmas' } });
+});
+
 test('review 3: the model\'s christmas needs the word or a near miss of it', async () => {
   await either([['크리스탈 그릇 옆', {}], ['크리스 아저씨 사진', {}]], { when: { event: 'christmas' } });
   await cases(['크리스마수 사진', '크리쓰마스', '크리스머스 때', '클스마스 사진', '이브에 찍은 거', 'xmas 사진'].map(q => [q, { when: { event: 'christmas' } }]),
