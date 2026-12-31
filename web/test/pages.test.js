@@ -31,10 +31,10 @@ test('두 페이지 모두 같은 버튼을 가진다: 사진은 서버가 말�
   }
 });
 
-// The place kept for the face beside the words is worth nothing if the face stands elsewhere
-test('photos: the small picture is not where it was dragged to', () => {
+// Wherever our own picture was dragged, it would lie over the sheet's buttons
+test('photos: the small picture is not over them', () => {
   const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
-  assert.match(css.match(/\.photos #remote\.live, \.photos #local \{[^}]*\}/)[0], /translate: none/);
+  assert.match(css, /^\.photos #local \{ display: none; \}/m);
 });
 
 // Android's WebView (our app) puts a play button of its own over a video that has no poster until its first frame

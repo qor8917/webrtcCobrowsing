@@ -6,17 +6,28 @@
 /* every button that stands out: the logo's colours, lit from above as it is. White text needs the darker green, a white icon does not */
 :root { --blue-fill: linear-gradient(165deg, #3B6BF0, #2457D6 45%, #1A3FA8); --call-fill: linear-gradient(165deg, #0D8762, #0B7757 45%, #075A44); --call-icon: linear-gradient(165deg, #16A579, #0E8A64 50%, #08674D);
   --end-fill: linear-gradient(165deg, #D23F33, #BF352A 50%, #96231A); --plain-fill: linear-gradient(165deg, #FFFFFF, #EDF2FC 50%, #CBD8F0); }
+/* the call: dark glass over the picture. The tint alone keeps white words readable over a white page; the blur is the look */
+:root { --tint: rgba(16, 22, 42, .6); --tint-words: rgba(16, 22, 42, .66); --frost: blur(20px) saturate(1.6);
+  --rim: inset 0 1px 0 rgba(255,255,255,.38), inset 0 0 0 1px rgba(255,255,255,.13), inset 0 -10px 20px -12px rgba(255,255,255,.16);
+  --lift: 0 14px 34px rgba(3,7,20,.4), 0 2px 6px rgba(3,7,20,.28); --ease: cubic-bezier(.2,.8,.25,1); }
+@media (prefers-reduced-transparency: reduce) { :root { --tint: #1B2440; --tint-words: #1B2440; --frost: none; } }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { :root { --tint: rgba(20,28,52,.9); --tint-words: rgba(20,28,52,.94); } }
 html { -webkit-tap-highlight-color: transparent; } /* a phone's blue box over whatever is tapped */
 body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #eee; }
 button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; background: var(--blue-fill); color: #fff; cursor: pointer; }
 button:disabled { background: #555; cursor: default; }
 .hidden { display: none !important; }
 /* the call: the other side fills the screen, our own picture is small at the top left, the buttons are at the bottom */
-.call { --bar: calc(84px + var(--safe-bottom)); height: 100dvh; overflow: hidden; }
-#remote { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #111; }
+.call { --bar: calc(84px + var(--safe-bottom)); --floor: var(--bar); --mid: 50%; height: 100dvh; overflow: hidden; background: radial-gradient(120% 80% at 20% 0%, #34436F, transparent 70%), linear-gradient(200deg, #1A2342, #0C1122); }
+/* --floor: what stands at the bottom of a call, the line for the photos included */
+.call:has(#photo:not([hidden])):not(.full) { --floor: calc(var(--bar) + 62px); }
+#bar, #photo, #panel, #drawing, #photos, #photo-say, .away, .cb-toast, .net, .media-note, .call .ask, #more { background: var(--tint-words); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); box-shadow: var(--rim), var(--lift); color: #fff; }
+#bar, #photo, #photos { background: var(--tint); }
+.full #bar { background: var(--tint-words); } /* a shared page is mostly white */
+#remote { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: translate .4s var(--ease), width .4s var(--ease); }
 #local, .sharing #remote, .my-screen #remote, #more { --w: clamp(96px, 24vw, 220px); }
 #local, .sharing #remote, .my-screen #remote { position: fixed; inset: calc(12px + var(--safe-top)) auto auto 12px; width: var(--w); height: auto; max-height: 35vh;
-  object-fit: cover; border-radius: 12px; background: #000; z-index: 20; box-shadow: 0 2px 10px rgba(0,0,0,.4);
+  object-fit: cover; border-radius: 18px; background: #000; z-index: 20; box-shadow: 0 0 0 1px rgba(255,255,255,.28), var(--lift); transition: none;
   translate: var(--dx, 0) var(--dy, 0); touch-action: none; cursor: grab; }
 #local.dark { opacity: .6; }
 /* our own screen while we show it: the big picture, as they see it */
@@ -24,35 +35,35 @@ button:disabled { background: #555; cursor: default; }
 #status { position: fixed; inset: 0; margin: auto; width: min(360px, calc(100% - 48px)); height: fit-content; text-align: center; font-size: 17px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
 #remote:not(.live) { opacity: 0; } /* the last picture of a camera that is off now; the voice goes on */
 #remote.live + #status, .sharing #status, .my-screen #status { display: none; }
-#bar { position: fixed; inset: auto 0 0 0; height: var(--bar); padding-bottom: var(--safe-bottom); z-index: 30;
-  display: flex; align-items: center; justify-content: center; gap: var(--gap); --gap: clamp(6px, 2.4vw, 16px); background: linear-gradient(transparent, rgba(0,0,0,.6)); }
+#bar { position: fixed; left: var(--mid); translate: -50% 0; bottom: calc(12px + var(--safe-bottom)); height: calc(var(--bar) - 12px - var(--safe-bottom)); width: max-content; padding: 0 10px; border-radius: 36px; z-index: 30;
+  display: flex; align-items: center; justify-content: center; gap: var(--gap); --gap: clamp(6px, 2.2vw, 12px); transition: opacity .22s, visibility .22s, left .4s var(--ease); }
 /* a share has the whole screen: the buttons lie over it only when asked for (web/ui.js initSmall) */
 .full.quiet #bar { visibility: hidden; opacity: 0; }
 .icon svg { width: 26px; height: 26px; display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.round { width: 56px; height: 56px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: var(--plain-fill); color: #16213E; box-shadow: 0 2px 10px rgba(0,0,0,.35); }
-#bar .round { --size: min(56px, (100vw - 24px - 5 * var(--gap)) / 6); width: var(--size); height: var(--size); } /* six fit on any phone */
+.round { width: 56px; height: 56px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(255,255,255,.17); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.42), inset 0 -6px 12px -8px rgba(0,0,0,.4), 0 3px 8px rgba(3,7,20,.22); transition: scale .15s, background-color .2s; }
+.round:active:enabled, .tile:active:enabled, #photo:active { scale: .94; }
+#bar .round { --size: min(52px, (100vw - 40px - 5 * var(--gap)) / 6); width: var(--size); height: var(--size); } /* six fit on any phone */
 .round[hidden], .tile[hidden] { display: none; }
 .round:hover:enabled, .tile:hover:enabled { filter: brightness(1.06); }
 .call button:focus-visible { outline: 3px solid #8ab4f8; outline-offset: 2px; }
 .call button:disabled { opacity: .5; }
 .round.leave, .round.off { background: var(--end-fill); color: #fff; }
 .round[aria-expanded=true], .round[aria-pressed=true] { background: var(--blue-fill); color: #fff; }
-/* settings: from the middle of the screen down to the buttons */
-#panel { position: fixed; top: 50%; bottom: var(--bar); left: 50%; transform: translateX(-50%); width: min(520px, calc(100% - 24px)); z-index: 29;
-  display: flex; flex-wrap: wrap; gap: 12px; align-content: flex-start; justify-content: center; padding: 16px; overflow: auto;
-  background: rgba(32,33,36,.96); border-radius: 20px; }
-.tile { width: 132px; padding: 18px 8px; border-radius: 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; background: #3a3d42; font-size: 15px; } .tile.off { background: #d93025; }
+/* settings: a sheet right above the buttons, as tall as what is in it */
+#panel { position: fixed; bottom: calc(var(--floor) + 10px); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 24px); max-height: calc(100dvh - var(--floor) - 24px - var(--safe-top)); z-index: 29;
+  display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; padding: 14px; overflow: auto; border-radius: 28px; }
+.tile { width: 104px; padding: 16px 8px; border-radius: 18px; display: flex; flex-direction: column; align-items: center; gap: 10px; background: rgba(255,255,255,.13); box-shadow: inset 0 1px 0 rgba(255,255,255,.3); font-size: 15px; word-break: keep-all; transition: scale .15s; } .tile.off { background: #C5342A; }
 .ended { height: 100%; display: grid; place-content: center; gap: 14px; text-align: center; }
 .ended h1 { font-size: 22px; }
 /* a phone's camera picture is tall: whole on a wide window, not a strip out of its middle */
 @media (min-width: 701px) { #remote { object-fit: contain; } }
-@media (max-height: 500px) { .call { --bar: calc(60px + var(--safe-bottom)); } #bar .round { --size: 46px; } #panel { padding: 12px; } }
+@media (max-height: 500px) { .call { --bar: calc(60px + var(--safe-bottom)); } #bar .round { --size: 42px; } #panel { padding: 10px; } }
 
 /* during a share the shared browser takes the whole screen and the small picture shows the other side */
 .sharing:has(#remote.live) #local, .sharing #remote:not(.live), .my-screen #remote:not(.live), .call:not(.full) #more { display: none; }
 #more { position: fixed; top: calc(16px + var(--safe-top)); left: calc(12px + var(--w) - 32px); width: 28px; height: 28px; padding: 0; border-radius: 50%;
-  display: grid; place-items: center; background: var(--plain-fill); box-shadow: 0 1px 6px rgba(0,0,0,.4); z-index: 21; translate: var(--dx, 0) var(--dy, 0); }
-#more svg { width: 18px; height: 18px; fill: #16213E; stroke: none; }
+  display: grid; place-items: center; z-index: 21; translate: var(--dx, 0) var(--dy, 0); }
+#more svg { width: 18px; height: 18px; fill: #fff; stroke: none; }
 
 /* shared browser */
 .cb { display: flex; flex-direction: column; position: relative; background: #fff; color: #202124; }
@@ -73,14 +84,13 @@ button:disabled { background: #555; cursor: default; }
 .cb-marks .gone { opacity: 0; transition: opacity .4s; }
 .call:not(.full) #draw { display: none; }
 #drawing { position: fixed; left: 50%; bottom: calc(var(--bar) + 8px); translate: -50% 0; z-index: 28; width: max-content; max-width: calc(100% - 24px); border-radius: 20px;
-  padding: 12px 20px; background: rgba(22, 33, 62, .94); color: #fff; font-size: 15px; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; box-shadow: 0 2px 12px rgba(0,0,0,.3); }
+  padding: 12px 20px; font-size: 15px; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
 #drawing[hidden] { display: none; }
 #drawing b { margin-left: 8px; color: #ffab91; }
 /* over the other side's picture that stands still; during a share that picture is small, so below the top edge */
 /* What the page has to say: one look, never wider than the screen, never cut. width: max-content, because a box that starts
    in the middle of the screen would otherwise get only half of it */
 .away, .cb-toast, .cb-unmute { position: fixed; left: 50%; translate: -50% 0; width: max-content; max-width: min(440px, calc(100vw - 24px)); word-break: keep-all; overflow-wrap: anywhere; text-align: center; text-wrap: balance; line-height: 1.45; }
-.away, .cb-toast, .net { background: rgba(22, 33, 62, .94); color: #fff; box-shadow: 0 2px 12px rgba(0,0,0,.3); }
 .away { top: 45%; translate: -50% -50%; z-index: 22; padding: 14px 20px; border-radius: 20px; font-size: 16px; pointer-events: none; }
 .away[hidden], .peer-away #status { display: none; }
 .sharing .away, .my-screen .away { top: auto; bottom: calc(var(--bar) + 60px); translate: -50% 0; font-size: 14px; padding: 10px 16px; }
@@ -95,7 +105,7 @@ button:disabled { background: #555; cursor: default; }
 .net.brief { padding: 6px; }
 .net.brief span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* above the buttons; during a share at the top, where neither the buttons nor a keyboard can cover it */
-.cb-toast { bottom: calc(var(--bar, 84px) + 12px); padding: 12px 20px; border-radius: 20px; z-index: 60; font-size: 15px; pointer-events: none; }
+.cb-toast { bottom: calc(var(--floor, 84px) + 12px); padding: 12px 20px; border-radius: 20px; z-index: 60; font-size: 15px; pointer-events: none; }
 .full .cb-toast { bottom: auto; top: calc(12px + var(--safe-top)); }
 
 /* The picture keeps its own shape in the room there is, whatever size the customer's device is at the moment. */
@@ -134,55 +144,86 @@ button:disabled { background: #555; cursor: default; }
 .ask { overflow-wrap: anywhere; } .ask h2 { margin: 0; font-size: 20px; line-height: 1.3; } .ask p { margin: 6px 0 20px; color: #56617E; }
 .ask div { display: flex; flex-wrap: wrap; gap: 10px; } .ask button { flex: 1 1 120px; min-height: 52px; border-radius: 14px; background: #DDE5F3; color: #16213E; font-weight: 700; } .ask #leave-yes { background: var(--end-fill); color: #fff; } .ask.calm #leave-yes { background: var(--blue-fill); }
 
+.call .ask { border-radius: 28px; } .call .ask::backdrop { background: rgba(6, 10, 24, .4); } .call .ask p { color: #D5DDF0; }
+.call .ask button { background: rgba(255,255,255,.17); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.35); } .call .ask #leave-yes { background: var(--end-fill); } .call .ask.calm #leave-yes { background: var(--blue-fill); }
+
 /* what the person has not allowed: beside the call, never over the buttons */
-.media-note { position: fixed; z-index: 58; left: 50%; translate: -50% 0; bottom: calc(var(--bar, 84px) + 12px); width: min(440px, calc(100vw - 24px)); box-sizing: border-box; padding: 14px 16px; border-radius: 20px; background: rgba(22, 33, 62, .96); color: #fff; box-shadow: 0 2px 12px rgba(0,0,0,.3);
+.media-note { position: fixed; z-index: 58; left: 50%; translate: -50% 0; bottom: calc(var(--floor, 84px) + 12px); width: min(440px, calc(100vw - 24px)); box-sizing: border-box; padding: 14px 16px; border-radius: 24px;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; font-size: 15px; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
 .media-note[hidden], .media-note [hidden] { display: none; } .media-note p { flex: 1 1 100%; margin: 0; }
 .media-note button { min-height: 44px; padding: 8px 18px; border: 0; border-radius: 22px; background: #fff; color: #16213E; font: 700 15px/1.3 system-ui, sans-serif; cursor: pointer; } .media-note .shut { background: none; color: #fff; }
 .full .media-note { bottom: auto; top: calc(12px + var(--safe-top)); }
 
-/* the cat photos (web/photo-view.js): over the big face, which becomes the small picture as during a share, but of a fixed
-   size, so that the words beside it know their place. --vt, --kb, --foot: what a phone's keyboard leaves of the screen */
-.call { --face: clamp(84px, 17vh, 170px); }
-/* always in that place, wherever it was dragged: it would lie over the ✕ (initSmall in web/ui.js lets nobody drag it here) */
-.photos #remote.live, .photos #local { width: calc(var(--face) * .8); height: var(--face); max-height: none; translate: none; cursor: default; }
-.photos #remote.live { position: fixed; inset: calc(12px + var(--safe-top)) auto auto 12px; object-fit: cover; border-radius: 12px; background: #000; z-index: 20; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
-.photos:has(#remote.live) #local { display: none; }
-#photos { position: fixed; inset: var(--vt, 0px) 0 calc(var(--kb, 0px) + var(--foot, var(--bar))); z-index: 12; display: flex; flex-direction: column; background: #111; font-size: 15px; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
-#photos [hidden], #photos[hidden], #photo-form[hidden] { display: none; }
-.photos-top { flex: none; display: flex; align-items: flex-start; gap: 8px; min-height: calc(var(--face) + 24px + var(--safe-top)); max-height: 50%; padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right)) 12px calc(var(--face) * .8 + 24px); }
+/* the cat photos (web/photo-view.js): a sheet of glass over the lower part of the face, which moves up to stay in sight; beside
+   it where the screen is wide or low. --vt, --kb, --foot: what a phone's keyboard leaves of the screen */
+/* the line above the buttons: a tap makes it the field to write in */
+#photo { position: fixed; left: var(--mid); translate: -50% 0; bottom: calc(var(--bar) + 10px); z-index: 27; display: flex; align-items: center; gap: 10px; width: min(330px, calc(100% - 24px)); height: 48px; padding: 0 18px; border-radius: 24px;
+  color: #E9EEFB; font-size: 16px; text-align: left; transition: opacity .22s, visibility .22s, scale .15s, left .4s var(--ease); }
+#photo svg { width: 22px; height: 22px; }
+#photo[hidden], .full #photo, #photos [hidden], #photos[hidden], #photo-form[hidden] { display: none; }
+.photo-asking #bar, .photo-asking #photo { visibility: hidden; opacity: 0; } /* they keep their place: others measure by it */
+.photos #local { display: none; } /* wherever it was dragged, it would lie over the sheet's buttons */
+.photos #remote.live { translate: 0 -22%; }
+#photos { --most: 46dvh; position: fixed; inset: auto 10px calc(var(--kb, 0px) + var(--foot, calc(var(--floor) + 8px))); z-index: 12; border-radius: 28px; overflow: hidden;
+  height: min(var(--most), calc(100dvh - var(--vt, 0px) - var(--kb, 0px) - var(--foot, var(--floor)) - 60px - var(--safe-top))); display: flex; flex-direction: column; font-size: 15px; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
+.photo-asking #photos { --most: 58dvh; }
+#photos:has(.photos-big:not([hidden])) { --most: 62dvh; }
+.photos-top { flex: none; display: flex; align-items: flex-start; gap: 8px; max-height: 50%; padding: 12px 12px 8px; }
 .photos-said { flex: 1; min-width: 0; max-height: 100%; overflow: auto; }
 .photos-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.photos-note { margin: 8px 0 0; color: #FFDD94; }
-.photos-note:empty, #photos .photos-none:empty, #photo-say:empty { margin: 0; padding: 0; background: none; box-shadow: none; }
-#photos .photos-chip, .photos-back, .photos-x { min-height: 44px; border-radius: 22px; background: #2B3650; color: #fff; }
+.photos-note { margin: 8px 4px 0; color: #FFDD94; }
+.photos-note:empty, #photos .photos-none:empty { margin: 0; padding: 0; }
+#photo-say:empty { display: none; }
+#photos .photos-chip, .photos-back, .photos-x { min-height: 44px; border-radius: 22px; background: rgba(255,255,255,.13); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+#photos button:focus-visible { outline-offset: -3px; } /* the sheet's edge would cut it */
 #photos .photos-x { flex: none; width: 44px; padding: 0; font-size: 18px; }
 .photos-body { flex: 1; min-height: 0; position: relative; }
-.photos-list { height: 100%; overflow: auto; overscroll-behavior: contain; padding: 0 12px 12px; }
-.photos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(max(150px, 14vw), 40%), 1fr)); gap: 8px; }
-.photo-tile { position: relative; padding: 0; aspect-ratio: 1; min-width: 0; border-radius: 12px; overflow: hidden; background: #262A33; }
+/* the photos fade out at the edges instead of being cut */
+.photos-list { height: 100%; overflow: auto; overscroll-behavior: contain; padding: 8px 12px 20px; scrollbar-width: none; transition: opacity .25s;
+  -webkit-mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 24px), transparent); }
+.photos-list[inert] { visibility: hidden; opacity: 0; }
+.photos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(max(140px, 12vw), 40%), 1fr)); gap: 8px; }
+.photo-tile { position: relative; padding: 0; aspect-ratio: 1; min-width: 0; border-radius: 18px; overflow: hidden; background: rgba(255,255,255,.1); box-shadow: 0 4px 12px rgba(3,7,20,.3); }
 .photo-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.photo-tile::before { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 1px 0 rgba(255,255,255,.4), inset 0 0 0 1px rgba(255,255,255,.12); }
 .photo-tile.gone img { visibility: hidden; }
-.photo-tile.gone::after { content: '볼 수 없어요'; position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; color: #C9D2E6; }
-.photos-none { margin: 0; padding: 32px 12px; text-align: center; color: #C9D2E6; font-size: 17px; }
+.photo-tile.gone::after { content: '볼 수 없어요'; position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; color: #DCE3F4; }
+.photos-none { margin: 0; padding: 32px 12px; text-align: center; color: #DCE3F4; font-size: 17px; }
 .photos-more { display: block; margin: 12px auto 0; min-height: 48px; padding: 8px 28px; border-radius: 24px; }
-.photos-big { position: absolute; inset: 0; background: #111; display: grid; place-items: center; }
+.photos-big { position: absolute; inset: 0 12px 12px; display: grid; place-items: center; }
 .photos-big img, .photos-big canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-#photo-form { position: fixed; inset: auto 0 var(--kb, 0px); z-index: 31; display: flex; align-items: center; gap: 8px; background: #16213E; padding: 10px max(12px, (100vw - 760px) / 2) max(10px, var(--safe-bottom) - var(--kb, 0px)); }
-#photo-form .round { flex: none; width: 44px; height: 44px; } #photo-form .round svg { fill: currentColor; stroke: none; }
-.photo-text { flex: 1; min-width: 0; min-height: 48px; padding: 8px 16px; border: 0; border-radius: 24px; background: #fff; color: #16213E; font: 17px/1.3 system-ui, sans-serif; } /* under 16px an iPhone zooms in */
-#photo-form [type=submit] { flex: none; min-height: 48px; padding: 8px 18px; border-radius: 24px; }
-.photo-asking #bar { visibility: hidden; } /* it keeps its place: others measure by it */
-#photo-say { position: fixed; left: 50%; translate: -50% 0; bottom: calc(var(--kb, 0px) + var(--foot, var(--bar)) + 12px); z-index: 57; margin: 0; width: max-content; max-width: min(440px, calc(100vw - 24px)); padding: 12px 20px; border-radius: 20px;
-  background: rgba(22, 33, 62, .94); color: #fff; box-shadow: 0 2px 12px rgba(0,0,0,.3); font-size: 15px; line-height: 1.45; text-align: center; word-break: keep-all; overflow-wrap: anywhere; pointer-events: none; }
-/* what else has something to say makes room: no keyboard, and not the button that closes the photos */
+/* the box is as wide as the screen and measured (--foot); the glass is drawn inside it */
+#photo-form { --side: max(10px, (var(--room, 100vw) - 620px) / 2); --under: max(10px, var(--safe-bottom) - var(--kb, 0px)); position: fixed; inset: auto 0 var(--kb, 0px); z-index: 31; display: flex; align-items: center; gap: 6px; padding: 16px calc(var(--side) + 8px) calc(var(--under) + 8px); pointer-events: none; }
+#photo-form::before { content: ''; position: absolute; inset: 8px var(--side) var(--under); border-radius: 32px; background: var(--tint-words); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); box-shadow: var(--rim), var(--lift); }
+#photo-form:focus-within::before { box-shadow: var(--rim), 0 0 0 1.5px rgba(160,190,255,.6), var(--lift); }
+#photo-form > * { position: relative; pointer-events: auto; }
+#photo-form .round { flex: none; width: 46px; height: 46px; } #photo-form .round svg { fill: currentColor; stroke: none; }
+.photo-text { flex: 1; min-width: 0; min-height: 46px; padding: 8px 10px; border: 0; outline: 0; background: none; color: #fff; caret-color: #A9C1FF; font: 17px/1.3 system-ui, sans-serif; } /* under 16px an iPhone zooms in */
+.photo-text::placeholder { color: #C6D0E8; opacity: 1; }
+#photo-form [type=submit] { flex: none; min-height: 46px; padding: 8px 20px; border-radius: 23px; font-weight: 700; box-shadow: inset 0 1px 0 rgba(255,255,255,.4), 0 4px 12px rgba(20,50,150,.4); }
+#photo-say { position: fixed; left: var(--mid); translate: -50% 0; bottom: calc(var(--kb, 0px) + var(--foot, var(--floor)) + 12px); z-index: 57; margin: 0; width: max-content; max-width: min(440px, calc(100vw - 24px)); padding: 12px 20px; border-radius: 22px; font-size: 15px; line-height: 1.45; text-align: center; word-break: keep-all; overflow-wrap: anywhere; pointer-events: none; }
+/* what else has something to say makes room: over the face, not over the photos */
 .photo-asking .cb-toast { bottom: auto; top: calc(12px + var(--safe-top)); }
-/* its sign fits under the ✕; its words, for the first seconds, go to the bottom */
-.photos .net { top: calc(64px + var(--vt, 0px) + var(--safe-top)); max-width: calc(100% - 24px); }
-.photos .net:not(.brief) { top: auto; bottom: calc(var(--kb, 0px) + var(--foot, var(--bar)) + 12px); }
-.photos:has(.net:not(.brief, [hidden])) #photo-say { margin-bottom: 48px; }
-.photos .away { top: auto; bottom: calc(var(--bar) + 60px); translate: -50% 0; font-size: 14px; padding: 10px 16px; }
-/* during a share there is one button more: seven of 44px on a phone 360px wide, closer together */
-.full #bar:has(#photo:not([hidden])) { --gap: clamp(4px, 1.6vw, 16px); }
-.full #bar:has(#photo:not([hidden])) .round { --size: min(var(--most, 56px), (100vw - 16px - 6 * var(--gap)) / 7); }
-@media (max-height: 500px) { .full #bar { --most: 46px; } }
+.photos .net { right: auto; left: 12px; top: calc(12px + var(--vt, 0px) + var(--safe-top)); max-width: calc(100% - 24px); }
+.photos .away { top: calc(60px + var(--safe-top)); translate: -50% 0; left: var(--mid); font-size: 14px; padding: 10px 16px; }
+@media (min-width: 701px), (max-height: 500px) {
+  .call.photos { --sheet: min(600px, 48vw); --mid: calc((100vw - var(--sheet) - 16px) / 2); }
+  .photos #remote.live { translate: none; width: calc(100% - var(--sheet) - 16px); }
+  #photos, #photos:has(.photos-big:not([hidden])) { inset: calc(12px + var(--vt, 0px) + var(--safe-top)) calc(12px + var(--safe-right)) calc(12px + max(var(--kb, 0px), var(--safe-bottom))) auto; width: calc(var(--sheet) - 8px); height: auto; }
+  .photos #photo-form { --room: calc(100vw - var(--sheet) - 8px); right: calc(var(--sheet) + 8px); }
+  .photos #photo { width: min(330px, calc(100vw - var(--sheet) - 40px)); }
+  .photos :is(#photo-say, .away) { max-width: calc(100vw - var(--sheet) - 40px); }
+}
+/* what opens comes up softly and goes the same way */
+#photos, #photo-form, #panel, .call .ask { transition: opacity .28s, translate .35s var(--ease), scale .35s var(--ease), height .35s var(--ease), display .28s allow-discrete, overlay .28s allow-discrete; }
+#photos[hidden], #photo-form[hidden] { opacity: 0; translate: 0 18px; pointer-events: none; }
+#panel.hidden { opacity: 0; translate: -50% 18px; pointer-events: none; }
+.call .ask:not([open]) { opacity: 0; scale: .95; }
+#photo-say, .cb-toast, .away, #photo, .media-note, .photo-tile, .photos-big { animation: appear .28s; }
+@keyframes appear { from { opacity: 0; } }
+@starting-style {
+  #photos, #photo-form { opacity: 0; translate: 0 18px; }
+  #panel { opacity: 0; translate: -50% 18px; }
+  .call .ask[open] { opacity: 0; scale: .95; }
+}
+@media (prefers-reduced-motion: reduce) { .call, .call *, .call *::before { transition: none !important; } #photo-say, .cb-toast, .away, #photo, .media-note, .photo-tile, .photos-big { animation: none; } }
