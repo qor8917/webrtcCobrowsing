@@ -99,8 +99,11 @@ function readNames(question, cats) {
 const word = (words, tail) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})${tail ? `(?=(?:${tail})*(?![\\p{L}\\p{N}]))` : ''}`, 'gu');
 // what may follow a season or a day and leave it that word: "겨울에" is winter, "겨울잠" is not
 const AFTER = '날|철|에는|에도|에|은|는|이었\\p{L}{0,3}|였\\p{L}{0,3}|인가|이|의|도|쯤|때|부터|까지|사진|휴가|방학';
-// "3일 전", "3일 동안", "10년 된" count time, they do not name it
-const SPAN_AFTER = '\\s*(?:전|후|뒤|동안|간|째|만|마다|넘|이상|정도|내내|연속|된|차|살|생|\\d)';
+// "3일 전", "3일 동안", "10년 된" count time, they do not name it. A year of four digits is always a year, unless
+// the question is about before or after it.
+const COUNTED = '전|후|뒤|동안|간(?!식)|째|만|마다|넘|이상|정도|내내|연속|된|차|살|생(?!일)';
+const NOT_DAY = `\\s*(?:${COUNTED}|\\d+\\s?(?:식|번|회))`, NOT_SHORT_YEAR = `\\s*(?:${COUNTED}|\\d+\\s?개월)`;
+const NOT_YEAR = '\\s*(?:전|후|이전|이후)';
 const season = name => word(`(?:(?:지난|이번|올|작년|재작년|초|늦|한)\\s?)?(?<!(?:을|를|해|쳐다|바라)\\s)${name}`, AFTER);
 const PLAIN = {
   year: {
@@ -131,13 +134,13 @@ function readTimes(question) {
   }
   for (const [, y, , m, d] of all(FULL_DATE)) { add('year', +y); add('month', +m); add('day', +d); }
   for (const [date, m, d] of all(SLASH_DATE)) if (!FRACTIONS.includes(date)) { add('month', +m); add('day', +d); }
-  for (const [, y] of all(new RegExp(`(?<!\\d)(\\d{4}|\\d{2})\\s?년(?!${SPAN_AFTER})`, 'g'))) {
-    const year = y.length === 4 ? +y : +y >= 90 ? 1900 + +y : 2000 + +y;
+  for (const [, long, short] of all(new RegExp(`(?<!\\d)(?:(\\d{4})\\s?년(?!${NOT_YEAR})|(\\d{2})\\s?년(?!${NOT_SHORT_YEAR}))`, 'g'))) {
+    const year = long ? +long : +short >= 90 ? 1900 + +short : 2000 + +short;
     if (year >= 1990 && year <= 2100) add('year', year);
   }
   for (const [, m] of all(new RegExp(`(?<!\\d)${MONTH}\\s?월(?!\\s?요일)`, 'g'))) add('month', +m);
   for (const [, m] of all(word(`(${KOREAN_MONTHS.join('|')})월`, `${AFTER}|달`))) add('month', KOREAN_MONTHS.indexOf(m) + 1);
-  for (const [, d] of all(new RegExp(`(?<!\\d)${DAY}\\s?일(?!${SPAN_AFTER})(?=(?:날|에는|에도|에|은|는|이|의|도|자|쯤|경|부터|까지|사진)*(?![\\p{L}\\p{N}]))`, 'gu'))) add('day', +d);
+  for (const [, d] of all(new RegExp(`(?<!\\d)${DAY}\\s?일(?!${NOT_DAY})(?=(?:날|에는|에도|에|은|는|이|의|도|자|쯤|경|부터|까지|사진)*(?![\\p{L}\\p{N}]))`, 'gu'))) add('day', +d);
   return read;
 }
 

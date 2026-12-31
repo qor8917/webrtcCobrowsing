@@ -151,6 +151,12 @@ test('understand: month and day written in the question are read by code', () =>
   ['1/2 크기', null], ['1/2만 나온', null], ['3/4 보이는', null], ['13월', null], ['32일', null], ['3일본', null],
 ]));
 
+test('understand: a year or a day stays one when numbers or other words follow it', () => reads([
+  ['24년 10월 사진', { year: 2024, month: 10 }], ['2023년5월5일에', { year: 2023, month: 5, day: 5 }], ['2024년 12월 25일', { year: 2024, month: 12, day: 25 }],
+  ['12월 25일 3시', { month: 12, day: 25 }], ['12월 25일 생일', { month: 12, day: 25 }], ['2024년 생일', { year: 2024 }], ['2024년 차 안', { year: 2024 }],
+  ['2024년 이후', null], ['2024년 전', null], ['12년 2개월 된', null], ['10년 넘게', null],
+]));
+
 test('understand: events, seasons and days near now are read from their plain words', () => reads([
   ['크리스마스 사진', { event: 'christmas' }], ['성탄절에', { event: 'christmas' }], ['크리스마스 이브', { event: 'christmas' }], ['크리스마스이브에', { event: 'christmas' }],
   ['새해 사진', { event: 'new-year' }], ['신정에', { event: 'new-year' }], ['설날 사진', null], ['신정동에서', null],
