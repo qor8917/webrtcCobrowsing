@@ -12,8 +12,9 @@ const PORT = 8790;
 const HOSTS = [`127.0.0.1:${PORT}`, `localhost:${PORT}`];
 const FILES = { '/': ['page.html', 'text/html'], '/score.js': ['score.js', 'text/javascript'] };
 const TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
-const BODY = 8 * 1024 * 1024;
-const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'";
+const BODY = 8 * 1024 * 1024, REFERENCE = 256 * 1024;
+// data: is for the reference photos the page keeps itself
+const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'";
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const has = (v, keys) => isObject(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
@@ -28,10 +29,17 @@ const isScore = s => has(s, ['who', 'action', 'posture', 'questions', 'ms', 'ung
   && has(s.ungraded, ['photos', 'questions']) && count(s.ungraded.photos) && count(s.ungraded.questions);
 
 const text = v => typeof v === 'string' ? v.trim().slice(0, 200) : '';
+// A cat's reference photo as the page sends it: a small JPEG in base64. undefined: none, null: not one.
+function toReference(v) {
+  if (v === undefined || v === null || v === '') return;
+  if (typeof v !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(v)) return null;
+  const b = Buffer.from(v, 'base64');
+  return b.length <= REFERENCE && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? b : null;
+}
 function toCats(v) {
   if (!Array.isArray(v) || !v.length || v.length > 10 || !v.every(isObject)) return;
-  const cats = v.map(c => ({ name: text(c.name), looks: text(c.looks), nicknames: (Array.isArray(c.nicknames) ? c.nicknames : []).map(text).filter(Boolean) }));
-  if (cats.every(c => c.name)) return cats;
+  const cats = v.map(c => ({ name: text(c.name), looks: text(c.looks), nicknames: (Array.isArray(c.nicknames) ? c.nicknames : []).map(text).filter(Boolean), photo: toReference(c.photo) }));
+  if (cats.every(c => c.name && c.photo !== null)) return cats;
 }
 
 // what went wrong, as a word the page has a sentence for

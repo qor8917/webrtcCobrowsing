@@ -71,6 +71,23 @@ when의 year는 올해 this, 작년 last, 재작년 before-last, 연도를 말�
 예시 (고양이가 보리, 콩이일 때):
 ${EXAMPLES.map(([q, a]) => `"${q}" → ${JSON.stringify(a)}`).join('\n')}`;
 
+// The model takes about 1,000 tokens for a picture however small: more than four references would not fit NUM_CTX
+const REFERENCES = 4;
+
+// The photo to record, after the cats' reference photos (cat.photo, a small JPEG) when there are any. The references
+// are an earlier turn: in one message with the photo, the real model wrote down only the first of two cats.
+function describeTurns(jpeg, cats) {
+  const shown = cats.filter(c => c.photo).slice(0, REFERENCES);
+  const turn = (content, pictures) => ({ role: 'user', content, images: pictures.map(b => b.toString('base64')) });
+  if (!shown.length) return [turn('이 사진을 기록해라.', [jpeg])];
+  const whose = shown.map((c, i) => `사진 ${i + 1}은 ${c.name}의 대표 사진이다.`).join(' ');
+  return [
+    turn(`우리 고양이의 대표 사진이다. ${whose} 이름을 고를 때 견주어 보아라.`, shown.map(c => c.photo)),
+    { role: 'assistant', content: '알겠다.' },
+    turn('마지막 사진만 기록해라. 보이는 고양이는 대표 사진과 같은 고양이여도 고양이마다 따로 모두 적어라.\n이 사진에 없는 고양이는 대표 사진에 있어도 적지 마라.', [jpeg]),
+  ];
+}
+
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const text = (v, max = TEXT) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 
@@ -325,7 +342,7 @@ export function createAi({ url, model, fetch = globalThis.fetch, timeoutMs = 200
 
   return {
     describe: (jpeg, cats) => ask(
-      [{ role: 'system', content: describePrompt(cats) }, { role: 'user', content: '이 사진을 기록해라.', images: [jpeg.toString('base64')] }],
+      [{ role: 'system', content: describePrompt(cats) }, ...describeTurns(jpeg, cats)],
       memoFormat(cats.map(c => c.name)), a => toMemo(a, cats), DESCRIBE_MS),
     // the question goes in as the user's words only, never into the rules
     understand: (question, cats) => ask(

@@ -10,6 +10,7 @@
   p { margin: 6px 0; }
   .hint { color: #666; font-size: 14px; }
   .warn { padding: 10px 14px; border-radius: 8px; background: #fdecc8; }
+  #full { position: sticky; top: 8px; z-index: 1; }
   .box { margin: 10px 0; padding: 14px; border: 1px solid #ddd9d0; border-radius: 10px; background: #fff; }
   input[type=text] { font: inherit; padding: 6px 8px; border: 1px solid #bbb6aa; border-radius: 6px; }
   button { font: inherit; padding: 5px 12px; border: 1px solid #bbb6aa; border-radius: 6px; background: #fff; cursor: pointer; }
@@ -22,6 +23,9 @@
   .photo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
   .photo img { width: 100%; max-height: 560px; object-fit: contain; background: #eee; border-radius: 6px; }
   @media (max-width: 800px) { .photo { grid-template-columns: 1fr; } }
+  .pet { margin: 0 0 10px; padding-bottom: 6px; border-bottom: 1px solid #e6e2d9; }
+  .pet img { width: 72px; height: 72px; object-fit: contain; background: #eee; border-radius: 6px; }
+  .pet input[type=file] { font: inherit; font-size: 14px; max-width: 100%; }
   .cat { margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid #eee; }
   .grade { display: grid; grid-template-columns: 5em 1fr auto auto; gap: 6px; align-items: center; margin: 4px 0; }
   table { border-collapse: collapse; width: 100%; }
@@ -33,9 +37,11 @@
 <h1>고양이 사진 AI 시험</h1>
 <p class="hint">사진, 메모, 질문은 이 PC 밖으로 나가지 않아요. 결과 파일(score.json)에는 개수와 걸린 시간만 남아요.</p>
 <div id="status"></div>
+<p id="full" class="warn" role="alert" hidden>브라우저에 저장할 자리가 없어서 방금 바꾼 것을 저장하지 못했어요. 전에 저장한 것은 남아 있어요. 대표 사진을 빼면 자리가 생겨요.</p>
 
 <h2>1. 우리 고양이</h2>
 <p class="hint">생김새는 털색과 무늬처럼 사진에서 보이는 것을 적어 주세요. 별명은 쉼표로 나눠 적어요.</p>
+<p class="hint">대표 사진은 없어도 돼요. 앞에서부터 네 마리 것까지 써요. 넣는다면 그 고양이 혼자, 밝은 곳에서, 몸 전체가 나온 사진이 좋아요. 시험하는 사진 10장에 있는 것은 쓰지 마세요.</p>
 <div id="cats"></div>
 <button id="add-cat">고양이 더하기</button>
 
@@ -93,10 +99,22 @@ let cats = load('trial.cats', [{ name: '', nicknames: '', looks: '' }]);
 let state = load('trial.state', fresh());
 let names = [], busy = false, saving;
 
+// A full storage keeps what it had. It is said, so that nothing is lost without the owner knowing.
+const unsaved = new Set();
+function keep(key) {
+  try {
+    localStorage.setItem(key, JSON.stringify(key === 'trial.cats' ? cats : state));
+    unsaved.delete(key);
+  } catch {
+    unsaved.add(key);
+  }
+  $('full').hidden = !unsaved.size;
+}
+
 // Grades survive a reload; score.json gets only the numbers. It is not written until something has been graded,
 // so that starting over leaves the last results in the file.
 function changed() {
-  localStorage.setItem('trial.state', JSON.stringify(state));
+  keep('trial.state');
   renderSummary();
   if (!state.graded) return;
   clearTimeout(saving);
@@ -116,16 +134,49 @@ async function post(path, body) {
   }
 }
 
-const catsToSend = () => cats.filter(c => c.name.trim()).map(c => ({ name: c.name.trim(), looks: c.looks, nicknames: c.nicknames.split(/[,，]/).map(s => s.trim()).filter(Boolean) }));
+// photos: the reference photos too, which only a memo needs
+const catsToSend = photos => cats.filter(c => c.name.trim()).map(c => ({
+  name: c.name.trim(), looks: c.looks, nicknames: c.nicknames.split(/[,，]/).map(s => s.trim()).filter(Boolean), ...photos && c.photo && { photo: c.photo },
+}));
+
+// the one photo of this cat that goes to the model with every photo, kept small
+function reference(cat) {
+  const message = h('span', { className: 'warn', hidden: true });
+  const say = text => { message.textContent = text; message.hidden = false; };
+  const pick = async ({ target }) => {
+    const file = target.files[0], before = cat.photo;
+    target.value = ''; // the same file can be picked again
+    if (!file) return;
+    try { cat.photo = await shrink(file, 448); } catch { return say('이 사진은 열 수 없어요. JPG로 저장한 사진을 골라 주세요.'); }
+    try { localStorage.setItem('trial.cats', JSON.stringify(cats)); } catch {
+      cat.photo = before;
+      return say('브라우저에 저장할 자리가 없어서 대표 사진을 넣지 못했어요. 전에 저장한 것은 그대로예요.');
+    }
+    renderCats();
+  };
+  const remove = () => {
+    delete cat.photo;
+    keep('trial.cats');
+    if (unsaved.has('trial.state')) keep('trial.state'); // there may be room for it now
+    renderCats();
+  };
+  return h('div', { className: 'row' },
+    h('label', { className: 'row' }, '대표 사진', h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', onchange: pick })),
+    cat.photo && h('img', { src: 'data:image/jpeg;base64,' + cat.photo, alt: `${cat.name || '고양이'} 대표 사진` }),
+    cat.photo && h('button', { textContent: '사진 빼기', onclick: remove }),
+    message);
+}
 
 function renderCats() {
   $('cats').replaceChildren(...cats.map((cat, i) => {
     const field = (key, placeholder, className) => h('input', {
       type: 'text', value: cat[key], placeholder, className, ariaLabel: placeholder,
-      oninput: e => { cat[key] = e.target.value; localStorage.setItem('trial.cats', JSON.stringify(cats)); },
+      oninput: e => { cat[key] = e.target.value; keep('trial.cats'); },
     });
-    return h('div', { className: 'row' }, field('name', '이름'), field('nicknames', '별명 (없으면 비워요)'), field('looks', '생김새 (예: 주황 줄무늬, 흰 발)', 'grow'),
-      h('button', { textContent: '빼기', onclick: () => { cats.splice(i, 1); localStorage.setItem('trial.cats', JSON.stringify(cats)); renderCats(); } }));
+    return h('div', { className: 'pet' },
+      h('div', { className: 'row' }, field('name', '이름'), field('nicknames', '별명 (없으면 비워요)'), field('looks', '생김새 (예: 주황 줄무늬, 흰 발)', 'grow'),
+        h('button', { textContent: '빼기', onclick: () => { cats.splice(i, 1); keep('trial.cats'); renderCats(); } })),
+      reference(cat));
   }));
 }
 
@@ -192,10 +243,10 @@ async function checkAi() {
     h('button', { textContent: '다시 확인', onclick: checkAi }))]);
 }
 
-// longest side 1600, turned the way it was taken
-async function shrink(name) {
-  const bitmap = await createImageBitmap(await (await fetch('/photos/' + encodeURIComponent(name))).blob(), { imageOrientation: 'from-image' });
-  const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+// a JPEG in base64, longest side at most `side`, turned the way it was taken
+async function shrink(blob, side) {
+  const bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+  const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
   const canvas = h('canvas', { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) });
   const c = canvas.getContext('2d');
   c.fillStyle = '#fff'; // see-through parts of a PNG would turn black
@@ -205,7 +256,7 @@ async function shrink(name) {
 }
 
 async function describeAll() {
-  const sent = catsToSend(), run = state;
+  const sent = catsToSend(true), run = state;
   if (!sent.length) return void ($('progress').textContent = WHY.input);
   const todo = names.filter(n => !record(n).memo);
   if (!todo.length) return void ($('progress').textContent = '모든 사진에 메모가 있어요.');
@@ -217,7 +268,10 @@ async function describeAll() {
     if (stopped && stopped !== 'timeout') break;
     $('progress').textContent = `${todo.length}장 중 ${i + 1}번째 사진을 보고 있어요…`;
     let r;
-    try { r = await post('/describe', { image: await shrink(name), cats: sent }); } catch { r = { error: 'image' }; }
+    try {
+      const image = await shrink(await (await fetch('/photos/' + encodeURIComponent(name))).blob(), 1600);
+      r = await post('/describe', { image, cats: sent });
+    } catch { r = { error: 'image' }; }
     arrived(record(name), r);
     if (r.memo) run.ms.describe.push(r.ms);
     stopped = ['off', 'no-model', 'server'].includes(r.error) ? r.error : undefined;

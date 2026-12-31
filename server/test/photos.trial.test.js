@@ -33,7 +33,7 @@ async function setup(t, fetch = ollama(memo)) {
     const req = request({ port: server.address().port, path, method, headers: { host, ...body !== undefined && type && { 'content-type': type } } }, res => {
       const chunks = [];
       res.on('data', c => chunks.push(c));
-      res.on('end', () => done({ status: res.statusCode, text: Buffer.concat(chunks).toString() }));
+      res.on('end', () => done({ status: res.statusCode, csp: res.headers['content-security-policy'], text: Buffer.concat(chunks).toString() }));
     });
     req.on('error', reject);
     req.end(body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body));
@@ -113,6 +113,45 @@ test('describe and understand hand back what the model said and how long it took
   // the terminal gets counts and times only
   assert.equal(lines.length, 2);
   assert.match(lines.join('\n'), /^describe 1: \d+ms\nunderstand 1: \d+ms$/);
+});
+
+const picture = (length = 8) => { const b = Buffer.alloc(length, 7); b.set([0xff, 0xd8, 0xff]); return b; };
+
+test('a reference photo reaches the model as sent, and neither the terminal nor score.json hears of it', async t => {
+  const asked = [], reference = picture(64);
+  const { post, lines, saved } = await setup(t, async (url, o) => { asked.push(JSON.parse(o.body)); return ollama(memo)(url); });
+  const withPhoto = [{ ...cats[0], photo: reference.toString('base64') }, { name: '까미', nicknames: [], looks: '검정' }];
+  assert.equal((await post('/describe', { image: jpeg, cats: withPhoto })).status, 200);
+  assert.deepEqual(asked[0].messages.flatMap(m => m.images ?? []), [reference.toString('base64'), jpeg]);
+  await post('/score', score);
+  assert.match(lines.join('\n'), /^describe 1: \d+ms$/);
+  assert.deepEqual(JSON.parse(await saved()), { model: 'm1', ...score });
+});
+
+test('a reference photo that is not a JPEG or is too large is refused before the model is asked', async t => {
+  let calls = 0;
+  const { post, lines } = await setup(t, async url => { calls++; return ollama(memo)(url); });
+  const send = photo => post('/describe', { image: jpeg, cats: [{ ...cats[0], photo }] });
+  const bad = [Buffer.from('\x89PNG....').toString('base64'), Buffer.from([0xff, 0xd8]).toString('base64'), 'data:image/jpeg;base64,' + picture().toString('base64'),
+    picture(256 * 1024 + 1).toString('base64'), 7, {}, ['x']];
+  for (const photo of bad) assert.equal((await send(photo)).status, 400, String(photo).slice(0, 30));
+  assert.equal(calls, 0);
+  assert.deepEqual(lines, []);
+  assert.equal((await send(picture(256 * 1024).toString('base64'))).status, 200);
+  for (const none of [undefined, null, '']) assert.equal((await send(none)).status, 200);
+});
+
+test('the request limit holds with reference photos', async t => {
+  const { post } = await setup(t);
+  const many = Array.from({ length: 10 }, () => ({ ...cats[0], photo: 'A'.repeat(900 * 1024) }));
+  assert.equal((await post('/describe', { image: jpeg, cats: many })).status, 413);
+});
+
+test('the page may show a reference photo it holds itself, and nothing from elsewhere', async t => {
+  const { dir, call } = await setup(t);
+  await writeFile(join(dir, 'a.jpg'), 'x');
+  const { csp } = await call('/');
+  assert.match(csp, /img-src 'self' data:;/);
 });
 
 test('a question the model fails still says how long it took: slow ones must not drop out of the times', async t => {

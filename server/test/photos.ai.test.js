@@ -46,6 +46,57 @@ test('describe: 사진과 털색을 보내고 고양이마다 따로 받는다',
   assert.ok(said(body).includes('주황 줄무늬') && said(body).includes('온몸이 검은색'));
 });
 
+const [refA, refB] = [Buffer.from('reference a'), Buffer.from('reference b')];
+const b64 = b => b.toString('base64');
+
+test('describe: without a reference photo the request is exactly the plain one', async () => {
+  const { ai, calls } = setup(memo);
+  await ai.describe(jpeg, cats.map(c => ({ ...c, photo: undefined })));
+  const { messages, options } = calls[0].body;
+  assert.equal(messages.length, 2);
+  assert.ok(messages[0].content.startsWith('너는 고양이 사진을 기록한다.') && messages[0].content.endsWith('note는 한 문장이다.'));
+  assert.ok(!messages[0].content.includes('대표 사진'));
+  assert.deepEqual(messages[1], { role: 'user', content: '이 사진을 기록해라.', images: [b64(jpeg)] });
+  assert.deepEqual(options, { num_ctx: 8192, temperature: 0 });
+});
+
+test('describe: reference photos go first, each said to be which cat, and only the last one is recorded', async () => {
+  const { ai, calls } = setup(memo);
+  assert.deepEqual(await ai.describe(jpeg, [{ ...cats[0], photo: refA }, { ...cats[1], photo: refB }]), memo);
+  const { messages, options } = calls[0].body;
+  const pictured = messages.filter(m => m.images);
+  assert.deepEqual(pictured.flatMap(m => m.images), [b64(refA), b64(refB), b64(jpeg)]);
+  assert.ok(pictured.every(m => m.role === 'user'));
+  // the photo to record has a turn of its own, after the model has taken in the references
+  assert.deepEqual(messages.map(m => m.role), ['system', 'user', 'assistant', 'user']);
+  assert.deepEqual(pictured.at(-1).images, [b64(jpeg)]);
+  const said = pictured.map(m => m.content).join('\n');
+  assert.match(said, /1[^\n]*나비[^\n]*대표 사진/);
+  assert.match(said, /2[^\n]*까미[^\n]*대표 사진/);
+  assert.match(pictured.at(-1).content, /마지막[^\n]*만 기록해라/);
+  assert.match(pictured.at(-1).content, /대표 사진[^\n]*(적지|세지) 마라/);
+  assert.equal(options.num_ctx, 8192);
+});
+
+test('describe: a cat without a reference photo is still one to choose, and the pictures keep their own names', async () => {
+  const { ai, calls } = setup(memo);
+  await ai.describe(jpeg, [cats[0], { ...cats[1], photo: refB }]);
+  const { body } = calls[0];
+  assert.deepEqual(body.messages.flatMap(m => m.images ?? []), [b64(refB), b64(jpeg)]);
+  const said = body.messages.filter(m => m.images).map(m => m.content).join('\n');
+  assert.match(said, /1[^\n]*까미[^\n]*대표 사진/);
+  assert.ok(!said.includes('나비'));
+  assert.ok(body.messages[0].content.includes('주황 줄무늬'));
+  assert.deepEqual(body.format.properties.cats.items.properties.name.enum, ['나비', '까미', '모름']);
+});
+
+test('describe: only as many reference photos as fit the context are sent', async () => {
+  const six = Array.from({ length: 6 }, (_, i) => ({ id: i, name: `콩${i}`, nicknames: [], looks: '갈색', photo: Buffer.from(`ref ${i}`) }));
+  const { ai, calls } = setup(memo);
+  await ai.describe(jpeg, six);
+  assert.deepEqual(calls[0].body.messages.flatMap(m => m.images ?? []), [...six.slice(0, 4).map(c => b64(c.photo)), b64(jpeg)]);
+});
+
 test('describe: the coat is for the model only, not part of the memo', async () => {
   const { ai } = setup({ ...memo, cats: memo.cats.map(c => ({ coat: '주황 줄무늬', ...c })) });
   assert.deepEqual(await ai.describe(jpeg, cats), memo);
