@@ -41,6 +41,11 @@ test('describe: 사진과 털색을 보내고 고양이마다 따로 받는다',
   assert.deepEqual(body.format.properties.cats.items.properties.name.enum, ['나비', '까미', '모름']);
   // the model writes its answer in the order of the schema: it looks at the fur before it says who
   assert.deepEqual(Object.keys(body.format.properties.cats.items.properties).slice(0, 2), ['coat', 'name']);
+  // it counts the cats before it writes them down, or it makes up a second one
+  assert.deepEqual(Object.keys(body.format.properties), ['count', 'cats', 'place', 'note']);
+  // and at how it lies before it says what it does
+  assert.deepEqual(Object.keys(body.format.properties.cats.items.properties).slice(2, 5), ['body', 'action', 'posture']);
+  assert.ok(body.format.properties.cats.items.required.includes('body'));
   assert.equal(body.format.properties.cats.items.required[0], 'coat');
   assert.equal(body.messages.find(m => m.images).images[0], jpeg.toString('base64'));
   assert.ok(said(body).includes('주황 줄무늬') && said(body).includes('온몸이 검은색'));
@@ -90,6 +95,25 @@ test('describe: a cat without a reference photo is still one to choose, and the 
   assert.deepEqual(body.format.properties.cats.items.properties.name.enum, ['나비', '까미', '모름']);
 });
 
+test('describe: the prompt says how to tell lying on the back, on the front and being held', async () => {
+  const { ai, calls } = setup(memo);
+  await ai.describe(jpeg, cats);
+  const prompt = calls[0].body.messages[0].content;
+  assert.match(prompt, /배 보이고 누움은[^\n]*배[^\n]*(위|카메라)/);
+  assert.match(prompt, /엎드림은[^\n]*배가 바닥/);
+  assert.match(prompt, /옆으로 누움은[^\n]*옆구리/);
+  assert.match(prompt, /안겨 있기는[^\n]*사람[^\n]*(팔|손|무릎)/);
+  assert.match(prompt, /body에[^\n]*배[^\n]*다리/);
+});
+
+test('describe: reference photos are for the name only, and the memo does not speak of them', async () => {
+  const { ai, calls } = setup(memo);
+  await ai.describe(jpeg, [{ ...cats[0], photo: refA }]);
+  const last = calls[0].body.messages.at(-1).content;
+  assert.match(last, /자세와 행동은 이 사진만/);
+  assert.match(last, /place와 note[^\n]*대표 사진[^\n]*말하지 마라/);
+});
+
 test('describe: only as many reference photos as fit the context are sent', async () => {
   const six = Array.from({ length: 6 }, (_, i) => ({ id: i, name: `콩${i}`, nicknames: [], looks: '갈색', photo: Buffer.from(`ref ${i}`) }));
   const { ai, calls } = setup(memo);
@@ -97,8 +121,8 @@ test('describe: only as many reference photos as fit the context are sent', asyn
   assert.deepEqual(calls[0].body.messages.flatMap(m => m.images ?? []), [...six.slice(0, 4).map(c => b64(c.photo)), b64(jpeg)]);
 });
 
-test('describe: the coat is for the model only, not part of the memo', async () => {
-  const { ai } = setup({ ...memo, cats: memo.cats.map(c => ({ coat: '주황 줄무늬', ...c })) });
+test('describe: the count, the coat and the body are for the model only, not part of the memo', async () => {
+  const { ai } = setup({ ...memo, cats: memo.cats.map(c => ({ coat: '주황 줄무늬', body: '배가 위', ...c })), count: 2 });
   assert.deepEqual(await ai.describe(jpeg, cats), memo);
 });
 

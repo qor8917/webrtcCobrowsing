@@ -24,9 +24,10 @@ const list = items => ({ type: 'array', items });
 const obj = properties => ({ type: 'object', properties, required: Object.keys(properties) });
 const orNull = (...kinds) => ({ anyOf: [...kinds, { type: 'null' }] });
 
-// coat comes first so that the model looks at the fur before it says who; toMemo leaves it out
+// count comes before cats, coat before name, and body before action and posture: the model looks, then decides.
+// toMemo leaves all three out.
 const memoFormat = names => obj({
-  cats: list(obj({ coat: str, name: oneOf([...names, '모름']), action: oneOf(ACTIONS), posture: oneOf(POSTURES), face: str, note: str })),
+  count: { type: 'integer' }, cats: list(obj({ coat: str, name: oneOf([...names, '모름']), body: str, action: oneOf(ACTIONS), posture: oneOf(POSTURES), face: str, note: str })),
   place: str, note: str,
 });
 const QUERY_FORMAT = obj({
@@ -42,7 +43,14 @@ const describePrompt = cats => `너는 고양이 사진을 기록한다. 보이�
 ${cats.map(c => `- ${c.name}: ${c.looks}`).join('\n')}
 고를 수 있는 행동: ${ACTIONS.join(', ')}
 고를 수 있는 자세: ${POSTURES.join(', ')}
-자세 구분: 식빵은 앞발을 몸 밑에 접어 넣고 웅크림, 엎드림은 앞발이 앞으로 나옴, 앉음은 앞다리를 세움, 몸을 말고 있음은 동그랗게 만 것이다.
+먼저 count에 이 사진에 실제로 있는 고양이 수를 세어 적고, cats에는 그 수만큼만 적어라. 없는 고양이를 만들지 마라.
+자세와 행동을 고르기 전에, body에 위로 보이는 것이 등인지 배인지 옆구리인지, 다리가 어디 있는지, 무엇 위에 있는지나 누가 안고 있는지를 짧게 적어라.
+자세 구분:
+- 엎드림은 배가 바닥에 닿고 등이 위다. 앞발은 앞으로 나오거나 몸 옆에 놓인다.
+- 옆으로 누움은 몸 한쪽이 바닥에 닿고 옆구리가 위이며, 네 다리가 옆으로 뻗는다.
+- 배 보이고 누움은 등이 바닥이고 배가 위나 카메라를 향한다. 다리가 들려 있거나 벌어져 있고, 얼굴이 뒤집혀 보이기도 한다.
+- 식빵은 앞발을 몸 밑에 접어 넣고 웅크림, 앉음은 앞다리를 세움, 몸을 말고 있음은 동그랗게 만 것이다.
+안겨 있기는 사람의 팔, 손, 무릎이 고양이를 받치거나 안은 것이 보일 때만이다. 이불, 방석, 소파에 누운 것은 안겨 있기가 아니다.
 보이는 고양이는 일부가 가려졌어도 모두, 고양이마다 따로 적어라. 먼저 coat에 보이는 털색, 무늬, 흰 부분을 적고, name은 그 털에 생김새가 가장 가까운 우리 고양이를 골라라.
 어둡거나 노란 조명이거나, 뒷모습이거나, 몸 일부만 보여도 가장 가까운 고양이를 골라라. 털색을 전혀 알아볼 수 없거나 우리 고양이 누구와도 분명히 다를 때만 name을 "모름"으로 적어라.
 우리 고양이가 둘이고 사진에 두 마리가 있으면 보통 한 마리씩이다.
@@ -84,7 +92,7 @@ function describeTurns(jpeg, cats) {
   return [
     turn(`우리 고양이의 대표 사진이다. ${whose} 이름을 고를 때 견주어 보아라.`, shown.map(c => c.photo)),
     { role: 'assistant', content: '알겠다.' },
-    turn('마지막 사진만 기록해라. 보이는 고양이는 대표 사진과 같은 고양이여도 고양이마다 따로 모두 적어라.\n이 사진에 없는 고양이는 대표 사진에 있어도 적지 마라.', [jpeg]),
+    turn('마지막 사진만 기록해라. 보이는 고양이는 대표 사진과 같은 고양이여도 고양이마다 따로 모두 적어라.\n이 사진에 없는 고양이는 대표 사진에 있어도 적지 마라. 대표 사진은 이름을 고를 때만 보고, 자세와 행동은 이 사진만 보고 골라라. place와 note에는 이 사진의 것만 적고 대표 사진은 말하지 마라.', [jpeg]),
   ];
 }
 
