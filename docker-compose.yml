@@ -6,7 +6,7 @@ services:
       - JANUS_SECRET=${JANUS_SECRET:?set JANUS_SECRET in .env}
     ports:
       - "20000-20100:20000-20100/udp"
-    networks: &both
+    networks:
       default:
         gw_priority: 1 # published ports and the way out are here
       browsers:
@@ -36,12 +36,35 @@ services:
       - ./certs:/app/certs:ro
       - ./data:/app/data # agents, customers and their phones (server/phone.js)
       - /dev/dri:/dev/dri:ro # only to read which group owns the render node (docker.js); this gives no access to the GPU
-    networks: *both
+    networks:
+      default:
+        gw_priority: 1
+      browsers:
+      photo-ai:
     depends_on:
       janus:
         condition: service_started
       firewall:
         condition: service_healthy
+    restart: unless-stopped
+  # the model that looks at the cat photos (server/photos/ai.js). Only the server reaches it, and it reaches nothing:
+  # the model is put into the volume beforehand. The server does not wait for it: calls work without it
+  photo-ai:
+    image: ollama/ollama:0.40.26
+    environment:
+      - OLLAMA_NUM_PARALLEL=1 # one model, one request at a time: the GPU is shared with the screen shares
+      - OLLAMA_MAX_LOADED_MODELS=1
+      - OLLAMA_KEEP_ALIVE=30m
+    volumes:
+      - photo-models:/root/.ollama
+    networks: [photo-ai]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
     restart: unless-stopped
   # keeps the shared Chrome away from this PC and its network (firewall/rules.sh)
   firewall:
@@ -77,3 +100,10 @@ networks:
       config:
         - subnet: 172.30.77.0/24
           gateway: 172.30.77.1
+  # no way out: photos and questions cannot leave this PC
+  photo-ai:
+    name: cobrowse-photo-ai
+    internal: true
+volumes:
+  photo-models:
+    name: cobrowse-photo-models
