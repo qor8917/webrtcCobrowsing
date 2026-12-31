@@ -56,7 +56,9 @@ export function createPhone({ file, secret, push, pushApp = null, occupied, isOp
   // an agent sees the name they gave, a customer the agent's own
   const nameFor = (role, link) => (role === 'agent' ? link.name : data.agents.find(a => a.id === link.agent)?.name ?? '');
   const devicesOf = (role, id) => data.devices.filter(d => d.role === role && d.id === id);
-  const canRing = (role, id) => devicesOf(role, id).length > 0;
+  // a page that gets no push (Chrome on an iPhone) says every 2 seconds that it is open in front: it can ring, for as long as that goes on
+  const here = new Map();
+  const canRing = (role, id) => devicesOf(role, id).length > 0 || now() - (here.get(role + id) ?? -Infinity) < 8000;
   const is = (side, role, me) => side.role === role && side.id === me.id;
   const urlFor = (role, call) => `/${role}.html?room=${call.room}&phone=1`;
 
@@ -136,6 +138,10 @@ export function createPhone({ file, secret, push, pushApp = null, occupied, isOp
       const mine = devicesOf(role, person.id).filter(d => d.sub?.endpoint !== sub.endpoint).slice(-9);
       data.devices = [...data.devices.filter(d => !(d.role === role && (d.id === person.id || d.sub?.endpoint === sub.endpoint))), ...mine,
         { role, id: person.id, sub: { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } } }]; save();
+      return ok();
+    },
+    here(role, person) {
+      here.set(role + person.id, now());
       return ok();
     },
     // the app was closed before its browser had written the cookie down; its ringing key is as secret, and only that phone has it

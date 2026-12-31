@@ -222,6 +222,19 @@ test('having the list open is not enough to be called: the phone has to be able 
 });
 
 const app = n => ({ token: n.repeat(40), key: Buffer.alloc(32, n).toString('base64') });
+test('a page without push that says it is open in front can be called; a few seconds after it falls silent, no longer', async () => {
+  const { who: park } = await enrol(lee, '박고객'), call = () => phone.act('agent', lee, 'call', { to: park.id });
+  assert.equal(call().body.error, 'off');
+  assert.equal(phone.act('customer', park, 'here', {}).status, 200);
+  assert.equal(phone.me('agent', lee).people.find(p => p.id === park.id).ready, true);
+  const { body } = call();
+  assert.equal(phone.me('customer', park).ringing.call, body.call);
+  assert.ok(phone.act('customer', park, 'answer', { call: body.call, accept: true }).body.url);
+  pass(60_000);
+  assert.equal(phone.me('agent', lee).people.find(p => p.id === park.id).ready, false);
+  assert.equal(phone.act('customer', null, 'here', {}).status, 401);
+});
+
 test('our app is woken when it is closed: once, and now and then again, until it is told that the call is over', async () => {
   const { who: park } = await enrol(lee, '박고객');
   assert.equal(phone.act('customer', park, 'device', { app: app('p') }).status, 200);

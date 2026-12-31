@@ -314,11 +314,13 @@ function appHello() {
 }
 // In our app the page rings while it is in front, and gets no web push: it asks by itself.
 let watching = false;
-async function watch() {
+async function watch(here = false) {
   if (watching) return;
   for (watching = true; ;) {
     await new Promise(f => setTimeout(f, 2000));
-    if (!leaving) await load().catch(() => {});
+    if (leaving || (here && document.hidden)) continue;
+    if (here) await api('here', {}).catch(() => {});
+    await load().catch(() => {});
   }
 }
 async function ready() {
@@ -328,7 +330,15 @@ async function ready() {
     return tell(as === 'agent' ? '처음이면 이름과 내 비밀번호를 정해 주세요. 다음부터 이걸로 로그인해요.' : '아직 등록하지 않았어요. 상담사가 보낸 등록 링크를 열어 주세요.');
   }
   if (inApp(navigator.userAgent)) { appHello(); return void watch(); } // no web push in there
-  if (!('serviceWorker' in navigator && 'PushManager' in window)) return tell('이 브라우저로는 전화를 받을 수 없어요. 크롬으로 열어 주세요.');
+  if (!('serviceWorker' in navigator && 'PushManager' in window)) {
+    // every browser on an iPhone, Chrome too: no push, but the page itself rings while it is open in front
+    tell('이 화면을 켜 두면 전화를 받을 수 있어요. 벨이 울리도록 화면을 한 번 눌러 주세요. 다른 앱으로 가거나 화면을 끄면 전화가 오지 않아요.');
+    const stayOn = () => { if (!document.hidden) navigator.wakeLock?.request('screen').catch(() => {}); };
+    stayOn();
+    document.addEventListener('visibilitychange', stayOn);
+    await api('here', {}).catch(() => {});
+    return void watch(true);
+  }
   navigator.serviceWorker.addEventListener('message', ({ data: m }) => { if (m.type === 'ring') incoming(m); else if (m.call === call && !mine) { over(m.reason === 'missed' ? `부재중 전화: ${m.name}` : '다른 기기에서 받았거나 거절했어요'); load().catch(() => {}); } });
   await navigator.serviceWorker.register('/sw.js');
   reg = await navigator.serviceWorker.ready;
