@@ -13,6 +13,14 @@ export function arrived(p, { memo = null, error }) {
   if (memo) p.missed = 0;
 }
 
+// Before new memos for all photos: every memo goes with its grades at once, so that a run cut short leaves none of the
+// old ones beside new grades. Questions stay. score.json keeps the last results until something is graded again.
+export function forgetMemos(state) {
+  for (const p of Object.values(state.photos)) Object.assign(p, { memo: null, error: undefined, marks: [], missed: 0 });
+  state.ms.describe = [];
+  state.graded = false;
+}
+
 // What score.json gets, over the photos in the folder now: numbers only.
 export function tallies(names, state) {
   const t = () => ({ graded: 0, right: 0 });

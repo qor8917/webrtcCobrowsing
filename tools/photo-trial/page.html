@@ -49,6 +49,7 @@
 <p class="hint">photo-trial 폴더에 사진을 넣고 [메모 받기]를 눌러 주세요. 첫 번째는 AI를 불러오느라 오래 걸릴 수 있어요.</p>
 <div class="row">
   <button id="describe" class="main">메모 받기</button>
+  <button id="redo">메모 다시 받기</button>
   <button id="reload">폴더 다시 읽기</button>
   <span id="progress" class="hint"></span>
 </div>
@@ -73,7 +74,7 @@
 </div>
 
 <script type="module">
-import { arrived, median, tallies, verdicts } from './score.js';
+import { arrived, forgetMemos, median, tallies, verdicts } from './score.js';
 
 const $ = id => document.getElementById(id);
 const h = (tag, props = {}, ...children) => {
@@ -255,15 +256,22 @@ async function shrink(blob, side) {
   return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
 }
 
-async function describeAll() {
+// Memos for the photos that have none; again: new ones for all of them.
+async function describeAll(again) {
   const sent = catsToSend(true), run = state;
   if (!sent.length) return void ($('progress').textContent = WHY.input);
-  const todo = names.filter(n => !record(n).memo);
-  if (!todo.length) return void ($('progress').textContent = '모든 사진에 메모가 있어요.');
+  if (!again && names.every(n => record(n).memo)) return void ($('progress').textContent = '모든 사진에 메모가 있어요.');
   busy = true;
-  $('describe').disabled = $('reset').disabled = true;
+  $('describe').disabled = $('redo').disabled = $('reset').disabled = true;
   $('progress').textContent = 'AI를 불러오고 있어요…';
   let stopped = (await post('/warm', {})).error;
+  // not before the AI is there: the old memos and grades would be lost for nothing
+  if (again && (!stopped || stopped === 'timeout')) {
+    forgetMemos(state);
+    changed();
+    renderPhotos();
+  }
+  const todo = names.filter(n => !record(n).memo);
   for (const [i, name] of todo.entries()) {
     if (stopped && stopped !== 'timeout') break;
     $('progress').textContent = `${todo.length}장 중 ${i + 1}번째 사진을 보고 있어요…`;
@@ -279,7 +287,7 @@ async function describeAll() {
     renderPhoto(name);
   }
   busy = false;
-  $('describe').disabled = $('reset').disabled = false;
+  $('describe').disabled = $('redo').disabled = $('reset').disabled = false;
   $('progress').textContent = stopped && stopped !== 'timeout' ? WHY[stopped] : '다 봤어요. 아래에서 채점해 주세요.';
   checkAi();
 }
@@ -363,7 +371,11 @@ function renderSummary() {
 }
 
 $('add-cat').onclick = () => { cats.push({ name: '', nicknames: '', looks: '' }); renderCats(); };
-$('describe').onclick = () => busy ? $('progress').textContent = BUSY : describeAll();
+$('describe').onclick = () => busy ? $('progress').textContent = BUSY : describeAll(false);
+$('redo').onclick = () => {
+  if (busy) return void ($('progress').textContent = BUSY);
+  if (confirm('모든 사진의 메모를 새로 받아요. 사진 채점(누구, 행동, 자세, 빠뜨린 고양이)은 지워져요. 질문과 질문 채점, 고양이 정보, 어두운 사진 표시는 남아요. 계속할까요?')) describeAll(true);
+};
 $('reload').onclick = () => { if (!busy) { readFolder(); checkAi(); } };
 $('ask').onsubmit = ask;
 $('question').onfocus = () => busy || post('/warm', {});

@@ -6,7 +6,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTrial } from '../../tools/photo-trial/run.js';
-import { arrived, tallies, verdicts } from '../../tools/photo-trial/score.js';
+import { arrived, forgetMemos, tallies, verdicts } from '../../tools/photo-trial/score.js';
 
 const HOST = '127.0.0.1:8790';
 const cats = [{ name: '나비', nicknames: ['치즈'], looks: '주황 줄무늬' }];
@@ -232,6 +232,22 @@ test('a memo that arrives after a failure starts its grades over: the missed cat
   const failed = { memo: null, marks: [], missed: 1 };
   arrived(failed, { error: 'bad' });
   assert.deepEqual([failed.memo, failed.error, failed.missed], [null, 'bad', 1]);
+});
+
+test('new memos for all photos: every memo and grade goes at once, questions and the dark marks stay', () => {
+  const s = state({ a: seen([cat(true, true, true)], { missed: 1, dark: true }), b: { memo: null, error: 'bad', marks: [], missed: 2, dark: false } }, [asked(true, 700)]);
+  s.graded = true;
+  forgetMemos(s);
+  assert.deepEqual(s.photos, {
+    a: { memo: null, error: undefined, marks: [], missed: 0, dark: true },
+    b: { memo: null, error: undefined, marks: [], missed: 0, dark: false },
+  });
+  assert.deepEqual(s.questions, [asked(true, 700)]);
+  // score.json is left as it was until something is graded again, and the old times are not mixed with new ones
+  assert.equal(s.graded, false);
+  assert.deepEqual(s.ms.describe, []);
+  const got = tallies(['a', 'b'], s);
+  assert.deepEqual([got.who.bright, got.who.dark, got.action, got.ungraded.photos], [{ graded: 0, right: 0 }, { graded: 0, right: 0 }, { graded: 0, right: 0 }, 2]);
 });
 
 test('a deleted question takes its time with it', () => {
