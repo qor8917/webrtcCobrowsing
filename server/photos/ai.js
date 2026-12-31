@@ -322,6 +322,22 @@ function toQuery(a, cats, question) {
   };
 }
 
+// Runs fn with a signal that ends it after ms, or when the one given does; the error is the reason. Not with
+// AbortSignal.any: nothing holds a time limit inside it, and the first garbage collection takes it away.
+async function limited(ms, given, fn) {
+  const own = new AbortController(), stop = () => own.abort(given.reason);
+  const timer = setTimeout(() => own.abort(new Error('ollama timeout')), ms);
+  given?.addEventListener('abort', stop, { once: true });
+  if (given?.aborted) stop();
+  try {
+    own.signal.throwIfAborted();
+    return await fn(own.signal);
+  } finally {
+    clearTimeout(timer);
+    given?.removeEventListener('abort', stop);
+  }
+}
+
 export function createAi({ url, model, fetch = globalThis.fetch, timeoutMs = 20000 }) {
   async function chat(body, signal) {
     let r;
@@ -330,7 +346,7 @@ export function createAi({ url, model, fetch = globalThis.fetch, timeoutMs = 200
         body: JSON.stringify({ model, keep_alive: KEEP_ALIVE, ...body, options: { num_ctx: NUM_CTX, ...body.options }, stream: false }) });
       if (r.ok) return (await r.json())?.message?.content;
     } catch (e) {
-      if (signal.aborted) throw new Error('ollama timeout');
+      if (signal.aborted) throw signal.reason;
       if (e instanceof SyntaxError) return; // its message quotes what was read
       throw new Error(`ollama unreachable: ${e.cause?.code ?? e.name}`);
     }
@@ -338,9 +354,8 @@ export function createAi({ url, model, fetch = globalThis.fetch, timeoutMs = 200
   }
 
   // One time limit for both tries: whoever asked is waiting no longer than that.
-  // stop: they no longer want to know.
-  async function ask(messages, format, check, ms, stop) {
-    const signal = AbortSignal.any([AbortSignal.timeout(ms), ...stop ? [stop] : []]);
+  // given: a signal that they no longer want to know.
+  const ask = (messages, format, check, ms, given) => limited(ms, given, async signal => {
     for (let tries = 0; tries < 2; tries++) {
       const content = await chat({ messages, format, options: { temperature: 0 } }, signal);
       let answer;
@@ -348,7 +363,7 @@ export function createAi({ url, model, fetch = globalThis.fetch, timeoutMs = 200
       if (answer) return answer;
     }
     throw new Error('ollama bad answer');
-  }
+  });
 
   return {
     describe: (jpeg, cats) => ask(
@@ -359,6 +374,6 @@ export function createAi({ url, model, fetch = globalThis.fetch, timeoutMs = 200
       [{ role: 'system', content: understandPrompt(cats) }, { role: 'user', content: question }],
       QUERY_FORMAT, a => toQuery(a, cats, question.normalize()), timeoutMs, signal),
     // loads the model before the first question and keeps it there for a while
-    async warm() { await chat({ messages: [] }, AbortSignal.timeout(WARM_MS)); },
+    async warm() { await limited(WARM_MS, null, signal => chat({ messages: [] }, signal)); },
   };
 }

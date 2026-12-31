@@ -32,9 +32,9 @@ const janus = () => {
 // answers: 'at once' gives the query set in `s.query`; otherwise the test settles s.asked[n]
 function setup({ photos = 3, waitMs, waits = false } = {}) {
   const list = Array.from({ length: photos }, (_, i) => photo(i + 1));
-  const s = { list, asked: [], warmed: 0, reads: 0, query: query(), waits, warm: async () => {}, idle: async () => {}, clock: Date.now() };
-  const store = { all: () => structuredClone(s.list), get: id => s.list.find(p => p.id === id) ?? null, cats: () => [{ id: 1, name: '나비', nicknames: [] }], isEmpty: () => !s.list.length,
-    days: ids => { s.reads++; return s.list.filter(p => ids.includes(p.id)).map(p => ({ id: p.id, takenOn: p.takenOn })); } };
+  const s = { list, asked: [], warmed: 0, reads: 0, searches: 0, query: query(), waits, warm: async () => {}, idle: async () => {}, clock: Date.now() };
+  const store = { all: () => { s.searches++; return structuredClone(s.list); }, get: id => s.list.find(p => p.id === id) ?? null, cats: () => [{ id: 1, name: '나비', nicknames: [] }], isEmpty: () => !s.list.length,
+    days: ids => { s.reads++; if (s.broken) throw new Error('disk'); return s.list.filter(p => ids.includes(p.id)).map(p => ({ id: p.id, takenOn: p.takenOn })); } };
   const ai = {
     warm() { s.warmed++; return s.warm(); },
     understand(text, cats, { signal } = {}) { const d = deferred(); s.asked.push({ text, signal, ...d }); if (!s.waits) d.resolve(s.query); return d.promise; },
@@ -117,14 +117,16 @@ test('조건을 빼면 AI를 다시 부르지 않고 찾는다', async () => {
   await s.ask(a);
   const label = labelOf(s.query.when, todayInSeoul(s.clock));
   assert.deepEqual(last(a).chips.map(x => x.label), ['나비', '하품', '앉음', '소파', label]);
-  await s.say(c, { type: 'photo-drop', key: 'when' });
+  await s.say(c, { type: 'photo-drop', key: 'when' }); await settle();
   assert.deepEqual([last(a).exact, last(a).items.map(i => i.id)], [false, [3, 2]]);
-  await s.say(a, { type: 'photo-drop', key: 'words:소파' });
+  await s.say(a, { type: 'photo-drop', key: 'words:소파' }); await settle();
   assert.equal(last(c).exact, true);
   const n = a.sent.length;
   await s.say(a, { type: 'photo-drop', key: 'words:소파' }); // both pressed the same one
+  await settle();
   assert.equal(a.sent.length, n);
   for (const key of ['cats:나비', 'postures:앉음', 'actions:하품']) await s.say(a, { type: 'photo-drop', key });
+  await settle();
   assert.deepEqual([last(c).chips, last(c).items.map(i => i.id)], [[], [3, 2, 1]], 'nothing asked for: all of them');
   assert.equal(s.asked.length, 1);
 });
@@ -463,7 +465,7 @@ test('너무 많은 사진 메시지는 조용히 버리고, 통화 메시지와
   const n = a.sent.length, own = c.sent.length;
   for (let i = 0; i < 1000; i++) await s.say(c, { type: 'photo-open', id: i % 2 ? null : 30 });
   const got = a.sent.length - n;
-  assert.ok(got >= 20 && got <= 40, String(got));
+  assert.ok(got >= 40 && got <= 80, String(got)); // each one opened is also closed: going back is never dropped
   assert.equal(c.sent.length - own, got, 'nothing says so');
   await s.say(c, { type: 'call-ice', target: 'pub', candidate: null });
   assert.equal(s.janus.trickled, 1);
@@ -517,4 +519,78 @@ test('다른 상담사가 주인의 자리에 들어오는 중에는 결과가 �
   assert.equal([...photosOf(a), ...photosOf(c), ...photosOf(other)].some(m => m.type === 'photo-result'), false);
   s.janus.detach = async () => {}; go?.(); await joining;
   assert.deepEqual(photosOf(c).slice(-2).map(m => m.type), ['photo-closed', 'photo-off']);
+});
+
+test('조건 여러 개를 한꺼번에 빼도 마지막 것으로 한 번만 찾고, 방이 여럿이면 한 번에 하나씩', async () => {
+  const s = setup(), rooms = [];
+  s.query = query({ words: ['하나', '둘', '셋', '넷'] });
+  for (const id of ['r1', 'r2']) { const a = conn(), c = customer(id); await s.join(a, 'agent', id); await s.join(c, 'customer', id); await s.ask(a); rooms.push({ a, c }); }
+  s.searches = 0;
+  for (const { a, c } of rooms) for (const [i, w] of ['하나', '둘', '셋', '넷', '넷'].entries()) await s.say(i % 2 ? a : c, { type: 'photo-drop', key: `words:${w}` });
+  assert.equal(s.searches, 0, 'not in the way of the messages behind them');
+  const { a, c } = rooms[0], n = a.sent.length;
+  await new Promise(setImmediate);
+  assert.equal(s.searches, 1);
+  await settle();
+  assert.deepEqual([s.searches, a.sent.length], [2, n + 1]);
+  for (const x of [a, c, rooms[1].c]) assert.deepEqual(last(x).chips.map(y => y.key), ['cats:나비', 'actions:하품']);
+});
+
+test('빼자마자 닫거나 새로 물으면 뺀 조건의 결과는 오지 않는다', async () => {
+  const { s, a, c } = await call();
+  await s.ask(a);
+  await s.say(a, { type: 'photo-drop', key: 'actions:하품' }); await s.say(c, { type: 'photo-close' }); await settle();
+  assert.deepEqual([last(a).type, s.rooms.mayView('r1', 'g1', 1)], ['photo-closed', false]);
+  await s.ask(a);
+  await s.say(a, { type: 'photo-drop', key: 'actions:하품' });
+  s.query = query({ cats: [] });
+  await s.ask(c);
+  assert.deepEqual(last(a).chips.map(x => x.key), ['actions:하품']);
+  await s.say(a, { type: 'photo-drop', key: 'actions:하품' }); await settle();
+  assert.deepEqual(last(a).chips, [], 'and the next one works');
+});
+
+test('다시 접속해도 사진 메시지의 한도는 새로 생기지 않는다', async () => {
+  const { s, a, c } = await call({ photos: 30 });
+  await s.ask(a);
+  for (let i = 0; i < 100; i++) await s.say(c, { type: 'photo-open', id: i % 2 ? 29 : 30 });
+  const c2 = customer();
+  await s.rooms.onClientClose(c); await s.join(c2, 'customer', 'r1', { resume: true });
+  const n = a.sent.length;
+  await s.say(c2, { type: 'photo-open', id: last(a).open === 30 ? 29 : 30 });
+  assert.equal(a.sent.length, n);
+  await s.say(c2, { type: 'photo-open', id: null });
+  assert.deepEqual([last(a).open, last(c2).open], [null, null], 'but back is always back');
+  await s.say(a, { type: 'photo-open', id: 28 });
+  assert.equal(last(c2).open, 28, 'the other has their own');
+});
+
+test('결과를 만들지 못하면 down이고, 나간 적 없는 사진은 볼 수 없다', async () => {
+  const { s, a, c } = await call({ photos: 30 }), may = id => s.rooms.mayView('r1', 'g1', id);
+  s.broken = true;
+  await s.ask(a);
+  for (const x of [a, c]) assert.deepEqual(last(x), { type: 'photo-error', reason: 'down' });
+  assert.equal(may(30), false);
+  s.broken = false;
+  await s.ask(a);
+  assert.equal(last(c).type, 'photo-result');
+  s.broken = true;
+  await s.say(a, { type: 'photo-more' });
+  assert.deepEqual([last(c), may(30), may(15)], [{ type: 'photo-error', reason: 'down' }, true, false]);
+  await s.say(a, { type: 'photo-drop', key: 'actions:하품' }); await settle();
+  assert.deepEqual([last(a).type, may(30)], ['photo-error', true], 'the one before stays');
+  s.broken = false;
+  await s.say(a, { type: 'photo-drop', key: 'actions:하품' }); await settle();
+  assert.deepEqual(last(c).chips.map(x => x.key), ['cats:나비']);
+});
+
+test('조건을 뺀 뒤 찾다가 보내지도 못하면 서버는 그대로다', async () => {
+  const { s, a, c } = await call(), send = c.send;
+  await s.ask(a);
+  await s.say(a, { type: 'photo-drop', key: 'actions:하품' });
+  c.send = () => { throw new Error('비밀 글'); };
+  await settle(); // thrown there, it would end the process
+  c.send = send;
+  await s.ask(a);
+  assert.equal(last(c).type, 'photo-result');
 });

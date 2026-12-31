@@ -1,5 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
+import http from 'node:http';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import { createAi } from '../photos/ai.js';
 import { ACTIONS, POSTURES } from '../photos/vocab.js';
 
@@ -560,6 +564,28 @@ test('그만두라고 하면 모델에 보낸 질문도 끊는다', async () => 
   const ai = createAi({ url: 'http://x', model: 'm', fetch: (url, { signal }) => { seen = signal; return new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason))); } });
   const asked = ai.understand('나비', [], { signal: stop.signal });
   stop.abort();
-  await assert.rejects(asked);
+  await assert.rejects(asked, e => e === stop.signal.reason, 'not a timeout');
   assert.equal(seen.aborted, true);
+  assert.equal(getEventListeners(stop.signal, 'abort').length, 0);
+  await assert.rejects(ai.understand('나비', [], { signal: stop.signal }), e => e === stop.signal.reason, 'already closed');
+  const open = new AbortController();
+  await setup(query).ai.understand('나비', cats, { signal: open.signal });
+  assert.equal(getEventListeners(open.signal, 'abort').length, 0);
+});
+
+// a signal nobody holds is collected, and its time limit with it
+test('모델이 답하지 않으면 메모리를 정리한 뒤에도 시간이 되어 끝난다', async t => {
+  v8.setFlagsFromString('--expose_gc');
+  const gc = vm.runInNewContext('gc');
+  for (const begins of [false, true]) { // no answer at all, or one that stops half way
+    const srv = http.createServer((req, res) => { req.resume(); if (begins) { res.writeHead(200); res.write('{'); } });
+    await new Promise(r => srv.listen(0, '127.0.0.1', r));
+    t.after(() => { srv.closeAllConnections(); srv.close(); });
+    const ai = createAi({ url: `http://127.0.0.1:${srv.address().port}`, model: 'm1', timeoutMs: 400 }), stop = new AbortController();
+    const asked = Array.from({ length: 10 }, (_, i) => ai.understand('나비', cats, i % 2 ? { signal: stop.signal } : {}).then(() => 'answered', e => e.message));
+    const collecting = setInterval(gc, 50);
+    const ended = await Promise.all(asked.map(p => Promise.race([p, new Promise(r => setTimeout(r, 2000, 'still waiting'))])));
+    clearInterval(collecting);
+    assert.deepEqual(ended, Array(10).fill('ollama timeout'), begins ? 'half an answer' : 'no answer');
+  }
 });
