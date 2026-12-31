@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -257,14 +257,20 @@ test('중간에 끊긴 올리기는 목록에 남지 않고, 한 번에 하나�
   assert.equal((await upload(bytes)).status, 200); // the place is free again
 });
 
-// stand-ins for the decoding child: they speak its few words and then misbehave
-function child(t, code, options = {}) {
-  const script = join(folder(t), 'child.mjs');
-  writeFileSync(script, `import { writeFileSync, readdirSync, readlinkSync } from 'node:fs';
+// stand-ins for the decoding child: the job comes on stdin to its end, the answer goes to fd 3 as a length, a header of
+// that length and the bytes the header announces
+const SPEAK = `import { writeFileSync, writeSync, readdirSync, readlinkSync } from 'node:fs';
 import os from 'node:os';
-process.on('message', job => { ${code} });
-process.send({ ready: true });`);
-  const imaging = createImaging({ script, ...options });
+const raw = (...parts) => { writeSync(3, Buffer.concat(parts.map(p => Buffer.from(p)))); setInterval(() => {}, 1000); };
+const length = n => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+const answer = (head, ...blobs) => { const h = JSON.stringify(head); raw(length(Buffer.byteLength(h)), h, ...blobs); };
+const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0]);
+`;
+const script = code => `${SPEAK}process.stdin.on('end', () => { ${code} }); process.stdin.resume();`;
+function child(t, code, options = {}) {
+  const file = join(folder(t), 'child.mjs');
+  writeFileSync(file, script(code));
+  const imaging = createImaging({ script: file, ...options });
   t.after(() => imaging.close());
   return imaging;
 }
@@ -299,6 +305,54 @@ test('푸는 프로세스가 죽거나 멈추거나 스스로 끝나거나 메�
   }
 });
 
+test('푸는 프로세스가 엉뚱한 말을 해도 서버는 살고 그 올리기만 503이며, 바로 다음은 된다', async t => {
+  const photo = `ext: 'jpg', takenOn: null, large: 4, thumb: 4`;
+  const bad = {
+    null: `answer(null)`,
+    number: `answer(7)`,
+    nothing: `answer({})`,
+    garbage: `raw('garbage garbage garbage')`,
+    'not json': `raw(length(5), 'hello')`,
+    'huge header': `raw(length(0xffffffff), 'x')`,
+    'huge size': `answer({ ${photo}, large: 1e12 }, jpeg)`,
+    'negative size': `answer({ ${photo}, thumb: -1 }, jpeg)`,
+    'text for size': `answer({ ${photo}, large: '4' }, jpeg, jpeg)`,
+    'more than said': `answer({ ${photo} }, jpeg, jpeg, jpeg)`,
+    'less than said': `answer({ ${photo} }, jpeg); process.exit(0)`,
+    'not a picture': `answer({ ${photo} }, 'abcd', jpeg)`,
+    'a path for a kind': `answer({ ${photo}, ext: '../x' }, jpeg, jpeg)`,
+    'no such day': `answer({ ${photo}, takenOn: '2025-02-30' }, jpeg, jpeg)`,
+    'no such failure': `answer({ failed: 'x' })`,
+    'without end': `const b = Buffer.alloc(1 << 20); for (;;) writeSync(3, b)`,
+  };
+  const good = createImaging();
+  let current;
+  const { upload, store } = await setup(t, { imaging: { photo: b => current.photo(b) } });
+  let n = 0;
+  for (const [what, code] of Object.entries(bad)) {
+    current = child(t, code, { timeoutMs: 10_000 });
+    const bytes = await picture(`#${(++n * 13).toString(16).padStart(2, '0')}0000`);
+    const r = await upload(bytes);
+    assert.deepEqual([r.status, r.body], [503, { error: 'too-heavy' }], what);
+    assert.equal(store.all().length, n - 1, what);
+    current = good;
+    assert.equal((await upload(bytes)).status, 200, what);
+  }
+});
+
+test('5천만 화소가 넘는 진짜 사진은 그렇다고 알려 준다', async t => {
+  const { upload, ask, store } = await setup(t);
+  const heic = readFileSync(new URL('./fixtures/too-many-pixels.heic', import.meta.url));
+  for (const bytes of [await picture('#a40', 'jpeg', 8000, 7000), await picture('#a40', 'png', 8000, 7000), heic]) {
+    const r = await upload(bytes);
+    assert.deepEqual([r.status, r.body], [413, { error: 'too-many-pixels' }]);
+  }
+  const photo = (await picture('#a40', 'jpeg', 8000, 7000)).toString('base64');
+  const r = await ask('PUT', '/photos/api/cats', { body: { cats: [cat('보리', { id: 1, photo }), cat('콩이', { id: 2 })] } });
+  assert.deepEqual([r.status, r.body], [413, { error: 'too-many-pixels' }]);
+  assert.equal(store.all().length, 0);
+});
+
 test('자리는 프로세스가 끝난 뒤에야 비고, 서버가 멈추면 같이 끝난다', async t => {
   const pids = join(folder(t), 'pid');
   const hang = child(t, `writeFileSync(${JSON.stringify(pids)}, String(process.pid)); for (;;) {}`);
@@ -313,9 +367,9 @@ test('자리는 프로세스가 끝난 뒤에야 비고, 서버가 멈추면 같
 });
 
 test('서버가 죽으면 멈춰 있던 프로세스도 남지 않는다', async t => {
-  const dir = folder(t), pids = join(dir, 'pid'), script = join(dir, 'child.mjs'), parent = join(dir, 'parent.mjs');
-  writeFileSync(script, `import { writeFileSync } from 'node:fs'; process.on('message', () => { writeFileSync(${JSON.stringify(pids)}, String(process.pid)); for (;;) {} }); process.send({ ready: true });`);
-  writeFileSync(parent, `import { createImaging } from ${JSON.stringify(new URL('../photos/imaging.js', import.meta.url).href)}; createImaging({ script: ${JSON.stringify(script)} }).photo(Buffer.from('x')).catch(() => {});`);
+  const dir = folder(t), pids = join(dir, 'pid'), stuck = join(dir, 'child.mjs'), parent = join(dir, 'parent.mjs');
+  writeFileSync(stuck, script(`writeFileSync(${JSON.stringify(pids)}, String(process.pid)); for (;;) {}`));
+  writeFileSync(parent, `import { createImaging } from ${JSON.stringify(new URL('../photos/imaging.js', import.meta.url).href)}; createImaging({ script: ${JSON.stringify(stuck)} }).photo(Buffer.from('x')).catch(() => {});`);
   const server = spawn(process.execPath, [parent], { stdio: 'ignore' });
   t.after(() => server.kill('SIGKILL'));
   assert.ok(await until(() => existsSync(pids) && readFileSync(pids, 'utf8')));
@@ -334,9 +388,10 @@ test('푸는 프로세스는 비밀도 열린 파일도 물려받지 않고, 낮
   process.env.SESSION_SECRET = 'not for the child';
   t.after(() => { if (before === undefined) delete process.env.SESSION_SECRET; else process.env.SESSION_SECRET = before; });
   const spy = child(t, `const files = readdirSync('/proc/self/fd').map(n => { try { return readlinkSync('/proc/self/fd/' + n); } catch { return ''; } });
-    process.send({ image: Buffer.from(JSON.stringify({ env: Object.keys(process.env), files, nice: os.getPriority() })) });`);
-  const seen = JSON.parse(await spy.reference(Buffer.from('x')));
-  assert.deepEqual(seen.env.filter(k => !['MALLOC_ARENA_MAX', 'PATH', 'UV_THREADPOOL_SIZE', 'VIPS_CONCURRENCY', 'NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE'].includes(k)), []);
+    const seen = Buffer.concat([jpeg, Buffer.from(JSON.stringify({ env: Object.keys(process.env), files, nice: os.getPriority() }))]);
+    answer({ reference: seen.length }, seen);`);
+  const seen = JSON.parse((await spy.reference(Buffer.from('x'))).subarray(4));
+  assert.deepEqual(seen.env.filter(k => !['MALLOC_ARENA_MAX', 'PATH', 'UV_THREADPOOL_SIZE', 'VIPS_CONCURRENCY'].includes(k)), []);
   assert.ok(!seen.files.includes(secret));
   assert.equal(seen.nice, Math.min(19, os.getPriority() + 15));
 });
@@ -348,7 +403,12 @@ test('메모리가 모자라 못 푼 진짜 그림은 415가 아니라 503이다
   t.after(() => tight.close());
   await assert.rejects(tight.photo(big), { message: 'too heavy' });
   await assert.rejects(createImaging().photo(Buffer.from('hello')), { message: 'not an image' });
-  await assert.rejects(createImaging({ script: '/nowhere', tools: '/nowhere/' }).photo(big), { message: 'busy' });
+  // a tool that is not there: it did not start
+  for (const have of [[], ['prlimit'], ['prlimit', 'nice']]) {
+    const tools = folder(t);
+    for (const name of have) symlinkSync(`/usr/bin/${name}`, join(tools, name));
+    await assert.rejects(createImaging({ tools: `${tools}/` }).photo(big), { message: 'busy' }, `${have}`);
+  }
 });
 
 test('사진은 no-store로 보내고 원본은 주지 않는다', async t => {

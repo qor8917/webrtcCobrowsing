@@ -153,6 +153,7 @@ export function createPhotoHttp({ store, worker, imaging, isOwner, known = () =>
     // imaging.js: the file's fault, or a limit of ours
     const undecoded = e => {
       if (e.message === 'not an image') return out(415, { error: 'not-image' });
+      if (e.message === 'too many pixels') return out(413, { error: 'too-many-pixels' });
       const error = e.message === 'busy' ? 'busy' : 'too-heavy';
       console.log(`photo not decoded: ${error}`);
       return out(503, { error }, { 'retry-after': '5' });

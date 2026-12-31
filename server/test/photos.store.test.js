@@ -91,7 +91,7 @@ test('큰 사본은 긴 쪽 1600, 작은 사본은 400', async () => {
   assert.deepEqual([await size(tall.large), await size(tall.thumb)], [[100, 200], [100, 200]]);
 });
 
-test('이미지가 아니거나 화소가 너무 많으면 거절한다', async () => {
+test('이미지가 아니면 거절한다', async () => {
   const whole = await jpeg(640, 480);
   const bad = {
     text: Buffer.from('안녕하세요, 사진이 아니에요'), empty: Buffer.alloc(0),
@@ -100,10 +100,13 @@ test('이미지가 아니거나 화소가 너무 많으면 거절한다', async 
     'jpeg header only': Buffer.concat([whole.subarray(0, 3), Buffer.alloc(100)]),
     'cut off': whole.subarray(0, whole.length >> 1),
     'heic header only': fixture('plain.heic').subarray(0, 40),
-    'over 50 million': await picture(7200, 7000).png().toBuffer(),
-    'over 50 million heic': fixture('too-many-pixels.heic'),
   };
   for (const [name, bytes] of Object.entries(bad)) await assert.rejects(readImage(bytes), { message: 'not an image' }, name);
+});
+
+test('화소가 너무 많은 진짜 사진은 따로 알려 준다', async () => {
+  const bad = { png: await picture(7200, 7000).png().toBuffer(), jpeg: await picture(7200, 7000).jpeg().toBuffer(), heic: fixture('too-many-pixels.heic') };
+  for (const [name, bytes] of Object.entries(bad)) await assert.rejects(readImage(bytes), { message: 'too many pixels' }, name);
 });
 
 test('같은 파일은 한 번만 저장한다', async t => {

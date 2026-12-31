@@ -1,58 +1,99 @@
 // An uploaded picture is not trusted and decoding it is slow and large, so each goes to a process of its own that can
-// be killed whatever it is doing. It is given nothing of ours: no secrets, no open files but the channel to here, a
-// hard limit on memory and CPU time, and a low priority so that calls come first. All with tools the image has.
+// be killed whatever it is doing. It gets a bare environment, pipes for the file and the answer and no other open file
+// of ours, a hard limit on memory and CPU time, and a low priority so that calls come first. Under a server run as
+// root it runs as nobody, so it cannot read the server's secrets or use its Docker socket; the network it still has.
+// What it says back is checked like any stranger's input. All with tools the image has.
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { isDay } from './images.js';
 
 const CPU_SECONDS = 120;
 const ENV = { PATH: '/usr/bin:/bin', VIPS_CONCURRENCY: '1', UV_THREADPOOL_SIZE: '2', MALLOC_ARENA_MAX: '2' };
+const NOBODY = 65534;
+// the longest header and copies an answer may have: a 1600 px JPEG is a few MB at the very most
+const MAX_HEAD = 256, MAX_LARGE = 16 * 1024 ** 2, MAX_SMALL = 4 * 1024 ** 2;
+const MAX_ANSWER = 4 + MAX_HEAD + MAX_LARGE + MAX_SMALL;
+const FAILURES = ['not an image', 'too many pixels', 'too heavy'];
+const EXTS = ['jpg', 'png', 'webp', 'heic'];
 
-const buffer = b => Buffer.from(b.buffer, b.byteOffset, b.byteLength);
+// The answer in these bytes: { failed } or { image }, or how many bytes it takes to tell. Throws when it is none.
+function parse(bytes, reference) {
+  if (bytes.length < 4) return 4;
+  const length = bytes.readUInt32BE(0);
+  if (length > MAX_HEAD) throw new Error('bad answer');
+  if (bytes.length < 4 + length) return 4 + length;
+  const head = JSON.parse(bytes.toString('utf8', 4, 4 + length));
+  if (FAILURES.includes(head?.failed)) return { failed: head.failed };
+  const sizes = reference ? [[head?.reference, MAX_SMALL]] : [[head?.large, MAX_LARGE], [head?.thumb, MAX_SMALL]];
+  if (!sizes.every(([n, max]) => Number.isInteger(n) && n > 0 && n <= max)) throw new Error('bad answer');
+  if (!reference && !(EXTS.includes(head.ext) && (head.takenOn === null || isDay(head.takenOn)))) throw new Error('bad answer');
+  const total = sizes.reduce((sum, [n]) => sum + n, 4 + length);
+  if (bytes.length < total) return total;
+  let at = 4 + length;
+  const copies = sizes.map(([n]) => bytes.subarray(at, at += n));
+  if (bytes.length > total || !copies.every(c => c.toString('latin1', 0, 3) === '\xff\xd8\xff')) throw new Error('bad answer');
+  return { image: reference ? copies[0] : { ext: head.ext, takenOn: head.takenOn, large: copies[0], thumb: copies[1] } };
+}
 
-// Errors: 'not an image' is about the file; 'too heavy' (time, memory, or it died) and 'busy' (it did not start) are ours.
+// Errors: 'not an image' and 'too many pixels' are about the file; 'too heavy' (time, memory, it died or talked
+// nonsense) and 'busy' (it did not start) are ours.
 // maxData: all the memory the process may write to. A 50 MP HEIC needs about 1.5 GB.
 export function createImaging({ script = fileURLToPath(new URL('./image-child.js', import.meta.url)), timeoutMs = 60_000,
   maxData = 3 * 1024 ** 3, maxHeapMb = 768, tools = '/usr/bin/' } = {}) {
   const running = new Set();
+  const drop = process.getuid() === 0 ? [`--reuid=${NOBODY}`, `--regid=${NOBODY}`, '--clear-groups', '--no-new-privs'] : [];
 
   // resolves or rejects only once the process is gone: whoever waits holds the one place for a picture
   function run(bytes, reference) {
     return new Promise((resolve, reject) => {
-      let child, answer;
+      let child;
       try {
         // setpriv: the kernel kills it should the server die, also while it is too busy to notice
         child = spawn(`${tools}prlimit`, [`--data=${maxData}`, `--cpu=${CPU_SECONDS}`, '--core=0', '--',
-          `${tools}nice`, '-n', '15', `${tools}setpriv`, '--pdeathsig', 'KILL', '--',
-          process.execPath, `--max-old-space-size=${maxHeapMb}`, script],
-        { env: ENV, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], serialization: 'advanced' });
+          `${tools}nice`, '-n', '15', `${tools}setpriv`, ...drop, '--pdeathsig', 'KILL', '--',
+          process.execPath, `--max-old-space-size=${maxHeapMb}`, script, ...reference ? ['reference'] : []],
+        { env: ENV, stdio: ['pipe', 'ignore', 'ignore', 'pipe'] });
       } catch { return reject(new Error('busy')); }
-      const kill = () => child.kill('SIGKILL');
+      // the pipe goes too: nothing that still holds it may keep the place taken
+      const kill = () => { child.kill('SIGKILL'); child.stdio?.[3]?.destroy(); };
       const timer = setTimeout(kill, timeoutMs);
-      const gone = error => {
+      let answer, chunks = [], size = 0, need = 4;
+      running.add(kill);
+      // prlimit, nice and setpriv say 126 or 127 when the next one cannot be run
+      const gone = code => {
         clearTimeout(timer);
-        running.delete(child);
-        if (error) reject(new Error(error));
-        else resolve(answer);
+        running.delete(kill);
+        if (answer?.image) resolve(answer.image);
+        else reject(new Error(answer?.failed ?? (code === 126 || code === 127 ? 'busy' : 'too heavy')));
       };
-      running.add(child);
-      child.on('error', () => (child.pid ? kill() : gone('busy')));
-      child.on('message', m => {
-        if (m.ready) return void child.send({ bytes, reference }, e => { if (e) kill(); });
-        answer = m;
-        kill(); // nothing left to wait for, and the native libraries need no tidy end
+      child.on('error', () => (child.pid ? kill() : gone(127)));
+      child.once('close', gone); // the process has ended and all it wrote has been read
+      child.stdin?.on('error', () => {}); // it died before taking the whole file: 'close' tells
+      child.stdin?.end(bytes);
+      child.stdio?.[3]?.on('error', () => {}).on('data', chunk => {
+        if (answer) return;
+        chunks.push(chunk);
+        size += chunk.length;
+        if (size > MAX_ANSWER) return kill();
+        if (size < need) return;
+        const all = Buffer.concat(chunks);
+        chunks = [all];
+        let said;
+        try { said = parse(all, reference); } catch { return kill(); }
+        if (typeof said === 'number') need = said;
+        else {
+          answer = said;
+          kill(); // nothing left to wait for, and the native libraries need no tidy end
+        }
       });
-      child.once('exit', () => gone(answer?.image ? null : answer?.failed ?? 'too heavy'));
-    }).then(m => m.image);
+    });
   }
 
   return {
     // as readImage
-    async photo(bytes) {
-      const image = await run(bytes, false);
-      return { ...image, large: buffer(image.large), thumb: buffer(image.thumb) };
-    },
-    reference: async bytes => buffer(await run(bytes, true)),
+    photo: bytes => run(bytes, false),
+    reference: bytes => run(bytes, true),
     // at shutdown
-    close: () => running.forEach(child => child.kill('SIGKILL')),
+    close: () => running.forEach(kill => kill()),
   };
 }
