@@ -16,6 +16,7 @@
 </form>
 <section id="current" aria-labelledby="with" hidden><b id="with"></b><p>통화가 아직 끝나지 않았어요</p><div><a id="back" class="button">다시 들어가기</a><button id="end">통화 끝내기</button></div></section>
 <section id="recent" hidden><div><h2>최근 전화</h2><button id="all" aria-controls="calls" hidden></button></div><ul id="calls"></ul><p id="none" class="empty" hidden>아직 전화한 기록이 없어요</p></section>
+<a id="photos" class="button second" href="/photos.html" hidden>고양이 사진</a>
 <main id="people"></main>
 <section id="prefs" aria-labelledby="prefs-title" hidden>
   <div class="bar"><button id="prefs-back" aria-label="뒤로"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4l-8 8 8 8"/></svg></button><h2 id="prefs-title"></h2></div>
@@ -107,6 +108,7 @@ function show() {
   $('all').textContent = all ? '접기' : '모두 보기';
   $('all').setAttribute('aria-expanded', all);
   $('add').hidden = as !== 'agent';
+  $('photos').hidden = !me.photos; // the owner of the cat photos, with that switched on
   $('current').hidden = !me.current;
   if (me.current) { $('back').href = me.current.url; $('with').textContent = me.current.name; }
   clearTimeout(again); if (me.current) again = setTimeout(() => { if (!document.hidden) load().catch(() => {}); }, 5000); // until it is over
@@ -218,7 +220,7 @@ const inOurApp = inApp(navigator.userAgent);
 function prefs() {
   const at = window.history.state?.prefs, was = $('prefs').hidden;
   $('prefs').hidden = !at;
-  for (const e of document.querySelectorAll('header, #current, #recent, #people')) e.inert = Boolean(at);
+  for (const e of document.querySelectorAll('header, #current, #recent, #photos, #people')) e.inert = Boolean(at);
   $('prefs-title').textContent = at === 'menu' ? '설정' : '일반';
   $('menu').hidden = at !== 'menu'; $('states').hidden = at === 'menu';
   $('older').hidden = !inOurApp || appVersion(navigator.userAgent) >= 3;

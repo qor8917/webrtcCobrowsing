@@ -54,12 +54,12 @@ const auth = createAuth({ password: process.env.AGENT_PASSWORD, secret: process.
   guard: createGuard({ file: path.join(DATA_DIR, 'logins.json') }), front });
 const certs = createCerts(CERT_DIR);
 const originOf = req => originFor(req, front, certs.name() ? `https://${certs.name()}:${HTTPS_PORT}` : null);
-const phoneApi = createPhoneApi({ phone, isAgent: auth.isAgent, publicKey: vapid.publicKey, origin: originOf });
 
 // the family's cat photos, for the one agent named; nobody in a call: the model may use the graphics card
 const photos = await openPhotos({ owner: process.env.PHOTO_OWNER, dir: process.env.PHOTO_DIR || '/app/photos',
   url: process.env.PHOTO_AI_URL || 'http://photo-ai:11434', model: process.env.PHOTO_MODEL || 'qwen3-vl:8b-instruct-q4_K_M',
   who: h => phone.who('agent', h), busy: () => rooms.inCall(), page: path.join(WEB_DIR, 'photos.html') });
+const phoneApi = createPhoneApi({ phone, isAgent: auth.isAgent, publicKey: vapid.publicKey, origin: originOf, photos: photos.owns });
 // without a handler Node, first in its container, ignores the stop and is killed ten seconds later
 if (photos.stop) for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { try { photos.stop(); } finally { process.exit(0); } });
 

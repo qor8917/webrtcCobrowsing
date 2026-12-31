@@ -35,10 +35,12 @@ function ownerCheck(name, who, file) {
   };
 }
 
-// -> { handle(req, res) -> true when it was a photo request, stop: null unless running }
+// -> { handle(req, res) -> true when it was a photo request, stop: null unless running,
+//      owns(cookie header): the photo pages are there for this one }
 export async function openPhotos({ owner, dir, url, model, who, busy, mayView, page }) {
   owner = owner?.trim();
-  if (!owner) return { handle: answer(404), stop: null };
+  const nobody = () => false;
+  if (!owner) return { handle: answer(404), stop: null, owns: nobody };
   const unavailable = e => console.log(`photos unavailable: ${e.code ?? e.name}`);
   const known = cookie => Boolean(who(cookie));
   try {
@@ -48,20 +50,22 @@ export async function openPhotos({ owner, dir, url, model, who, busy, mayView, p
         ['./store.js', './worker.js', './ai.js', './imaging.js'].map(m => import(m)));
       const store = createStore(dir);
       const worker = createWorker({ store, ai: createAi({ url, model }), busy });
-      const handle = createPhotoHttp({ store, worker, imaging: createImaging(), known, mayView, page,
-        isOwner: ownerCheck(owner, who, join(dir, 'owner')),
+      const isOwner = ownerCheck(owner, who, join(dir, 'owner'));
+      const handle = createPhotoHttp({ store, worker, imaging: createImaging(), known, mayView, page, isOwner,
         freeBytes: () => { const s = statfsSync(dir); return s.bavail * s.bsize; } });
       worker.start();
       console.log('photos on');
       // the photo being analysed is not waited for: it still wants a memo, and gets one after the next start
-      return { handle, stop: () => { worker.stop(); store.close(); } };
+      // the phone page asks on every look: a fault of the check must not take that page with it
+      const owns = cookie => { try { return isOwner(cookie); } catch { return false; } };
+      return { handle, owns, stop: () => { worker.stop(); store.close(); } };
     } catch (e) {
       unavailable(e);
       // nothing to show, so the name alone tells who may hear that
-      return { handle: createPhotoHttp({ store: null, isOwner: c => who(c)?.name === owner, known }), stop: null };
+      return { handle: createPhotoHttp({ store: null, isOwner: c => who(c)?.name === owner, known }), stop: null, owns: nobody };
     }
   } catch (e) {
     unavailable(e);
-    return { handle: answer(503), stop: null };
+    return { handle: answer(503), stop: null, owns: nobody };
   }
 }

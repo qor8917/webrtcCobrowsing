@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 // A page's script that uses $ above its own line stops right there: the agent's call page once did, for every call.
-for (const page of ['agent', 'customer', 'phone']) {
+for (const page of ['agent', 'customer', 'phone', 'photos']) {
   test(`${page}.html: nothing uses $ before it is there`, () => {
     const script = fs.readFileSync(new URL(`../${page}.html`, import.meta.url), 'utf8').split('<script type="module">')[1];
     const made = script.search(/\$ = id =>/);
