@@ -470,6 +470,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
 
   return {
     isOpen: id => rooms.has(id),
+    // two people in a room, one of them perhaps only cut off for the moment, or a shared screen: the graphics card is theirs
+    inCall: () => [...rooms.values()].some(room => room.share || ROLES.every(role => present(room, role))),
     // nobody has pressed leave: whoever is out of it now lost the page or the line
     isOngoing: id => rooms.has(id) && !rooms.get(id).left.agent && !rooms.get(id).left.customer,
     // leaving without being in the page any more (phone.html)

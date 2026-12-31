@@ -270,3 +270,31 @@ test('the agent shows their own screen: the customer is told, also when they com
   await rooms.onClientMessage(fakeConn(), { type: 'join', room: 'r1', role: 'agent' }); // the page was loaded again: its camera now
   assert.deepEqual(told(c2), [true, false, true, false]);
 });
+
+test('inCall: 혼자 있으면 false, 둘이면 true, 끝나면 false', async () => {
+  const r = createRooms({ janus: {}, ctrlHandle: 1, docker: {}, pool: {} }), ag = fakeConn(), cu = fakeConn();
+  assert.equal(r.inCall(), false);
+  await r.onClientMessage(ag, { type: 'join', room: 'r1', role: 'agent' });
+  assert.equal(r.inCall(), false);
+  await r.onClientMessage(cu, { type: 'join', room: 'r1', role: 'customer' });
+  assert.equal(r.inCall(), true);
+  await r.onClientMessage(cu, { type: 'leave' });
+  assert.equal(r.inCall(), false);
+});
+
+test('inCall: 연결이 끊긴 사람은 기다리는 30초 동안 통화 중이다', async () => {
+  await rooms.onClientClose(c);
+  mock.timers.tick(29_000);
+  assert.equal(rooms.inCall(), true);
+  mock.timers.tick(1_000);
+  assert.equal(rooms.inCall(), false);
+});
+
+test('inCall: 상담사 혼자 켠 공유도 끌 때까지 통화 중이다', async () => {
+  const r = createRooms({ janus: { message: async () => ({}) }, ctrlHandle: 1, docker: { removeContainer: async () => {} }, pool: { take: async () => ({ id: 'c1', conn: fakeConn() }) } }), ag = fakeConn();
+  await r.onClientMessage(ag, { type: 'join', room: 'r1', role: 'agent' });
+  await r.onClientMessage(ag, { type: 'share-start' });
+  assert.equal(r.inCall(), true);
+  await r.onClientMessage(ag, { type: 'share-stop' });
+  assert.equal(r.inCall(), false);
+});

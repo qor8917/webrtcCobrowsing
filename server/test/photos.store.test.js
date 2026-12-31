@@ -440,3 +440,15 @@ test('분석하는 사이에 이름을 바꿔도 새 이름으로 저장한다',
   store.setMemo(1, memoOf(a.name, b.name));
   assert.deepEqual(store.get(1).memo, memoOf('치즈', '까미'));
 });
+
+test('메모를 기다리는 장수에는 다시 분석을 기다리는 것도 든다', async t => {
+  const { store } = setup(t);
+  const [a, b] = [await put(store), await put(store, '#123')];
+  assert.equal(store.waiting(), 2);
+  store.setMemo(a.id, memoOf());
+  store.fail(b.id);
+  assert.equal(store.waiting(), 0);
+  store.again(a.id);
+  store.again(b.id);
+  assert.equal(store.waiting(), 2);
+});

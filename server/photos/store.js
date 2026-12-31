@@ -186,6 +186,8 @@ export function createStore(dir) {
     has: sha => bySha.get(sha) !== undefined,
     all: () => q('SELECT * FROM photos ORDER BY id').all().map(toPhoto),
     get,
+    // how many want a memo, those to be analysed again among them
+    waiting: () => q("SELECT count(*) FROM photos WHERE state = 'waiting' OR redo = 1").pluck().get(),
 
     // the lowest photo that wants a memo, or null when there is none or one is still out
     next() {
