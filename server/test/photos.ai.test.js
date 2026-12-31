@@ -39,8 +39,16 @@ test('describe: 사진과 털색을 보내고 고양이마다 따로 받는다',
   assert.deepEqual(body.format.properties.cats.items.properties.action.enum, ACTIONS);
   assert.deepEqual(body.format.properties.cats.items.properties.posture.enum, POSTURES);
   assert.deepEqual(body.format.properties.cats.items.properties.name.enum, ['나비', '까미', '모름']);
+  // the model writes its answer in the order of the schema: it looks at the fur before it says who
+  assert.deepEqual(Object.keys(body.format.properties.cats.items.properties).slice(0, 2), ['coat', 'name']);
+  assert.equal(body.format.properties.cats.items.required[0], 'coat');
   assert.equal(body.messages.find(m => m.images).images[0], jpeg.toString('base64'));
   assert.ok(said(body).includes('주황 줄무늬') && said(body).includes('온몸이 검은색'));
+});
+
+test('describe: the coat is for the model only, not part of the memo', async () => {
+  const { ai } = setup({ ...memo, cats: memo.cats.map(c => ({ coat: '주황 줄무늬', ...c })) });
+  assert.deepEqual(await ai.describe(jpeg, cats), memo);
 });
 
 test('describe: 등록하지 않은 이름과 목록에 없는 행동은 모름과 기타가 된다', async () => {

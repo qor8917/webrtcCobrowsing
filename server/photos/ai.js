@@ -24,8 +24,9 @@ const list = items => ({ type: 'array', items });
 const obj = properties => ({ type: 'object', properties, required: Object.keys(properties) });
 const orNull = (...kinds) => ({ anyOf: [...kinds, { type: 'null' }] });
 
+// coat comes first so that the model looks at the fur before it says who; toMemo leaves it out
 const memoFormat = names => obj({
-  cats: list(obj({ name: oneOf([...names, '모름']), action: oneOf(ACTIONS), posture: oneOf(POSTURES), face: str, note: str })),
+  cats: list(obj({ coat: str, name: oneOf([...names, '모름']), action: oneOf(ACTIONS), posture: oneOf(POSTURES), face: str, note: str })),
   place: str, note: str,
 });
 const QUERY_FORMAT = obj({
@@ -41,7 +42,10 @@ const describePrompt = cats => `너는 고양이 사진을 기록한다. 보이�
 ${cats.map(c => `- ${c.name}: ${c.looks}`).join('\n')}
 고를 수 있는 행동: ${ACTIONS.join(', ')}
 고를 수 있는 자세: ${POSTURES.join(', ')}
-고양이마다 따로 적어라. 생김새가 맞는지 확실하지 않으면 이름을 "모름"으로 적어라.
+자세 구분: 식빵은 앞발을 몸 밑에 접어 넣고 웅크림, 엎드림은 앞발이 앞으로 나옴, 앉음은 앞다리를 세움, 몸을 말고 있음은 동그랗게 만 것이다.
+보이는 고양이는 일부가 가려졌어도 모두, 고양이마다 따로 적어라. 먼저 coat에 보이는 털색, 무늬, 흰 부분을 적고, name은 그 털에 생김새가 가장 가까운 우리 고양이를 골라라.
+어둡거나 노란 조명이거나, 뒷모습이거나, 몸 일부만 보여도 가장 가까운 고양이를 골라라. 털색을 전혀 알아볼 수 없거나 우리 고양이 누구와도 분명히 다를 때만 name을 "모름"으로 적어라.
+우리 고양이가 둘이고 사진에 두 마리가 있으면 보통 한 마리씩이다.
 표정은 눈, 입, 귀의 모양만 적고 기분은 추측하지 마라. note는 한 문장이다.`;
 
 // made-up cats, so that no example is about one of ours
