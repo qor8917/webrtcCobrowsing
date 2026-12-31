@@ -95,7 +95,10 @@ export function createPhone({ file, secret, push, pushApp = null, occupied, isOp
   const current = (role, person, id, open = isOngoing) => [...live.values()].reverse().find(c => c.state === 'accepted' && open(c.room)
     && [[c.from, c.to], [c.to, c.from]].some(([a, b]) => is(a, role, person) && linkOf(role, person, b.id) && (!id || b.id === id)));
 
-  function me(role, person) {
+  // iPhones and Macs are named in the other side's list: most of them ring only while the page is open
+  function me(role, person, ua = '') {
+    const kind = /iPhone/.test(ua) ? 'iPhone' : /Macintosh/.test(ua) ? 'Mac' : null;
+    if (kind && !person.on?.includes(kind)) { person.on = [...person.on ?? [], kind].sort(); save(); }
     // looking at the list: no longer on the way into a room
     for (const c of live.values()) if (c.state === 'accepted') for (const s of [c.from, c.to]) if (is(s, role, person)) s.back = true;
     const calls = data.calls.filter(c => is(c.from, role, person) || is(c.to, role, person)).slice(0, 100).map(c => {
@@ -105,7 +108,10 @@ export function createPhone({ file, secret, push, pushApp = null, occupied, isOp
     const r = [...live.values()].find(c => c.state === 'ringing' && is(c.to, role, person));
     const c = current(role, person);
     return { name: role === 'agent' ? person.name : null, current: c ? { name: nameFor(role, linkOf(role, person, (is(c.from, role, person) ? c.to : c.from).id)), url: urlFor(role, c) } : null, ringing: r ? { call: r.id, name: r.name } : null, calls,
-      people: data.links.filter(l => l[role] === person.id).map(l => ({ id: l[other(role)], name: nameFor(role, l), ready: canRing(other(role), l[other(role)]) })) };
+      people: data.links.filter(l => l[role] === person.id).map(l => {
+        const id = l[other(role)], { on } = people[other(role)].find(p => p.id === id) ?? {};
+        return { id, name: nameFor(role, l), ready: canRing(other(role), id), ...(on && { on }) };
+      }) };
   }
 
   const actions = {
@@ -166,12 +172,11 @@ export function createPhone({ file, secret, push, pushApp = null, occupied, isOp
       if (still && occupied(still.room, back)) return ok({ url: urlFor(role, still) }); // they are waiting in there
       for (const [id, c] of live) if (c.ended && now() - c.ended > 60_000 && !isOpen(c.room) && !holds(c, c.from) && !holds(c, c.to)) live.delete(id);
       if (busy(role, person.id) || busy(back, to)) return no(409, 'busy');
-      if (!canRing(back, to)) return no(409, 'off');
       if (data.calls.filter(c => is(c.from, role, person) && c.to.id === to && now() - c.at < 60_000).length >= 3) return no(429, 'slow');
       const call = { id: randomUUID(), room: randomUUID(), from: { role, id: person.id }, to: { role: back, id: to }, name: nameFor(back, link), state: 'ringing', at: now(), seen: now(), rings: 0 };
       live.set(call.id, call);
       ring(call);
-      return ok({ call: call.id });
+      return ok({ call: call.id, ready: canRing(back, to) }); // not ready: it rings once they open their page
     },
     status(role, person, { call: id }) {
       const call = live.get(id);

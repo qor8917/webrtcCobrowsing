@@ -138,3 +138,11 @@ test('a computer: the same tune again and again until it is off, and another one
   s.tones.off(); s.beeps.length = 0; s.pass(9000); assert.deepEqual(s.beeps, []);
   s.tones.end(); assert.ok(s.beeps.length); assert.notDeepEqual(s.beeps, once);
 });
+
+test('under a name: an iPhone or a Mac, and when it rings', async () => {
+  const { about } = await import('../phone.js');
+  assert.equal(about({ ready: true }), '');
+  assert.equal(about({ ready: true, on: ['iPhone'] }), '아이폰');
+  assert.equal(about({ ready: false, on: ['Mac', 'iPhone'] }), '맥과 아이폰, 상담 전화를 열어 두면 울려요');
+  assert.equal(about({ ready: false }), '상담 전화를 열어 두면 울려요');
+});

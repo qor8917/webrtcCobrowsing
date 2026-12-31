@@ -38,8 +38,12 @@ export function callKind({ result, mine }) {
   return { icon, label };
 }
 
+// under a name in the list: an iPhone or a Mac, and whether that device rings by itself
+const KINDS = { iPhone: '아이폰', Mac: '맥' };
+export const about = p => [(p.on ?? []).map(k => KINDS[k]).filter(Boolean).join('과 '), p.ready ? '' : '상담 전화를 열어 두면 울려요'].filter(Boolean).join(', ');
+
 export const WHY = {
-  busy: '지금 통화 중이에요', off: '상대가 아직 전화 받기를 켜지 않았어요', slow: '방금 여러 번 걸었어요. 1분 뒤에 다시 걸어 주세요',
+  busy: '지금 통화 중이에요', slow: '방금 여러 번 걸었어요. 1분 뒤에 다시 걸어 주세요',
   nobody: '이제 전화할 수 없는 사람이에요', over: '이미 끝난 전화예요', invite: '이미 썼거나 기한이 지난 링크예요. 상담사에게 새 링크를 받아 주세요',
   login: '이 폰의 등록이 풀렸어요. 상담사에게 새 등록 링크를 받아 주세요', taken: '이미 있는 이름이에요', bad: '다시 확인해 주세요',
 };

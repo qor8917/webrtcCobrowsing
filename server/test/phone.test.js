@@ -121,9 +121,7 @@ test('someone in a call is busy, and free again after leaving; both calling each
   assert.ok(phone.act('customer', park, 'call', { to: lee.id }).body.call);
 });
 
-test('no device to ring, a stranger, or call after call: refused', async () => {
-  const park = (await enrol(lee, '박고객')).who;
-  assert.equal(phone.act('agent', lee, 'call', { to: park.id }).body.error, 'off');
+test('a stranger, or call after call: refused', async () => {
   await phone.register('최상담', '567890');
   const choi = phone.who('agent', cookieOf(await phone.login('최상담', '567890')));
   assert.equal(phone.act('agent', choi, 'call', { to: kim.id }).status, 404);
@@ -214,20 +212,34 @@ test('a call that ended within seconds holds nobody, even if their page still sa
   assert.ok(phone.act('customer', kim, 'call', { to: lee.id }).body.call);
 });
 
-test('having the list open is not enough to be called: the phone has to be able to ring', async () => {
+test('someone who allowed no notifications can be called: it rings once they open their page', async () => {
   const { who: park } = await enrol(lee, '박고객');
   phone.me('customer', park);
   assert.deepEqual(phone.me('agent', lee).people.find(p => p.name === '박고객'), { id: park.id, name: '박고객', ready: false });
-  assert.equal(phone.act('agent', lee, 'call', { to: park.id }).body.error, 'off');
+  const { body } = phone.act('agent', lee, 'call', { to: park.id });
+  assert.equal(body.ready, false);
+  waiting(60_000, 'agent', lee, body.call);
+  assert.equal(phone.me('customer', park).ringing.call, body.call);
+  assert.ok(phone.act('customer', park, 'answer', { call: body.call, accept: true }).body.url);
+});
+
+test('the list names iPhones and Macs, also after a restart; other devices are not named', () => {
+  const on = p => p.me('agent', lee).people[0].on;
+  phone.me('customer', kim, 'Mozilla/5.0 (Linux; Android 17) Chrome/159');
+  assert.equal(on(phone), undefined);
+  phone.me('customer', kim, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/159');
+  phone.me('customer', kim, 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_6 like Mac OS X) CriOS/159');
+  assert.deepEqual(on(phone), ['Mac', 'iPhone']);
+  assert.deepEqual(on(make()), ['Mac', 'iPhone']);
 });
 
 const app = n => ({ token: n.repeat(40), key: Buffer.alloc(32, n).toString('base64') });
 test('a page without push that says it is open in front can be called; a few seconds after it falls silent, no longer', async () => {
   const { who: park } = await enrol(lee, '박고객'), call = () => phone.act('agent', lee, 'call', { to: park.id });
-  assert.equal(call().body.error, 'off');
   assert.equal(phone.act('customer', park, 'here', {}).status, 200);
   assert.equal(phone.me('agent', lee).people.find(p => p.id === park.id).ready, true);
   const { body } = call();
+  assert.equal(body.ready, true);
   assert.equal(phone.me('customer', park).ringing.call, body.call);
   assert.ok(phone.act('customer', park, 'answer', { call: body.call, accept: true }).body.url);
   pass(60_000);
