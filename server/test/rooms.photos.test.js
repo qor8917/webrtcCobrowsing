@@ -410,7 +410,7 @@ test('진짜 저장소와 주소로: 통화 중인 고객의 브라우저만 결
   const photos = await openPhotos({ owner: '주인', dir, url, model: 'm', busy: () => true, page: '/nowhere', view, who: h => (h === 'who=owner' ? { id: '1', name: '주인' } : null),
     mayView: (room, cookie, id) => rooms.mayView(room, auth.guestOf(cookie), id) });
   t.after(() => { photos.stop(); rmSync(dir, { recursive: true, force: true }); });
-  assert.deepEqual(['who=owner', 'agent=x', undefined].map(photos.isOwner), [true, false, false]);
+  assert.deepEqual(['who=owner', 'agent=x', undefined].map(photos.owns), [true, false, false]);
   const base = await serve((req, res) => photos.handle(req, res));
   const own = { cookie: 'who=owner', 'sec-fetch-site': 'same-origin' }, guest = '11111111-1111-4111-8111-111111111111';
   await fetch(base + '/photos/api/cats', { method: 'PUT', headers: own, body: JSON.stringify({ cats: [{ name: '나비', nicknames: [], looks: '' }] }) });
@@ -420,7 +420,7 @@ test('진짜 저장소와 주소로: 통화 중인 고객의 브라우저만 결
   await fetch(`${base}/photos/api/photo/${id}`, { method: 'POST', headers: own, body: JSON.stringify({ memo }) });
 
   const picture = async (cookie, room = 'r1') => (await fetch(`${base}/photos/media/${id}?room=${room}&size=thumb`, { headers: cookie ? { cookie } : {} })).status;
-  const a = conn({ isOwner: photos.isOwner('who=owner') }), cookie = `x=1; guest=${guest}`, c = customer(auth.guestOf(cookie));
+  const a = conn({ isOwner: photos.owns('who=owner') }), cookie = `x=1; guest=${guest}`, c = customer(auth.guestOf(cookie));
   await rooms.onClientMessage(a, { type: 'join', room: 'r1', role: 'agent' });
   await rooms.onClientMessage(c, { type: 'join', room: 'r1', role: 'customer' });
   assert.equal(await picture(cookie), 401);

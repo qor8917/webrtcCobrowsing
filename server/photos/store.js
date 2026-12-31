@@ -1,6 +1,6 @@
 // The photos, their memos and the cats: files named by number under one folder, and a SQLite list beside them. Errors
 // end up in logs: they carry no name, memo or file name.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -60,6 +60,9 @@ export function createStore(dir) {
   const catRows = q('SELECT * FROM cats ORDER BY id');
   const get = id => Number.isSafeInteger(id) ? toPhoto(one.get(id)) ?? null : null;
   const cats = () => catRows.all().map(toCat);
+  // every write goes through this connection; the number starts over with each opening, so it says which one too
+  const opened = randomBytes(6).toString('hex'), changes = q('SELECT total_changes()').pluck();
+  const counts = q("SELECT count(*) AS total, count(*) FILTER (WHERE state = 'failed') AS failed FROM photos");
 
   const copyPath = (id, kind) => join(dir, kind, `${id}.jpg`);
   const originalPath = (id, ext) => join(dir, 'original', `${id}.${ext}`);
@@ -103,7 +106,8 @@ export function createStore(dir) {
       syncFolders();
     } catch (e) {
       try { written.forEach(path => rmSync(path, { force: true })); } catch { /* skipped past */ }
-      throw new Error(`photo not written: ${e.code ?? 'error'}`);
+      const code = e.code ?? 'error';
+      throw Object.assign(new Error(`photo not written: ${code}`), { code });
     }
     return id;
   });
@@ -179,7 +183,8 @@ export function createStore(dir) {
       try {
         return { id: insert(sha, bytes, image), isNew: true };
       } catch (e) {
-        skipPast(); // the row is rolled back; if a file is in the way, the next try goes above it
+        // the row is rolled back; if a file is in the way, the next try goes above it
+        try { skipPast(); } catch { /* the error below says more */ }
         throw e;
       }
     },
@@ -187,6 +192,9 @@ export function createStore(dir) {
     has: sha => bySha.get(sha) !== undefined,
     isEmpty: () => q('SELECT 1 FROM photos LIMIT 1').get() === undefined,
     all: () => q('SELECT * FROM photos ORDER BY id').all().map(toPhoto),
+    // cheap to ask: how many there are, and a value that is another one whenever the list may be
+    counts: () => counts.get(),
+    rev: () => `${opened}.${changes.get()}`,
     get,
     // only the days, of those still there: a call asks for up to 240 at every tap, and memos are slow to read
     days: ids => q('SELECT id, taken_on AS takenOn FROM photos WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids)),

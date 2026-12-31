@@ -1,0 +1,528 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#EDF1F7">
+<title>고양이 사진</title><link rel="icon" href="icon-192.png"><script>document.documentElement.classList.toggle('framed', / CobrowseApp\//.test(navigator.userAgent));</script><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="phone.css">
+<style>
+  .phone.photos { max-width: 960px; }
+  .photos header { justify-content: flex-start; gap: 12px; }
+  .photos header a { display: grid; place-items: center; width: 44px; height: 44px; margin-left: -10px; border-radius: 50%; color: var(--ink); }
+  .photos header svg { width: 24px; height: 24px; }
+  .photos h2 { margin: 0; font-size: 1.15rem; line-height: 1.3; font-weight: 800; }
+  .photos p { margin: 0; overflow-wrap: anywhere; } .photos p:empty { display: none; }
+  .box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 16px; padding: 16px; border-radius: 20px; background: var(--sheet); }
+  #cats { display: block; } /* a closed one would keep the gap for what it hides */
+  .hint { color: var(--soft); font-size: .9rem; } .warn { color: #A92B21; font-weight: 600; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .row > button { flex: 1 1 8em; }
+  .phone.photos select, .phone.photos textarea { font: 500 18px/1.3 system-ui, sans-serif; width: 100%; min-width: 0; padding: 12px; border-radius: 14px; border: 1.5px solid #8C98B3; background: var(--sheet); color: var(--ink); }
+  /* as tall as what is in them */
+  .phone.photos textarea { field-sizing: content; min-height: 52px; resize: none; }
+  /* stays at the top while the page scrolls: without it nothing can be saved or sent */
+  .signed-out { display: grid; gap: 8px; padding: 12px 16px; border-radius: 16px; background: #FBE9E7; }
+  #signed-out { position: sticky; top: var(--safe-top); z-index: 5; margin-top: 12px; }
+  .phone .signed-out a { display: grid; place-content: center; }
+  /* over the page, not in it: the list stays where it is */
+  .phone #news { position: fixed; z-index: 6; top: calc(8px + var(--safe-top)); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); min-height: 48px; border-radius: 24px; box-shadow: 0 4px 14px rgba(22, 33, 62, .35); }
+  .phone.photos input[type=checkbox] { width: 24px; height: 24px; margin: 0; flex: none; }
+  .photos label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+  summary { min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; cursor: pointer; }
+  summary::after { content: "열기"; margin-left: auto; color: var(--blue); font-weight: 700; } details[open] summary::after { content: "접기"; }
+  details > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+  fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 16px; }
+  legend { padding: 0 6px; font-weight: 800; overflow-wrap: anywhere; }
+  .reference { width: 96px; height: 96px; object-fit: contain; border-radius: 12px; background: var(--ground); }
+  progress { width: 100%; height: 12px; accent-color: var(--blue); }
+  #failed ul { padding-left: 18px; list-style: disc; font-size: .9rem; overflow-wrap: anywhere; }
+  #list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); gap: 10px; }
+  .phone #list button { display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: 100%; height: 100%; padding: 0 0 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--sheet); color: var(--ink); text-align: left; font-weight: 500; font-size: .9rem; overflow-wrap: anywhere; }
+  #list img { width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--ground); }
+  #list span { padding: 0 10px; } #list .tag { font-size: .8rem; font-weight: 700; color: var(--soft); } #list .tag.mine { color: var(--call); }
+  .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
+  .phone .pager button { min-height: 44px; padding: 8px 14px; }
+  #large { width: 100%; max-height: 55vh; object-fit: contain; border-radius: 14px; background: #DDE5F3; }
+  #one[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  @media (min-width: 700px) { .phone.photos dialog { margin: auto; border-radius: 24px; max-width: 600px; } }
+</style>
+<body class="phone photos">
+<header><a id="home" href="/phone.html?as=agent" aria-label="상담 전화로 돌아가기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4l-8 8 8 8"/></svg></a><h1>고양이 사진</h1></header>
+<p id="tell" role="status">여는 중이에요…</p>
+<p id="say" role="status"></p>
+<div id="signed-out" class="signed-out" hidden><p class="warn" role="alert">로그인이 풀렸어요. 로그인하고 돌아와 이어서 해 주세요. 같은 사진을 다시 골라도 올라간 것은 건너뛰어요.</p><a class="button login">다시 로그인</a></div>
+<button id="news" type="button" hidden></button>
+
+<main id="page" hidden>
+  <details id="cats" class="box">
+    <summary><h2>고양이</h2><span id="names" class="hint"></span></summary>
+    <div>
+      <p class="hint">대표 사진을 꼭 넣어 주세요. <b>그 고양이 한 마리만, 밝은 곳에서, 몸 전체가</b> 나온 사진이면 이름을 훨씬 잘 알아봐요.</p>
+      <form id="form" novalidate></form>
+      <button id="add-cat" type="button" class="second">고양이 추가</button>
+      <p id="cats-note" role="status" class="warn"></p>
+      <button id="save" type="button">고양이 저장</button>
+    </div>
+  </details>
+
+  <section class="box" aria-labelledby="up-title">
+    <h2 id="up-title">사진 올리기</h2>
+    <p id="no-cats" class="warn" hidden>먼저 고양이를 등록해 주세요</p>
+    <p id="in-app" class="warn" hidden></p>
+    <button id="pick" type="button">사진 고르기</button>
+    <input id="files" type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif" hidden>
+    <p id="up" role="status"></p>
+    <progress id="up-bar" max="1" value="0" aria-label="올리기 진행" hidden></progress>
+    <p id="stay" class="warn" hidden>다 올라갈 때까지 이 화면을 닫거나 다른 앱으로 가지 말아 주세요.</p>
+    <div id="failed"></div>
+    <button id="retry" type="button" class="second" hidden>못 올린 사진만 다시 올리기</button>
+  </section>
+
+  <section class="box" aria-labelledby="list-title">
+    <h2 id="list-title">사진과 메모</h2>
+    <p id="analysis" role="status"></p>
+    <label class="check"><input id="unknown" type="checkbox">모름만 보기</label>
+    <p id="empty" class="hint"></p>
+    <ul id="list"></ul>
+    <nav id="pager" class="pager" aria-label="쪽 넘기기"><button id="first" type="button" class="second">처음</button><button id="prev" type="button" class="second">이전</button><span id="where"></span><button id="next" type="button" class="second">다음</button><button id="last" type="button" class="second">끝</button></nav>
+  </section>
+</main>
+
+<dialog id="one" aria-labelledby="one-title">
+  <h2 id="one-title"></h2>
+  <img id="large" alt="">
+  <p id="one-note" class="hint"></p>
+  <div id="memo"></div>
+  <p id="one-error" class="warn" role="alert"></p>
+  <div id="one-signed-out" class="signed-out" hidden><p class="warn">로그인이 풀렸어요. 적은 내용은 그대로 있어요. 다시 로그인하고 돌아와서 저장해 주세요.</p><a class="button login">다시 로그인</a></div>
+  <button id="keep" type="button">저장</button>
+  <div class="row"><button id="again" type="button" class="second">다시 분석</button><button id="remove" type="button" class="danger">사진 삭제</button></div>
+  <button type="button" class="second" data-close>닫기</button>
+</dialog>
+
+<script type="module">
+import { askLeave } from './ui.js';
+import { inApp } from './phone.js';
+import { analysisText, answerOf, blankDraft, catsChanged, catsToSave, cleanMemo, createSender, draftOf, hashFile, holdNew, isBlank, listDue, mergeCats,
+  namesFor, pageOf, patiently, shrink, uploadAll, uploadSummary, why } from './photos.js';
+const $ = id => document.getElementById(id);
+// everything from the server or typed by the owner goes in as text (append, textContent, value), never as HTML
+const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k !== null && k !== false)); return e; };
+const PAGE = 30;
+let quiet;
+const say = t => { clearTimeout(quiet); $('say').textContent = t; $('say').classList.add('on'); quiet = setTimeout(() => $('say').classList.remove('on'), 3000 + t.length * 60); };
+
+// base: the stored cats the form was built from
+let data = null, base = [], drafts = [blankDraft()], uploading = false, leftOver = [], page = 0, idle = 0, open = null, leaving = false;
+
+// Signed out in the middle: the page stays, with what failed and what was typed, and says how to get back in. A new tab
+// keeps this one as it is (our app has no tabs, and nothing is uploaded from it)
+for (const a of document.querySelectorAll('a.login')) Object.assign(a, { href: '/login.html?next=' + encodeURIComponent('/photos.html'), target: inApp(navigator.userAgent) ? '' : '_blank' });
+const signedOut = out => { $('signed-out').hidden = $('one-signed-out').hidden = !out; };
+
+async function api(path, { method, body, timeout = 30_000 } = {}) {
+  try {
+    const answer = await answerOf(await fetch(`/photos/api/${path}`, { method, ...body && { body: JSON.stringify(body) }, signal: AbortSignal.timeout(timeout) }));
+    signedOut(false);
+    return answer;
+  } catch (e) {
+    if (e.error === 'login' && data) signedOut(true);
+    throw e;
+  }
+}
+
+// ---- the state from the server every few seconds while something is going on, and the list only when it changed
+let poll, lost = false, listing = null, listedAt = 0, latest;
+function heard(state) {
+  const still = state.waiting && !state.working && data.state.waiting === state.waiting;
+  idle = still ? idle + 1 : 0;
+  data.state = state;
+}
+// the list as it is now: one asked for before may not have what was just done
+async function load() {
+  while (listing) await listing.catch(() => {});
+  listing = (async () => {
+    // megabytes with a few thousand photos: a slow line gets its time
+    const next = await api('list', { timeout: 180_000 });
+    if (data) heard(next.state);
+    data = { ...next, total: next.photos.length, failed: next.photos.filter(p => p.state === 'failed').length };
+    listedAt = Date.now();
+    latest = next.rev;
+    $('tell').textContent = '';
+    $('page').hidden = false;
+    showCats(next.cats);
+    show();
+  })();
+  try { await listing; } finally { listing = null; }
+}
+async function tick() {
+  try {
+    if (!data) await (listing ?? load());
+    else {
+      const state = await api('state', { timeout: 15_000 });
+      heard(state);
+      Object.assign(data, { total: state.total, failed: state.failed });
+      latest = state.rev;
+      showCats(state.cats);
+      show();
+      if (!listing && listDue({ rev: state.rev, have: data.rev, waiting: state.waiting, since: Date.now() - listedAt })) await load();
+    }
+    lost = false;
+  } catch (e) {
+    if (e.error === 'login' && !data) return location.replace('/login.html?next=' + encodeURIComponent('/photos.html'));
+    if (!data) $('tell').textContent = why(e); else if (!lost && e.error !== 'login' && !uploading) say(why(e)); // once, and an upload says it itself
+    if (e.error === 'owner' || e.error === 'login') return;
+    lost = true; // ask again, or what is on the page stands still for good
+  }
+  clearTimeout(poll); // here, not on the way in: two asks may be out at once, and one chain is enough
+  if (lost || !data || data.state.waiting || uploading || data.rev !== latest) poll = setTimeout(() => { if (!document.hidden) tick(); }, 5000);
+}
+// after what the owner did: at once
+const refresh = () => load().catch(e => { if (e.error !== 'login') say(why(e)); }).finally(tick);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { tick(); keepOn(); } });
+addEventListener('online', () => tick());
+
+function show() {
+  const { cats, state } = data;
+  $('no-cats').hidden = cats.length > 0;
+  $('pick').disabled = !cats.length || uploading;
+  $('retry').disabled = uploading;
+  $('analysis').textContent = analysisText(state, data.total, { resting: idle >= 2, noCats: !cats.length, failed: data.failed });
+  $('analysis').className = state.stuck || (state.waiting && state.aiDown) ? 'warn' : '';
+  showList();
+}
+
+// ---- the cats
+function showCats(cats) {
+  if (data) data.cats = cats;
+  const first = !$('names').textContent;
+  $('names').textContent = cats.length ? `${cats.length}마리: ${cats.map(c => c.name).join(', ')}` : '아직 없어요';
+  if (first) $('cats').open = !cats.length;
+  if (!first && JSON.stringify(cats) === JSON.stringify(base)) return;
+  if ($('form').contains(document.activeElement)) return; // drawing it again would take the keyboard away: next time
+  take(cats);
+  renderCats();
+}
+// the form brought up to the stored cats, keeping what was typed
+function take(cats) {
+  drafts = mergeCats(drafts, base, cats);
+  base = cats;
+}
+const changed = () => { $('cats-note').textContent = catsChanged(drafts, base) ? '저장하지 않은 내용이 있어요. [고양이 저장]을 눌러 주세요' : ''; };
+
+function renderCats() {
+  $('form').replaceChildren(...drafts.map((cat, i) => {
+    const title = () => cat.name.trim() || `고양이 ${i + 1}`;
+    const legend = el('legend', { textContent: title() });
+    const field = (key, label, maxLength, placeholder = '') => el('label', {}, label,
+      el('input', { value: cat[key], maxLength, placeholder, autocomplete: 'off', oninput: e => { cat[key] = e.target.value; legend.textContent = title(); changed(); } }));
+    const has = typeof cat.photo === 'string' || (cat.photo === undefined && cat.hasPhoto);
+    const picture = has ? el('img', { className: 'reference', alt: `${title()} 대표 사진`, src: typeof cat.photo === 'string' ? `data:image/jpeg;base64,${cat.photo}` : `/photos/media/cat/${cat.id}?v=${Date.now()}` }) : null;
+    const choose = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', hidden: true, onchange: async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try { cat.photo = await shrink(file, 448); } catch { return say('이 사진은 열 수 없어요. JPG나 PNG 사진을 골라 주세요'); }
+      changed();
+      renderCats();
+    } });
+    return el('fieldset', {}, legend,
+      field('name', '이름', 20), field('nicknames', '별명 (여러 개면 쉼표로)', 120, '없으면 비워 두세요'), field('looks', '생김새', 200, '예: 주황 줄무늬, 흰 발'),
+      el('p', { className: has ? 'hint' : 'warn', textContent: has ? '대표 사진' : '대표 사진이 아직 없어요' }), picture, choose,
+      inApp(navigator.userAgent) ? el('p', { className: 'hint', textContent: '대표 사진은 폰의 크롬에서 넣어 주세요' }) : el('div', { className: 'row' },
+        el('button', { type: 'button', className: 'second', textContent: has ? '대표 사진 바꾸기' : '대표 사진 고르기', onclick: () => choose.click() }),
+        has && el('button', { type: 'button', className: 'second', textContent: '대표 사진 빼기', onclick: () => { cat.photo = cat.hasPhoto ? null : undefined; changed(); renderCats(); } })),
+      el('button', { type: 'button', className: 'danger', textContent: '이 고양이 빼기', onclick: () => removeCat(cat) }));
+  }));
+  $('add-cat').disabled = drafts.length >= 10;
+}
+$('form').onsubmit = e => { e.preventDefault(); $('save').click(); };
+$('add-cat').onclick = () => { drafts.push(blankDraft()); renderCats(); };
+
+// known: the cats this page has seen. The server refuses (409) when another device has changed which there are
+async function putCats(cats) {
+  return patiently(() => api('cats', { method: 'PUT', body: { cats, known: base.map(c => c.id) }, timeout: 120_000 }),
+    { onBusy: () => { $('cats-note').textContent = '사진을 처리하는 중이라 잠깐 기다려요…'; } });
+}
+// the stored cats as they are now, taken into the form: true when another device had changed them
+async function catchUp() {
+  const { cats } = await api('state'), before = JSON.stringify(base);
+  if (JSON.stringify(cats) === before) return false;
+  take(cats);
+  showCats(cats);
+  renderCats();
+  return true;
+}
+$('save').onclick = async () => {
+  $('save').disabled = true;
+  try {
+    // an untouched empty form beside the cats is no cat
+    const filled = () => drafts.filter(d => !isBlank(d));
+    const others = await catchUp(), sent = filled().map(draft => ({ draft, photo: draft.photo }));
+    const { cats, error } = catsToSave(filled());
+    if (error) return void ($('cats-note').textContent = error);
+    if (!cats.length) return void ($('cats-note').textContent = '고양이 이름을 적어 주세요');
+    const r = await putCats(cats);
+    // what was typed while it was on the way stays: the form only learns the new numbers, and that pictures are stored
+    sent.forEach(({ draft, photo }, i) => {
+      const stored = r.cats.find(c => c.name === cats[i].name);
+      drafts = drafts.filter(d => d === draft || d.id !== stored.id); // a poll may have added it as another device's
+      Object.assign(draft, { id: stored.id, hasPhoto: stored.hasPhoto });
+      if (draft.photo === photo) draft.photo = undefined;
+    });
+    base = r.cats;
+    const more = catsChanged(drafts, base);
+    showCats(r.cats);
+    if (more) $('cats-note').textContent = '저장하는 동안 바꾼 내용은 [고양이 저장]을 한 번 더 눌러 주세요';
+    else {
+      drafts = r.cats.map(draftOf);
+      renderCats();
+      $('cats-note').textContent = '';
+      $('cats').open = false;
+    }
+    say(others ? '다른 기기에서 바꾼 고양이 정보도 함께 저장했어요' : '고양이를 저장했어요');
+    refresh();
+  } catch (e) {
+    if (e.error === 'cats-changed') await catchUp().catch(() => {});
+    $('cats-note').textContent = why(e);
+  } finally {
+    $('save').disabled = false;
+  }
+};
+function removeCat(cat) {
+  const drop = () => {
+    drafts.splice(drafts.indexOf(cat), 1);
+    if (!drafts.length) drafts.push(blankDraft());
+    renderCats();
+  };
+  if (cat.id === undefined) return drop();
+  const name = base.find(c => c.id === cat.id)?.name ?? cat.name;
+  askLeave({ title: `${name} 정보를 뺄까요?`, text: '사진은 지워지지 않아요. 같은 이름으로 다시 등록하면 이 고양이의 사진도 다시 찾을 수 있어요.', yes: '빼기', no: '취소' }, async () => {
+    try {
+      await catchUp();
+      // the stored list without it: nothing half typed about the others is saved along
+      const r = await putCats(base.filter(c => c.id !== cat.id).map(({ id, name, nicknames, looks }) => ({ id, name, nicknames, looks })));
+      if (drafts.includes(cat)) drop();
+      base = r.cats;
+      showCats(r.cats);
+      say(`${name} 정보를 뺐어요`);
+      refresh();
+    } catch (e) {
+      if (e.error === 'cats-changed') await catchUp().catch(() => {});
+      $('cats-note').textContent = why(e);
+    }
+  })();
+}
+
+// ---- uploading: only while this page is open
+let lock = null, locking = false;
+async function keepOn() {
+  if (!uploading || locking || (lock && !lock.released)) return;
+  locking = true;
+  try {
+    lock = await navigator.wakeLock?.request('screen');
+    if (!uploading) await lock?.release(); // granted too late
+  } catch { /* the note on the page has to do */ }
+  locking = false;
+}
+
+async function upload(files) {
+  if (uploading || !files.length) return;
+  uploading = true;
+  const reasons = new Map(); // sentence -> file names
+  let counted = `0/${files.length} 올리는 중이에요`;
+  const progress = waiting => { $('up').textContent = waiting ? `${counted}. 인터넷 연결을 기다려요…` : counted; };
+  $('failed').replaceChildren();
+  $('retry').hidden = true;
+  $('stay').hidden = $('up-bar').hidden = false;
+  $('up-bar').max = files.length;
+  $('up-bar').value = 0;
+  progress(false);
+  show();
+  keepOn();
+  tick();
+  const reachable = () => fetch('/photos/api/state', { signal: AbortSignal.timeout(10_000) }).then(() => true, () => false);
+  const result = await uploadAll(files, {
+    send: createSender({ onWait: progress, reachable }), hash: hashFile,
+    atOnce: 1, // the server takes one at a time: a second would mostly be sent twice
+    onChange: ({ total, done, skipped, failed, file, error }) => {
+      $('up-bar').value = done + skipped + failed;
+      counted = `${done + skipped + failed}/${total} 올리는 중이에요${failed ? ` (못 올린 사진 ${failed}장)` : ''}`;
+      progress(false);
+      if (error?.error === 'login') signedOut(true);
+      if (error) reasons.set(why(error), [...reasons.get(why(error)) ?? [], file.name]);
+    },
+  });
+  uploading = false;
+  lock?.release().catch(() => {});
+  leftOver = result.failed;
+  $('stay').hidden = $('up-bar').hidden = true;
+  $('up').textContent = uploadSummary(result);
+  $('failed').replaceChildren(...[...reasons].map(([text, names]) => el('div', {}, el('p', { className: 'warn', textContent: `${text} (${names.length}장)` }),
+    el('ul', {}, ...names.slice(0, 5).map(n => el('li', { textContent: n })), names.length > 5 && el('li', { textContent: `그 밖에 ${names.length - 5}장` })))));
+  $('retry').hidden = !leftOver.length;
+  show(); // the buttons come back even if the server cannot be reached to say what is new
+  refresh();
+}
+$('pick').onclick = () => $('files').click();
+$('files').onchange = e => { const files = [...e.target.files]; e.target.value = ''; upload(files); };
+$('retry').onclick = () => upload(leftOver);
+if (inApp(navigator.userAgent)) {
+  $('pick').hidden = true;
+  $('in-app').hidden = false;
+  $('in-app').textContent = `사진은 폰의 크롬에서 올려 주세요 (${location.host}/photos.html)`;
+}
+
+// ---- the photos, a page at a time: thumbnails only, the large one when tapped
+const cards = new Map(); // id -> { sig, li }: an unchanged one keeps its picture, which is never cached
+const dayText = d => (d ? d.replace(/^(\d+)-0?(\d+)-0?(\d+)$/, '$1년 $2월 $3일') : '날짜 모름');
+const tagOf = p => (p.edited ? '직접 고침' : p.state === 'done' ? 'AI가 씀' : p.state === 'failed' ? '분석 못 함' : '분석 전');
+const summary = p => (!p.memo ? '' : p.memo.cats.length ? p.memo.cats.map(c => `${c.name} · ${c.action} · ${c.posture}`) : ['고양이 없음']);
+
+function card(p) {
+  const sig = JSON.stringify(p), had = cards.get(p.id);
+  if (had?.sig === sig) return had.li;
+  const img = had?.li.querySelector('img') ?? el('img', { loading: 'lazy', decoding: 'async', alt: '', src: `/photos/media/${p.id}?size=thumb` });
+  const li = had?.li ?? el('li');
+  li.replaceChildren(el('button', { type: 'button', onclick: () => edit(p.id) }, img,
+    el('span', { className: p.edited ? 'tag mine' : 'tag', textContent: tagOf(p) }),
+    ...[summary(p)].flat().filter(Boolean).map(textContent => el('span', { textContent })),
+    el('span', { className: 'hint', textContent: dayText(p.takenOn) })));
+  cards.set(p.id, { sig, li });
+  return li;
+}
+let top = null; // the newest photo number on the page: see holdNew
+function showList() {
+  const only = $('unknown').checked, held = holdNew(data.photos, top);
+  if (data.photos.length || top !== null) top = held.top;
+  $('news').hidden = !held.fresh;
+  $('news').textContent = `새 사진 ${held.fresh}장 보기`;
+  const found = held.shown.filter(p => !only || p.memo?.cats.some(c => c.name === '모름')).reverse(); // the newest first
+  const view = pageOf(found, page, PAGE);
+  page = view.page;
+  const items = view.items.map(card), list = $('list');
+  if (items.length !== list.children.length || items.some((li, i) => list.children[i] !== li)) list.replaceChildren(...items);
+  const shown = new Set(view.items.map(p => p.id));
+  for (const id of cards.keys()) if (!shown.has(id)) cards.delete(id);
+  $('empty').textContent = found.length ? '' : only ? "'모름'인 사진이 없어요" : '아직 올린 사진이 없어요';
+  $('pager').hidden = view.pages < 2;
+  $('where').textContent = `${page + 1} / ${view.pages}쪽`;
+  $('first').disabled = $('prev').disabled = page === 0;
+  $('next').disabled = $('last').disabled = page === view.pages - 1;
+}
+const turn = to => { page = to; showList(); $('list-title').scrollIntoView(); };
+$('unknown').onchange = () => turn(0);
+$('first').onclick = () => turn(0);
+$('prev').onclick = () => turn(page - 1);
+$('next').onclick = () => turn(page + 1);
+$('last').onclick = () => turn(Infinity);
+$('news').onclick = () => { top = null; turn(0); };
+
+// ---- one photo and its memo
+const copy = v => JSON.parse(JSON.stringify(v));
+function edit(id) {
+  const photo = data.photos.find(p => p.id === id);
+  if (!photo) return;
+  const memo = copy(photo.memo ?? { cats: [], place: '', note: '' });
+  open = { id, memo, was: JSON.stringify(memo), takenOn: photo.takenOn ?? '', takenWas: photo.takenOn ?? '' };
+  $('one-title').textContent = tagOf(photo);
+  $('large').src = `/photos/media/${id}?size=large`;
+  $('large').alt = [summary(photo)].flat().filter(Boolean).join(', ') || '고양이 사진';
+  $('one-note').textContent = photo.edited ? '직접 고친 메모는 AI가 다시 쓰지 않아요.' : photo.state === 'waiting' ? '아직 분석 전이에요. 직접 적어도 돼요.' : photo.state === 'failed' ? 'AI가 분석하지 못했어요. 다시 맡기거나 직접 적어 주세요.' : '';
+  $('one-error').textContent = '';
+  $('again').hidden = photo.edited;
+  renderMemo();
+  for (const button of [$('keep'), $('again'), $('remove')]) button.disabled = false;
+  $('one').showModal();
+  grow();
+  $('one').scrollTop = 0;
+}
+// where the browser cannot size a field by what is in it
+const grow = () => {
+  if (CSS.supports('field-sizing', 'content')) return;
+  for (const t of $('memo').querySelectorAll('textarea')) { t.style.height = 'auto'; t.style.height = `${t.scrollHeight + 3}px`; }
+};
+function renderMemo() {
+  const { memo } = open;
+  const text = (of, key, label, tag = 'input') => el('label', {}, label, el(tag, { value: of[key], maxLength: 200, autocomplete: 'off', ...tag === 'textarea' && { rows: 1 }, oninput: e => { of[key] = e.target.value; grow(); } }));
+  const choice = (of, key, label, words) => el('label', {}, label, el('select', { onchange: e => { of[key] = e.target.value; } },
+    ...[...new Set([...words, of[key]])].map(w => el('option', { textContent: w, value: w, selected: w === of[key] }))));
+  $('memo').replaceChildren(el('div', { className: 'box' },
+    ...memo.cats.map((cat, i) => el('fieldset', {}, el('legend', { textContent: `고양이 ${i + 1}` }),
+      choice(cat, 'name', '누구', namesFor(data.cats, JSON.parse(open.was))), choice(cat, 'action', '행동', data.actions), choice(cat, 'posture', '자세', data.postures),
+      text(cat, 'face', '표정', 'textarea'), text(cat, 'note', '설명', 'textarea'),
+      el('button', { type: 'button', className: 'danger', textContent: '사진에 없는 고양이예요', onclick: () => { memo.cats.splice(i, 1); renderMemo(); } }))),
+    memo.cats.length < 10 && el('button', { type: 'button', className: 'second', textContent: '빠진 고양이 넣기', onclick: () => { memo.cats.push({ name: '모름', action: '모름', posture: '모름', face: '', note: '' }); renderMemo(); } }),
+    text(memo, 'place', '장소'), text(memo, 'note', '사진 설명', 'textarea'),
+    el('label', {}, '찍은 날짜 (모르면 비워 두세요)', el('input', { type: 'date', value: open.takenOn, oninput: e => { open.takenOn = e.target.value; }, onchange: e => { open.takenOn = e.target.value; } }))));
+  if ($('one').open) grow();
+}
+// Closing, by whatever way: asked only when something was changed
+const memoChanged = () => Boolean(open) && (JSON.stringify(open.memo) !== open.was || open.takenOn !== open.takenWas);
+const shut = () => { open = null; $('one').close(); };
+const askClose = askLeave({ title: '저장하지 않고 닫을까요?', text: '고친 내용이 사라져요.', yes: '닫기', no: '계속 고치기' }, () => shut());
+const requestClose = () => (memoChanged() ? askClose() : shut());
+$('one').oncancel = e => { if (memoChanged()) { e.preventDefault(); askClose(); } };
+$('one').onclose = () => {
+  if ($('one').open) return; // another photo's by now
+  // a second Escape or Back closes it without asking the page first: open it again, as it was, and ask
+  if (memoChanged()) { $('one').showModal(); return askClose(); }
+  $('large').removeAttribute('src');
+};
+$('one').onclick = e => { if (e.target.closest('[data-close]')) requestClose(); }; // not a tap beside it
+
+// run(id) with the editor it was asked from: the answer may come when another photo's is open, which it leaves alone
+async function act(button, run, sent) {
+  const mine = open;
+  button.disabled = true;
+  $('one-error').textContent = '';
+  try {
+    await run(mine.id);
+    if (open === mine) {
+      if (sent && (JSON.stringify(mine.memo) !== sent.memo || mine.takenOn !== sent.takenOn)) {
+        Object.assign(mine, { was: sent.memo, takenWas: sent.takenOn });
+        $('one-error').textContent = '저장하는 동안 고친 내용은 한 번 더 저장해 주세요';
+      } else shut();
+    }
+    refresh();
+  } catch (e) {
+    if (open !== mine) say(why(e));
+    else if (e.error !== 'login') $('one-error').textContent = why(e); // signed out: said by the link below
+  } finally {
+    if (open === mine || !open) button.disabled = false;
+  }
+}
+// what the answer says of one photo goes on the page without waiting for the whole list
+const put = (id, photo) => { data.photos = data.photos.flatMap(p => (p.id !== id ? [p] : photo ? [photo] : [])); show(); };
+$('keep').onclick = () => {
+  const change = {}, sent = { memo: JSON.stringify(open.memo), takenOn: open.takenOn };
+  // only what was changed: a memo sent counts as written by hand
+  if (sent.memo !== open.was) change.memo = cleanMemo(open.memo);
+  if (open.takenOn !== open.takenWas) change.takenOn = open.takenOn || null;
+  if (!Object.keys(change).length) return shut();
+  act($('keep'), async id => { put(id, (await api(`photo/${id}`, { method: 'POST', body: change })).photo); say('저장했어요'); }, sent);
+};
+$('again').onclick = () => {
+  if (memoChanged()) return void ($('one-error').textContent = '고친 내용을 먼저 저장해 주세요');
+  act($('again'), async id => { await api(`again/${id}`, { method: 'POST' }); say('다시 분석을 맡겼어요. 끝나면 메모가 바뀌어요'); });
+};
+$('remove').onclick = () => askLeave({ title: '이 사진을 지울까요?', text: 'PC에 올린 사진과 메모가 지워져요. 되돌릴 수 없어요.', yes: '삭제', no: '취소' },
+  () => act($('remove'), async id => { await api(`photo/${id}`, { method: 'DELETE' }); put(id); say('사진을 지웠어요'); }))();
+
+// ---- leaving the page: warned while something would be lost
+const unsaved = () => uploading || memoChanged() || catsChanged(drafts, base);
+addEventListener('beforeunload', e => { if (!leaving && unsaved()) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('pageshow', () => { leaving = false; });
+// our own question, since a web view in an app shows none of the browser's
+function goHome() {
+  const go = () => { leaving = true; location.href = '/phone.html?as=agent'; };
+  if (!unsaved()) return go();
+  askLeave({ title: '지금 나갈까요?', text: uploading ? '나가면 올리기가 멈춰요.' : '저장하지 않은 내용이 사라져요.', yes: '나가기', no: '계속 있기' }, go)();
+}
+$('home').onclick = e => { e.preventDefault(); goHome(); };
+
+// the phone's back button in our app (app/lib/web_page.dart)
+window.cobrowseBack = () => {
+  const asking = document.querySelector('dialog.ask[open]');
+  if (asking) asking.close();
+  else if ($('one').open) requestClose();
+  else goHome();
+  return 'stay';
+};
+tick();
+</script>
+</html>

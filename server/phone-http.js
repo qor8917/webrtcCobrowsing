@@ -13,7 +13,7 @@ export const createPush = vapid => async (sub, message) => {
 };
 
 // /api/...: true when the request was one of these. Cookies are SameSite=Lax: another site's page can't act as someone.
-export const createPhoneApi = ({ phone, isAgent, publicKey, origin }) => async (req, res) => {
+export const createPhoneApi = ({ phone, isAgent, publicKey, origin, photos = () => false }) => async (req, res) => {
   const url = new URL(req.url, 'http://x');
   if (!url.pathname.startsWith('/api/')) return false;
   const what = url.pathname.slice(5), as = url.searchParams.get('as') === 'agent' ? 'agent' : 'customer';
@@ -24,7 +24,7 @@ export const createPhoneApi = ({ phone, isAgent, publicKey, origin }) => async (
     if (what !== 'me') return out(404, {});
     const base = { origin: origin(req), key: publicKey };
     if (!person) return out(as === 'agent' && !isAgent(req.headers.cookie) ? 401 : 200, { ...base, nobody: true });
-    return out(200, { ...base, ...phone.me(as, person) }, phone.cookie(as, person.id));
+    return out(200, { ...base, ...phone.me(as, person), photos: as === 'agent' && photos(req.headers.cookie) }, phone.cookie(as, person.id));
   }
   if (req.method !== 'POST') return out(405, {});
   let raw = '';

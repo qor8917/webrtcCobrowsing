@@ -33,6 +33,7 @@ html:has(.phone, .landing) { background: #EDF1F7; }
 .phone .add { min-height: 44px; padding: 8px 16px; border-radius: 22px; font-size: 16px; flex: none; }
 .phone :focus-visible, .landing :focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 #join, #chrome { margin-top: 24px; }
+#photos { display: grid; place-content: center; margin-top: 24px; }
 
 .phone label, .landing label { display: grid; gap: 6px; font-size: 15px; font-weight: 600; color: var(--soft); text-align: left; }
 .phone input, .landing input { font: 500 18px/1.3 system-ui, sans-serif; width: 100%; padding: 14px 16px; border-radius: 14px; border: 1.5px solid #8C98B3; background: var(--sheet); color: var(--ink); }
