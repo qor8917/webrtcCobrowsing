@@ -2,6 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { callKind, chromeLink, createRinger, createTones, days, timeOf } from '../phone.js';
 
+test('아이폰의 카카오톡과 인스타그램에서도 크롬으로 연다', () => {
+  const ios = app => `Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${app}`, page = 'https://pc.ts.net:8443/phone.html?code=ab';
+  for (const app of ['Version/26.0 Mobile/15E148 Safari/604.1 KAKAOTALK/26.11.2 (INAPP)', 'Mobile/23G83 Instagram 460.0.0.34.63 (iPhone15,2; iOS 26_6_1)']) assert.equal(chromeLink(ios(app), page), 'googlechromes://pc.ts.net:8443/phone.html?code=ab');
+  for (const own of ['CriOS/159.0.8154.57 Mobile/15E148 Safari/604.1', 'Version/26.0 Mobile/15E148 Safari/604.1']) assert.equal(chromeLink(ios(own), page), null);
+});
+
 test('in-app browsers are sent to Chrome, with the whole link; Chrome itself stays', () => {
   const page = 'https://pc.ts.net:8443/phone.html?code=ab';
   for (const app of ['NAVER(inapp; search; 2100; 12.25.2)', 'KAKAOTALK 11.0']) {

@@ -133,3 +133,6 @@ html:has(.phone, .landing) { background: #EDF1F7; }
 
 /* the ringing alone, over the lock screen: nothing of the list behind it */
 .alone > :not(#ring) { visibility: hidden; }
+
+/* the second way out of an app's own browser: quieter than the first */
+#copy-page { margin-top: 12px; background: var(--plain-fill); color: #16213E; }

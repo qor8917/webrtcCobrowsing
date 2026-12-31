@@ -8,6 +8,7 @@
 <div id="opening" role="status" aria-label="여는 중"><span class="logo"><img src="/logo.png" alt=""></span></div>
 <p id="say" role="status"></p>
 <a id="chrome" class="button" hidden>크롬으로 열기</a>
+<button id="copy-page" type="button" hidden>링크 복사</button>
 <button id="join" hidden>등록하기</button>
 <form id="register" class="login" hidden>
   <label>이름<input name="name" maxlength="30" autocomplete="username" required></label>
@@ -364,7 +365,13 @@ addEventListener('pageshow', e => { if (e.persisted && !me) return location.relo
 document.addEventListener('visibilitychange', () => { if (!document.hidden && me && !me.nobody) load().catch(() => {}); });
 await tried(async () => {
   const chrome = chromeLink(navigator.userAgent, location.href);
-  if (chrome) { Object.assign($('chrome'), { href: chrome, hidden: false }); return tell('이 앱에서는 전화를 받을 수 없어요. 크롬으로 열어 주세요.'); }
+  if (chrome) {
+    Object.assign($('chrome'), { href: chrome, hidden: false });
+    if (!chrome.startsWith('googlechromes:')) return tell('이 앱에서는 전화를 받을 수 없어요. 크롬으로 열어 주세요.');
+    $('copy-page').hidden = false;
+    $('copy-page').onclick = async () => { try { await navigator.clipboard.writeText(location.href); $('copy-page').textContent = '복사했어요'; } catch { prompt('이 링크를 크롬에 붙여 넣어 주세요', location.href); } };
+    return tell('이 앱에서는 전화를 받을 수 없어요. 크롬으로 열어 주세요. 열리지 않으면 크롬을 설치하고, 링크를 복사해 크롬 주소창에 붙여 넣어 주세요.');
+  }
   if (window.CobrowseApp) await remember();
   if (code) { const { agent } = await api(`invite?code=${encodeURIComponent(code)}`); $('join').hidden = false; return tell(`${agent} 상담사와 전화할 수 있게 등록할까요?`); }
   const id = q.get('accept');

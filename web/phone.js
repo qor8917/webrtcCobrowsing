@@ -6,7 +6,9 @@ export const inApp = ua => /\bCobrowseApp\/\d/.test(ua);
 
 // In-app browsers (Naver, KakaoTalk, ...) get no notifications: the same page in Chrome, or null when this one will do.
 export function chromeLink(ua, href) {
-  if (inApp(ua) || !/Android/.test(ua) || !/NAVER\(|KAKAOTALK|; wv\)|Instagram|FBAN|FBAV|Line\//.test(ua)) return null;
+  const iPhone = /iPhone|iPad|iPod/.test(ua);
+  if (inApp(ua) || !(iPhone || /Android/.test(ua)) || !/NAVER\(|KAKAOTALK|; wv\)|Instagram|FBAN|FBAV|Line\//.test(ua)) return null;
+  if (iPhone) return href.replace(/^https:/, 'googlechromes:'); // Chrome's own scheme there: nothing opens without Chrome
   return `intent://${href.replace(/^https:\/\//, '')}#Intent;scheme=https;package=com.android.chrome;end`;
 }
 
