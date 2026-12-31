@@ -85,12 +85,14 @@ const TAIL = '(?:이|가|는|은|도|를|을|랑|하고|와|과|의|야|아|만|
 // "둘이", "같이" after "with someone or something" are about that and one cat, not two cats: "아빠랑 단 둘이"
 const COMPANY = /\p{L}(?:랑|와|과|하고)(?!\p{L})/u;
 const BOTH = /(?<![\p{L}\p{N}])(?:둘이|둘\s*다)/u;
-// nor is a length of time ("3년 함께"), living together, or having looked at the photos together. Whole forms: "같이
-// 하품" and "같이 살금살금" are both cats
+// nor is a length of time ("3년 함께"), living or doing something together, or looking at the photos together. Seeing
+// counts as the cats' only when what they look at is named: "같이 창밖 보는", "같이 보는 창밖". Otherwise whole forms:
+// "같이 하품" and "같이 살금살금" are both cats
+const SIGHTS = '창밖|창|밖|하늘|새(?![\\p{L}])|티비|[Tt][Vv]';
 const TOGETHER = new RegExp('(?<![\\p{L}\\p{N}])(?<!(?:\\d\\s?(?:년|개월|달|일)|동안)\\s*)(?:같이|함께)(?!\\s*(?:'
-  + '보(?:자|여|고\\s*싶|던|았|며|면)|볼(?:래|까|게|\\s?수)|봐|봅|봤|본(?!\\p{L})'
-  + '|(?:한|해|할)(?!\\p{L})|한\\s?지(?!\\p{L})|했|해\\s?[온준줘왔]|하(?:는|던|게|고|며|자|기)(?!\\p{L})'
-  + '|지낸|지내|지냈|살(?:아|던|며|고|았|게|(?!\\p{L}))|산(?!\\p{L})|사는))', 'u');
+  + `보(?!(?:는|던|고\\s*있는)\\s*(?:${SIGHTS}))|볼(?!\\s*(?:을|비비|부비|맞))|봐|봅|봤|본(?!\\p{L})`
+  + '|(?:한|해|할)(?!\\p{L})|한\\s?지(?!\\p{L})|했|해\\s?[온준줘왔]|하(?:는|던|게|고|며|자|기|면)(?!\\p{L})'
+  + '|지낸|지내|지냈|살(?:기|면|아|던|며|고|았|게|(?!\\p{L}))|산(?!\\p{L})|사는))', 'u');
 const saysBoth = question => [BOTH, TOGETHER].some(pattern => {
   const m = pattern.exec(question);
   return m && !COMPANY.test(question.slice(0, m.index));
@@ -123,14 +125,17 @@ const SPRING = new RegExp('(?<![\\p{L}\\p{N}])(?:'
   + `|(?<=\\d\\s?년도?\\s)봄(?=${END})`
   + `|봄(?=(?:${AFTER})+(?![\\p{L}\\p{N}]))`
   + '|(?<!(?:거|것|걸|건|을|를|는|은|도|랑)\\s)봄(?=\\s*(?:사진|날)))', 'gu');
-// Christmas is the day unless a thing of the season follows it: a tree, a hat, a cake
-const CHRISTMAS_THINGS = '트리|장식|모자|옷|선물|리스|케이크|카드|양말|인형|노래|캐럴|분위기|느낌|담요|스웨터|리본|목도리|조끼|망토|오너먼트|전구|쿠키|소품|의상|컨셉|풍|배경|방석|쿠션|장난감|산타';
+// Christmas is the day unless a thing of the season is one of the next two words (a tree, a red hat), or the question
+// is about the time around it. A particle on the word ("크리스마스에 트리 앞") makes it the day again.
+const CHRISTMAS_THINGS = '트리|장식|모자|머리띠|꼬깔|고깔|화환|루돌프|옷|선물|리스|케이크|카드|양말|인형|노래|캐럴|분위기|느낌|담요|스웨터|리본|목도리|조끼|망토|오너먼트|전구|쿠키|소품|의상|컨셉|풍|배경|방석|쿠션|장난감|산타';
+const AROUND = '(?:전|후|뒤)(?:에|날|부터|까지|쯤)?(?![\\p{L}])|다음|지나|지난|직전|직후|이전|이후';
 const christmas = names => new RegExp(`(?<![\\p{L}\\p{N}])(?:${names})`
-  + `(?!(?:마[스쓰수]?|머[스쓰]?|절)?(?:\\s*이브)?(?:\\s*(?:용|의|날))?\\s*(?:(?:빨간|초록|작은|큰|새)\\s*)?(?:${CHRISTMAS_THINGS}))`, 'gu');
+  + `(?!절?(?:\\s*이브)?(?:용|의)?(?:\\s*|\\s+[^\\s]+\\s+)(?:${CHRISTMAS_THINGS}))`
+  + `(?!절?(?:\\s*(?:날|때|당일))?\\s*(?:${AROUND}))`, 'gu');
 
 // "3일 전", "3일 동안" count time, they do not name it. A year of four digits is always a year, unless the question is
 // about before or after it.
-const COUNTED = '전|후|뒤|동안|지나|지났|간(?!식)|째|만|마다|넘|이상|정도|내내|연속|된|차|살|생(?!일)';
+const COUNTED = '전|후|뒤|동안|지나|지났|간(?!식)|째|만\\s?에|마다|넘|이상|정도|내내|연속|된|차|살|생(?!일)';
 const NOT_DAY = `\\s*(?:${COUNTED}|\\d+\\s?(?:식|번|회))`;
 const NOT_YEAR = '\\s*(?:전|후|이전|이후)';
 const PLAIN = {
@@ -140,7 +145,7 @@ const PLAIN = {
     'before-last': word('재\\s?작년|지지난\\s?해'),
   },
   season: { spring: SPRING, summer: season('여름'), autumn: season('가을'), winter: season('겨울') },
-  event: { christmas: christmas('크리스(?=마[스쓰])|성탄|[Xx]-?mas|[Cc]hristmas'), 'new-year': word('새해|신정', `${AFTER}|첫날`) },
+  event: { christmas: christmas('크리스마스|크리스마쓰|성탄|[Xx]-?mas|[Cc]hristmas'), 'new-year': word('새해|신정', `${AFTER}|첫날`) },
   rel: {
     today: word('오늘'), yesterday: word('어제|어젯|어저께'), 'this-week': word('이번\\s?주|금주'), 'last-week': word('(?:지난|저번)\\s?주'),
     'this-month': word('이번\\s?달|이달'), 'last-month': word('(?:지난|저번)\\s?달(?!리)'),
@@ -159,7 +164,7 @@ const SHORT_YEAR = new RegExp('(?<!\\d)(?<!(?:지|한|된|운|낸|산)\\s*)(\\d{
   + `|\\s?(?:${MONTH}\\s?월|(?:${KOREAN_MONTHS.join('|')})월|(?:봄|여름|가을|겨울)(?!을|를)|크리스마스|성탄|새해|(?:초|말)(?!\\p{L}))`
   + '|(?:에는|에도|에|엔)(?![\\p{L}\\p{N}])(?!\\s*(?:한|두|걸|\\d\\s?번)))', 'gu');
 const DAY_WORD = new RegExp(`(?<!\\d)${DAY}\\s?일(?!${NOT_DAY})`
-  + '(?=(?:날|에는|에도|에|엔|은|는|이랑|이나|이|의|도|자|쯤|경|부터|까지|사진|하고|랑|나|과|와)*(?![\\p{L}\\p{N}]))', 'gu');
+  + '(?=(?:날|만|에는|에도|에|엔|은|는|이랑|이나|이|의|도|자|쯤|경|부터|까지|사진|하고|랑|나|과|와)*(?![\\p{L}\\p{N}]))', 'gu');
 const AFTER_MONTH = new RegExp(`(?:\\d\\s?월|(?<![\\p{L}\\p{N}])(?:${KOREAN_MONTHS.join('|')})월)(?:\\s?의)?\\s?$`, 'u');
 // "25일에" points at a day; "10일에 한 번" and "생후 20일에" do not
 const DAY_PARTICLE = /^\s?[일](?:날|에는|에도|에(?!\s*(?:한|두|걸|\d))|엔|자|쯤|경)/;
@@ -233,7 +238,7 @@ function readTimes(question) {
 // above, and only with something in the question that can mean it. Months, days and seasons come from code alone.
 const GROUNDS = {
   year: { this: /올\s*해|금년|이번\s*(?:해|년)/, last: /(?<!재\s?)작년|(?<!지)지난\s*해|전년/, 'before-last': /재\s?작년|지지난\s*해/ },
-  event: { christmas: christmas('크리스|클스|성탄|[Xx]-?mas|[Cc]hristmas'), 'new-year': /새해|신정|(?<!\d)0?1\s*월\s*0?1\s*일/ },
+  event: { christmas: christmas('(?:크|클)리?(?:스|쓰|수)?(?:마|머)(?:스|쓰|수)|성탄|이브(?=(?:날|에는|에도|에|엔|때)*(?![\\p{L}]))|[Xx]-?mas|[Cc]hristmas'), 'new-year': /새해|신정|(?<!\d)0?1\s*월\s*0?1\s*일/ },
   rel: {
     today: /오늘/, yesterday: /어제|어젯/, 'this-week': /이번\s*주|금주/, 'last-week': /(?<!지)(?:지난|저번)\s*주/,
     'this-month': /이번\s*달|(?<!\p{L})이달/u, 'last-month': /(?<!지)(?:지난|저번)\s*달(?!리)/,

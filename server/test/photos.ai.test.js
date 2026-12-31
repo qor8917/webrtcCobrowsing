@@ -333,6 +333,38 @@ test('review 2: with a person or a thing before it, "둘이" is not both cats', 
   ['아빠랑 단 둘이 있는 사진', '인형이랑 꼭 붙어서 둘이 자는 거', '엄마하고 소파에 둘이', '인형과 꼭 같이 자는 거', '함께해온 시간', '같이 사는 동안', '같이 살던 집'].map(q => [q, {}]),
   () => ({ cats: both })));
 
+// each table with a model that says nothing and with one that says the wrong thing
+const either = async (table, wrong) => { await cases(table, () => ({})); await cases(table, () => wrong); };
+
+test('review 3: "만" after a day is not a length of time, "만에" is', () => either([
+  ['12월 24일 말고 25일만 보여줘', { when: { month: 12 } }], ['12월 25일만 보여줘', { when: { month: 12, day: 25 } }],
+  ['3일 만에 12월 25일', { when: { month: 12, day: 25 } }], ['3일만에 12월 25일', { when: { month: 12, day: 25 } }], ['10년 만에', {}],
+], { when: { year: 2015, day: 3 } }));
+
+test('review 3: looking at the photos together is not both cats', () => either([
+  ...['같이 볼 사진 찾아줘', '같이 보게 사진 보여줘', '같이 볼만한 사진', '같이 보기 좋은 사진', '같이 보려고', '같이 보고 웃었던 사진', '우리 같이 보는 사진',
+    '같이 살기 시작한 날', '같이 하면 좋은'].map(q => [q, {}]),
+  ['같이 창밖 보는 사진', { cats: both }], ['같이 보는 창밖', { cats: both }],
+], { cats: both }));
+
+test('review 3: things worn or shown for christmas are not the day', () => either(
+  ['크리스마스 머리띠', '루돌프 머리띠', '크리스마스 꼬깔', '꼬깔', '크리스마스 화환', '화환', '크리스마스 빨간색 옷', '크리스마스 새빨간 모자', '성탄절 예쁜 모자', '크리스마스 까미 모자'].map(
+    q => [q, q.includes('까미') ? { cats: ['까미'] } : {}]),
+  { when: { event: 'christmas' } }));
+
+test('review 3: before or after christmas is not christmas, the eve is', async () => {
+  await either(['크리스마스 전에 찍은 거', '크리스마스 다음 날 사진', '크리스마스 지난 다음', '크리스마스 전날', '크리스마스 지나고', '크리스마스날 전에', '성탄절 뒤에'].map(q => [q, {}]),
+    { when: { event: 'christmas' } });
+  await either([['크리스마스 이브', { when: { event: 'christmas' } }], ['작년 크리스마스 까미 자는 거', { cats: ['까미'], when: { year: 'last', event: 'christmas' } }],
+    ['성탄절 아침 까미', { cats: ['까미'], when: { event: 'christmas' } }]], { when: null });
+});
+
+test('review 3: the model\'s christmas needs the word or a near miss of it', async () => {
+  await either([['크리스탈 그릇 옆', {}], ['크리스 아저씨 사진', {}]], { when: { event: 'christmas' } });
+  await cases(['크리스마수 사진', '크리쓰마스', '크리스머스 때', '클스마스 사진', '이브에 찍은 거', 'xmas 사진'].map(q => [q, { when: { event: 'christmas' } }]),
+    () => ({ when: { event: 'christmas' } }));
+});
+
 test('errors from describe never carry a memo or a cat name', async () => {
   const secret = [{ id: 1, name: '비밀이', nicknames: ['비밀별명'], looks: '비밀 생김새' }];
   for (const answer of ['비밀 메모', { cats: '비밀이', note: '비밀 메모' }]) {
