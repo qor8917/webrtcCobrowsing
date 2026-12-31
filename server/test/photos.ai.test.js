@@ -305,6 +305,34 @@ test('review: "엔", and names run into the next word', async () => {
   ], () => ({}));
 });
 
+test('review 2: two different days, months or years, however they are joined, are none', () => cases([
+  ['3월 1일 그리고 2일', { when: { month: 3 } }], ['12월 25일 그리고 26일', { when: { month: 12 } }], ['12월 24일 혹은 25일', { when: { month: 12 } }],
+  ['3월 1일 또 2일', { when: { month: 3 } }], ['12월 24일 말고 25일', { when: { month: 12 } }], ['12월 24일 아니고 25일', { when: { month: 12 } }],
+  ['12/24 말고 25일에', { when: { month: 12 } }], ['3월 그리고 4월', {}], ['삼월 아니고 4월', {}], ['작년 그리고 올해', {}], ['2023년 말고 2024년', {}],
+  ['23년 그리고 24년 겨울', { when: { season: 'winter' } }],
+  // amounts of time are not days or years
+  ['10일 동안 지낸 12월 25일', { when: { month: 12, day: 25 } }], ['입양하고 10일 지났을 때 12월 25일', { when: { month: 12, day: 25 } }],
+  ['함께한 15년, 2024년 사진', { when: { year: 2024 } }], ['10년 넘게 키운 2024년 겨울', { when: { year: 2024, season: 'winter' } }],
+], () => ({ when: { year: 'this', month: 1, day: 24 } })));
+
+test('review 2: christmas with an ordinary word after it is still christmas', () => cases([
+  ['작년 크리스마스 까미 자는 거', { cats: ['까미'], when: { year: 'last', event: 'christmas' } }], ['성탄절 아침 까미', { cats: ['까미'], when: { event: 'christmas' } }],
+  ['크리스마스 아침에 자던 거', { when: { event: 'christmas' } }], ['크리스마스 까미가 자는', { cats: ['까미'], when: { event: 'christmas' } }],
+], () => ({ when: { year: 'this', event: 'new-year' } })));
+
+test('review 2: christmas things are not christmas', () => cases(
+  ['트리', '모자', '옷', '장식', '선물', '리스', '케이크', '카드', '양말', '인형', '노래', '분위기', '느낌', '담요'].flatMap(thing =>
+    [`크리스마스 ${thing}`, `성탄절 ${thing}`, `크리스마스${thing}`, `크리스마수 ${thing} 옆`].map(q => [q, {}])),
+  () => ({ when: { event: 'christmas' } })));
+
+test('review 2: "같이" before an ordinary word still means both', () => cases(
+  ['같이 하품하는 사진', '둘 같이 하품', '같이 해먹에 누운 거', '같이 살금살금 걷는 거', '같이 하늘 보는 사진', '같이 산책하는 거'].map(q => [q, { cats: both }]),
+  () => ({ cats: ['나비'] })));
+
+test('review 2: with a person or a thing before it, "둘이" is not both cats', () => cases(
+  ['아빠랑 단 둘이 있는 사진', '인형이랑 꼭 붙어서 둘이 자는 거', '엄마하고 소파에 둘이', '인형과 꼭 같이 자는 거', '함께해온 시간', '같이 사는 동안', '같이 살던 집'].map(q => [q, {}]),
+  () => ({ cats: both })));
+
 test('errors from describe never carry a memo or a cat name', async () => {
   const secret = [{ id: 1, name: '비밀이', nicknames: ['비밀별명'], looks: '비밀 생김새' }];
   for (const answer of ['비밀 메모', { cats: '비밀이', note: '비밀 메모' }]) {

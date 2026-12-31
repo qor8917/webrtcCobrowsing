@@ -82,12 +82,19 @@ const named = (cats, said) => cats.find(c => [c.name, ...c.nicknames ?? []].some
 // Longest first, each found name taken out.
 const TAIL = '(?:이|가|는|은|도|를|을|랑|하고|와|과|의|야|아|만|한테|에게|네|들|까지|부터|처럼|보다|나|요|꺼|거)*'
   + '(?:(?:자는|자던|잠|하품|밥|먹|노는|놀던|그루밍|식빵|사진)\\p{L}*)?';
-// "둘이", "같이" after "with someone" are about that someone and one cat, not two cats
-const WITH = '(?<!(?:랑|와|과|하고|동안)\\s*)';
-const BOTH = new RegExp(`(?<![\\p{L}\\p{N}])${WITH}(?:둘이|둘\\s*다)`, 'u');
-// nor a length of time ("3년 함께"), living together, or having looked at the photos together
-const TOGETHER = new RegExp(`(?<![\\p{L}\\p{N}])${WITH}(?<!\\d\\s?(?:년|개월|달|일)\\s*)(?:같이|함께)`
-  + '(?!\\s*(?:보|볼|봐|봅|봤|본|한|했|해|하|지낸|지내|산|살))', 'u');
+// "둘이", "같이" after "with someone or something" are about that and one cat, not two cats: "아빠랑 단 둘이"
+const COMPANY = /\p{L}(?:랑|와|과|하고)(?!\p{L})/u;
+const BOTH = /(?<![\p{L}\p{N}])(?:둘이|둘\s*다)/u;
+// nor is a length of time ("3년 함께"), living together, or having looked at the photos together. Whole forms: "같이
+// 하품" and "같이 살금살금" are both cats
+const TOGETHER = new RegExp('(?<![\\p{L}\\p{N}])(?<!(?:\\d\\s?(?:년|개월|달|일)|동안)\\s*)(?:같이|함께)(?!\\s*(?:'
+  + '보(?:자|여|고\\s*싶|던|았|며|면)|볼(?:래|까|게|\\s?수)|봐|봅|봤|본(?!\\p{L})'
+  + '|(?:한|해|할)(?!\\p{L})|한\\s?지(?!\\p{L})|했|해\\s?[온준줘왔]|하(?:는|던|게|고|며|자|기)(?!\\p{L})'
+  + '|지낸|지내|지냈|살(?:아|던|며|고|았|게|(?!\\p{L}))|산(?!\\p{L})|사는))', 'u');
+const saysBoth = question => [BOTH, TOGETHER].some(pattern => {
+  const m = pattern.exec(question);
+  return m && !COMPANY.test(question.slice(0, m.index));
+});
 
 function readNames(question, cats) {
   const names = cats.flatMap(cat => [cat.name, ...cat.nicknames].map(n => ({ cat, n: n.trim() })))
@@ -99,7 +106,7 @@ function readNames(question, cats) {
     rest = rest.replace(word, () => { found.add(cat); return ' '; });
   }
   // with one cat named, "together" may be with a thing or a person: adding the other cat would hide right photos
-  if (!found.size && cats.length === 2 && (BOTH.test(question) || TOGETHER.test(question))) cats.forEach(c => found.add(c));
+  if (!found.size && cats.length === 2 && saysBoth(question)) cats.forEach(c => found.add(c));
   return { found, rest };
 }
 
@@ -116,16 +123,14 @@ const SPRING = new RegExp('(?<![\\p{L}\\p{N}])(?:'
   + `|(?<=\\d\\s?년도?\\s)봄(?=${END})`
   + `|봄(?=(?:${AFTER})+(?![\\p{L}\\p{N}]))`
   + '|(?<!(?:거|것|걸|건|을|를|는|은|도|랑)\\s)봄(?=\\s*(?:사진|날)))', 'gu');
-// Christmas as a day, not a tree or a hat: a particle of time on it, "이브", or nothing but "사진" after it (names
-// are taken out by then, so "크리스마스 까미" counts)
-const christmas = names => new RegExp(`(?<![\\p{L}\\p{N}])(?:${names})(?=`
-  + '(?:\\s?이브)(?:날|에는|에도|에|엔|때|사진)*(?![\\p{L}\\p{N}])'
-  + '|(?:날|에는|에도|에|엔|때|쯤|부터|까지|이었\\p{L}{0,3}|였\\p{L}{0,3}|사진)+(?![\\p{L}\\p{N}])'
-  + '|\\s*(?:$|[?.!,~]|사진|날|때|당일))', 'gu');
+// Christmas is the day unless a thing of the season follows it: a tree, a hat, a cake
+const CHRISTMAS_THINGS = '트리|장식|모자|옷|선물|리스|케이크|카드|양말|인형|노래|캐럴|분위기|느낌|담요|스웨터|리본|목도리|조끼|망토|오너먼트|전구|쿠키|소품|의상|컨셉|풍|배경|방석|쿠션|장난감|산타';
+const christmas = names => new RegExp(`(?<![\\p{L}\\p{N}])(?:${names})`
+  + `(?!(?:마[스쓰수]?|머[스쓰]?|절)?(?:\\s*이브)?(?:\\s*(?:용|의|날))?\\s*(?:(?:빨간|초록|작은|큰|새)\\s*)?(?:${CHRISTMAS_THINGS}))`, 'gu');
 
 // "3일 전", "3일 동안" count time, they do not name it. A year of four digits is always a year, unless the question is
 // about before or after it.
-const COUNTED = '전|후|뒤|동안|간(?!식)|째|만|마다|넘|이상|정도|내내|연속|된|차|살|생(?!일)';
+const COUNTED = '전|후|뒤|동안|지나|지났|간(?!식)|째|만|마다|넘|이상|정도|내내|연속|된|차|살|생(?!일)';
 const NOT_DAY = `\\s*(?:${COUNTED}|\\d+\\s?(?:식|번|회))`;
 const NOT_YEAR = '\\s*(?:전|후|이전|이후)';
 const PLAIN = {
@@ -135,7 +140,7 @@ const PLAIN = {
     'before-last': word('재\\s?작년|지지난\\s?해'),
   },
   season: { spring: SPRING, summer: season('여름'), autumn: season('가을'), winter: season('겨울') },
-  event: { christmas: christmas('크리스마스|크리스마쓰|성탄절?|[Xx]-?mas|[Cc]hristmas'), 'new-year': word('새해|신정', `${AFTER}|첫날`) },
+  event: { christmas: christmas('크리스(?=마[스쓰])|성탄|[Xx]-?mas|[Cc]hristmas'), 'new-year': word('새해|신정', `${AFTER}|첫날`) },
   rel: {
     today: word('오늘'), yesterday: word('어제|어젯|어저께'), 'this-week': word('이번\\s?주|금주'), 'last-week': word('(?:지난|저번)\\s?주'),
     'this-month': word('이번\\s?달|이달'), 'last-month': word('(?:지난|저번)\\s?달(?!리)'),
@@ -165,6 +170,11 @@ const before = unit => new RegExp(`(?<!\\d)(\\d{1,2})\\s?(?:${unit})?\\s?${LINK}
 const DAY_BEFORE = before('일'), MONTH_BEFORE = before('월');
 const DAY_AFTER = /^(?:이랑|랑|하고|이나|또는|\s?[~,-])\s?(\d{1,2})(?![\d월년개마번살명장/])/;
 
+// Any day or year named at all, to tell whether there is more than one ("24일 말고 25일"): amounts of time are not
+const DAY_NAMED = new RegExp(`(?<!\\d)${DAY}\\s?일(?!${NOT_DAY})`, 'g');
+const YEAR_NAMED = new RegExp(`(?<!\\d)(?<!(?:지|한|된|운|낸|산)\\s*)(\\d{4}|\\d{2})\\s?년(?!\\s*(?:${COUNTED}|지기|가까이|함께|같이|키운|짜리))`, 'g');
+const fullYear = digits => digits.length === 4 ? +digits : +digits >= 90 ? 1900 + +digits : 2000 + +digits;
+
 // every value the question states for each field
 function readTimes(question) {
   const read = Object.fromEntries(['year', ...Object.keys(SPAN)].map(k => [k, new Set()]));
@@ -186,7 +196,7 @@ function readTimes(question) {
   }
   const years = [
     ...all(new RegExp(`(?<!\\d)(\\d{4})\\s?년(?!${NOT_YEAR})`, 'g')).map(m => +m[1]),
-    ...all(SHORT_YEAR).map(m => +m[1] >= 90 ? 1900 + +m[1] : 2000 + +m[1]),
+    ...all(SHORT_YEAR).map(m => fullYear(m[1])),
   ];
   for (const year of years) if (year >= 1990 && year <= 2100) add('year', year);
   const months = [
@@ -207,6 +217,15 @@ function readTimes(question) {
     const next = tail.match(DAY_AFTER);
     if (next) add('day', +next[1]);
   }
+  // Two different ones, however they are joined or ruled out, are no condition. Months are all read above.
+  const named = {
+    day: all(DAY_NAMED).filter(m => !AGE.test(around(m)[0])).map(m => +m[1]),
+    year: all(YEAR_NAMED).map(m => fullYear(m[1])).filter(y => y >= 1990 && y <= 2100),
+  };
+  for (const [key, values] of Object.entries(named)) {
+    const together = new Set([...read[key], ...values]);
+    if (together.size > 1) read[key] = together;
+  }
   return read;
 }
 
@@ -214,7 +233,7 @@ function readTimes(question) {
 // above, and only with something in the question that can mean it. Months, days and seasons come from code alone.
 const GROUNDS = {
   year: { this: /올\s*해|금년|이번\s*(?:해|년)/, last: /(?<!재\s?)작년|(?<!지)지난\s*해|전년/, 'before-last': /재\s?작년|지지난\s*해/ },
-  event: { christmas: christmas('크리스\\p{L}{0,3}|클스마\\p{L}?|성탄절?|[Xx]-?mas|[Cc]hristmas'), 'new-year': /새해|신정|(?<!\d)0?1\s*월\s*0?1\s*일/ },
+  event: { christmas: christmas('크리스|클스|성탄|[Xx]-?mas|[Cc]hristmas'), 'new-year': /새해|신정|(?<!\d)0?1\s*월\s*0?1\s*일/ },
   rel: {
     today: /오늘/, yesterday: /어제|어젯/, 'this-week': /이번\s*주|금주/, 'last-week': /(?<!지)(?:지난|저번)\s*주/,
     'this-month': /이번\s*달|(?<!\p{L})이달/u, 'last-month': /(?<!지)(?:지난|저번)\s*달(?!리)/,
