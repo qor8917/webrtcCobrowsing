@@ -1,6 +1,6 @@
 // The photos, their memos and the cats: files named by number under one folder, and a SQLite list beside them. Errors
 // end up in logs: they carry no name, memo or file name.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -60,6 +60,9 @@ export function createStore(dir) {
   const catRows = q('SELECT * FROM cats ORDER BY id');
   const get = id => Number.isSafeInteger(id) ? toPhoto(one.get(id)) ?? null : null;
   const cats = () => catRows.all().map(toCat);
+  // every write goes through this connection; the number starts over with each opening, so it says which one too
+  const opened = randomBytes(6).toString('hex'), changes = q('SELECT total_changes()').pluck();
+  const counts = q("SELECT count(*) AS total, count(*) FILTER (WHERE state = 'failed') AS failed FROM photos");
 
   const copyPath = (id, kind) => join(dir, kind, `${id}.jpg`);
   const originalPath = (id, ext) => join(dir, 'original', `${id}.${ext}`);
@@ -188,6 +191,9 @@ export function createStore(dir) {
     idOf: sha => bySha.get(sha) ?? null,
     has: sha => bySha.get(sha) !== undefined,
     all: () => q('SELECT * FROM photos ORDER BY id').all().map(toPhoto),
+    // cheap to ask: how many there are, and a value that is another one whenever the list may be
+    counts: () => counts.get(),
+    rev: () => `${opened}.${changes.get()}`,
     get,
     // how many want a memo, those to be analysed again among them
     waiting: () => q("SELECT count(*) FROM photos WHERE state = 'waiting' OR redo = 1").pluck().get(),

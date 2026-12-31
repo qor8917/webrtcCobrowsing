@@ -72,7 +72,7 @@ async function setup(t, { cats = true, free = 100e9, imaging, mayView, store: gi
 }
 
 const REQUESTS = [
-  ['GET', '/photos/api/list'], ['PUT', '/photos/api/cats'], ['POST', '/photos/api/upload?sha=' + 'a'.repeat(64)],
+  ['GET', '/photos/api/list'], ['GET', '/photos/api/state'], ['PUT', '/photos/api/cats'], ['POST', '/photos/api/upload?sha=' + 'a'.repeat(64)],
   ['POST', '/photos/api/photo/1'], ['POST', '/photos/api/again/1'], ['DELETE', '/photos/api/photo/1'],
   ['GET', '/photos/media/1?size=thumb'], ['GET', '/photos/media/1?size=large&room=r1'], ['GET', '/photos/media/cat/1'],
 ];
@@ -685,4 +685,42 @@ test('AI가 쓴 메모는 목록에서 받은 그대로 다시 저장된다, 고
   assert.deepEqual(await back(), first);
   await upload(await picture('#04a'));
   assert.equal((await ask('POST', '/photos/api/photo/2', { body: { memo: first } })).status, 400);
+});
+
+test('상태는 목록 없이 수와 고양이만 주고, 목록이 바뀔 때만 rev가 바뀐다', async t => {
+  const { ask, upload, store } = await setup(t);
+  const state = async () => (await ask('GET', '/photos/api/state')).body;
+  const rev = async () => (await ask('GET', '/photos/api/list')).body.rev;
+  const first = await state();
+  assert.deepEqual(first, { waiting: 2, working: false, aiDown: true, stuck: false, total: 0, failed: 0, rev: await rev(),
+    cats: [{ id: 1, name: '보리', nicknames: [], looks: '검은 털', hasPhoto: false }, { id: 2, name: '콩이', nicknames: [], looks: '검은 털', hasPhoto: false }] });
+  assert.equal((await state()).rev, first.rev);
+  await upload(await picture());
+  const seen = [first.rev, (await state()).rev];
+  store.setMemo(1, memo()); seen.push((await state()).rev);
+  store.edit(1, { takenOn: null }); seen.push((await state()).rev);
+  store.saveCats([]); seen.push((await state()).rev);
+  store.remove(1); seen.push((await state()).rev);
+  assert.equal(new Set(seen).size, seen.length);
+  assert.deepEqual([(await state()).total, (await state()).failed], [0, 0]);
+});
+
+test('상태의 rev는 서버를 다시 켠 뒤의 것과 겹치지 않는다', async t => {
+  const dir = folder(t);
+  const revOf = () => { const s = createStore(dir), rev = s.rev(); s.close(); return rev; };
+  assert.notEqual(revOf(), revOf());
+});
+
+test('고양이 저장: 아는 번호가 저장된 것과 다르면 409이고 아무것도 지우지 않는다', async t => {
+  const { ask, store } = await setup(t);
+  const put = body => ask('PUT', '/photos/api/cats', { body });
+  // the page of a device that has not seen 콩이
+  const stale = await put({ cats: [cat('보리', { id: 1 })], known: [1] });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error, 'cats-changed');
+  assert.equal(store.cats().length, 2);
+  assert.equal((await put({ cats: [cat('새')], known: [] })).status, 409);
+  for (const known of [1, ['1'], [0], null]) assert.equal((await put({ cats: [cat('보리', { id: 1 })], known })).status, 400, JSON.stringify(known));
+  assert.equal((await put({ cats: [cat('보리', { id: 1 })], known: [2, 1] })).status, 200);
+  assert.equal(store.cats().length, 1);
 });

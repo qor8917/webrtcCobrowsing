@@ -13,12 +13,14 @@ const WHY = {
   'no-cats': '먼저 고양이를 등록해 주세요',
   unavailable: 'PC의 사진 저장소에 문제가 있어요. 잠시 뒤에 다시 해 주세요',
   network: '서버에 연결할 수 없어요. 인터넷 연결을 확인하고 다시 해 주세요',
-  login: '로그인이 풀렸어요. 새로고침해서 다시 로그인해 주세요',
+  login: '로그인이 풀렸어요. 다시 로그인해 주세요',
   owner: '사진 주인만 쓸 수 있어요',
   bad: '저장하지 못했어요. 적은 내용을 확인해 주세요',
   edited: '직접 고친 메모는 AI가 다시 쓰지 않아요',
   gone: '이미 지운 사진이에요',
   empty: '빈 파일이에요',
+  unreadable: '폰에서 이 파일을 읽을 수 없어요. 사진을 다시 골라 주세요',
+  'cats-changed': '다른 기기에서 고양이가 바뀌었어요. 확인하고 한 번 더 눌러 주세요',
 };
 export const why = e => WHY[e.error] ?? (e instanceof TypeError || e.name === 'TimeoutError' ? WHY.network : '잠시 뒤에 다시 해 주세요');
 
@@ -28,7 +30,11 @@ const BY_STATUS = { 401: 'login', 403: 'owner', 404: 'gone', 413: 'too-big', 415
 
 // An answer's body, or an error that carries the server's word for it. busy: the same may be asked again in a while
 export async function answerOf(r) {
-  const body = await r.json().catch(() => ({}));
+  let body;
+  try { body = await r.json(); } catch {
+    if (r.ok) throw new TypeError('answer cut off'); // the network, not a success
+    body = {};
+  }
   if (r.ok) return body;
   const error = body.error ?? BY_STATUS[r.status];
   throw Object.assign(new Error(error), { error, status: r.status, busy: r.status === 429 || (r.status === 503 && (error === 'busy' || error === 'too-heavy')), stop: FOR_ALL.includes(error) });
@@ -49,24 +55,60 @@ export async function patiently(ask, { wait = sleep, onBusy = () => {} } = {}) {
   }
 }
 
-// send(file, sha) -> { id, isNew }
-export function createSender({ fetch = (...a) => globalThis.fetch(...a), wait = sleep } = {}) {
+// ms, or less: at once when the device says it is on the network again
+export const pause = (ms, events = globalThis) => new Promise(done => {
+  const end = () => { clearTimeout(timer); events.removeEventListener?.('online', end); done(); };
+  const timer = setTimeout(end, ms);
+  events.addEventListener?.('online', end);
+});
+
+const tooBig = file => { if (file.size > MAX_UPLOAD) throw Object.assign(new Error('too-big'), { error: 'too-big' }); }; // the server would hang up, which says nothing
+// a phone may take back a file it handed over (moved, in the cloud, permission gone)
+const readable = async read => { try { return await read(); } catch { throw Object.assign(new Error('unreadable'), { error: 'unreadable' }); } };
+const lostOnTheWay = e => e instanceof TypeError || e.name === 'TimeoutError' || e.name === 'AbortError';
+const OFFLINE_MS = 120_000, RETRY_MS = 5000;
+
+// send(file, sha) -> { id, isNew }. A gap in the network is waited out (onWait(true) while it lasts). reachable(): when
+// giving up, whether the server can be asked at all: if not, the other photos are not tried either
+export function createSender({ fetch = (...a) => globalThis.fetch(...a), wait = sleep, rest = pause, now = Date.now, onWait = () => {}, reachable = async () => true } = {}) {
   return async (file, sha) => {
-    if (file.size > MAX_UPLOAD) throw Object.assign(new Error('too-big'), { error: 'too-big' }); // the server would hang up, which says nothing
+    tooBig(file);
+    let since, sending = false, mayBeThere = false;
     // cut off by the server after 5 minutes: do not wait for an answer that was lost on the way
-    const post = async body => answerOf(await fetch(`/photos/api/upload?sha=${sha}`, { method: 'POST', body, signal: AbortSignal.timeout(6 * 60_000) }));
-    return patiently(async () => {
+    const post = async body => {
+      sending = Boolean(body);
+      const answer = await answerOf(await fetch(`/photos/api/upload?sha=${sha}`, { method: 'POST', body, signal: AbortSignal.timeout(6 * 60_000) }));
+      onWait(false);
+      return answer;
+    };
+    const once = async () => {
       // without the bytes first: a photo the server has, or a busy server, costs no mobile data
       try { return await post(); } catch (e) {
         if (e.error !== 'empty' && e.error !== 'not-image') throw e;
       }
       return post(file);
-    }, { wait });
+    };
+    for (;;) {
+      try {
+        const answer = await patiently(once, { wait });
+        return mayBeThere && !answer.isNew ? { ...answer, isNew: true } : answer;
+      } catch (e) {
+        if (!lostOnTheWay(e)) throw e;
+        mayBeThere ||= sending; // it was ours, should the server turn out to have it
+        if (file.slice) await readable(() => file.slice(0, 1).arrayBuffer()); // fetch says the same of a file that is gone
+        since ??= now();
+        if (now() - since >= OFFLINE_MS) throw Object.assign(new Error('network'), { error: 'network', stop: !await reachable() });
+        onWait(true);
+        await rest(RETRY_MS);
+      }
+    }
   };
 }
 
 export async function hashFile(file) {
-  const sum = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  tooBig(file); // before it is read: a long video would fill the memory
+  const bytes = await readable(() => file.arrayBuffer());
+  const sum = await crypto.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(sum)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
@@ -103,11 +145,60 @@ export const cleanMemo = memo => ({
 // who a memo's cat may be: the registered ones, and those this memo already names (a removed cat's stays)
 export const namesFor = (cats, memo) => [...new Set([...cats.map(c => c.name), ...memo?.cats.map(c => c.name) ?? [], '모름'])];
 
-// The cat form as the server takes it ({ cats }), or { error } to show. photo: undefined keeps the stored one, null removes it
+// a name is one word on one line: nothing invisible at all, not even what emoji are joined with
+const word = s => clean(s).replace(/[\u200D\t\r\n]/g, '').normalize().trim();
+const nicknamesOf = s => s.split(/[,，]/).map(word).filter(Boolean);
+
+// ---- the cat form. A draft: what the inputs hold. photo: undefined keeps the stored one, null removes it, else a new one
+export const blankDraft = () => ({ name: '', nicknames: '', looks: '', hasPhoto: false, photo: undefined });
+export const draftOf = c => ({ id: c.id, name: c.name, nicknames: c.nicknames.join(', '), looks: c.looks, hasPhoto: c.hasPhoto, photo: undefined });
+export const isBlank = d => d.id === undefined && !d.name.trim() && !d.nicknames.trim() && !d.looks.trim() && !d.photo;
+// as it would be stored, so that a space more is no change
+const AS_STORED = { name: word, nicknames: s => nicknamesOf(s).join(', '), looks: s => clean(s).trim() };
+const differs = (draft, cat) => draft.photo !== undefined || Object.entries(AS_STORED).some(([f, as]) => as(draft[f]) !== as(draftOf(cat)[f]));
+// base: the stored cats the form was built from
+export const catsChanged = (drafts, base) => drafts.some(d => {
+  if (d.id === undefined) return !isBlank(d);
+  const cat = base.find(c => c.id === d.id);
+  return !cat || differs(d, cat);
+});
+
+// The form brought up to the cats now stored (another device may have added, changed or removed one), keeping what was
+// typed here. The draft objects stay the same ones: the inputs write into them
+export function mergeCats(drafts, base, stored) {
+  const was = new Map(base.map(c => [c.id, c])), now = new Map(stored.map(c => [c.id, c]));
+  const taken = new Set(drafts.map(d => d.id)), merged = [];
+  for (const draft of drafts) {
+    if (draft.id === undefined) {
+      // a stored cat of this name that the form never had: our own, saved with its answer lost, or the same one added elsewhere
+      const name = word(draft.name), same = name && stored.find(c => c.name === name && !taken.has(c.id) && !was.has(c.id));
+      if (same) {
+        Object.assign(draft, { id: same.id, hasPhoto: same.hasPhoto });
+        taken.add(same.id);
+      } else if (isBlank(draft) && !base.length && stored.length) continue; // the empty form of a first visit
+      merged.push(draft);
+      continue;
+    }
+    const cat = now.get(draft.id), before = was.get(draft.id);
+    if (!cat) {
+      if (before && !differs(draft, before)) continue; // removed elsewhere
+      delete draft.id; // being changed: saving makes it anew
+      Object.assign(draft, { hasPhoto: false, photo: draft.photo ?? undefined });
+    } else {
+      if (before) for (const [f, as] of Object.entries(AS_STORED)) if (as(draft[f]) === as(draftOf(before)[f])) draft[f] = draftOf(cat)[f];
+      draft.hasPhoto = cat.hasPhoto;
+    }
+    merged.push(draft);
+  }
+  merged.push(...stored.filter(c => !taken.has(c.id) && !was.has(c.id)).map(draftOf));
+  return merged.length ? merged : [blankDraft()];
+}
+
+// The cat form as the server takes it ({ cats }), or { error } to show
 export function catsToSave(drafts) {
   const taken = new Set(), cats = [];
   for (const d of drafts) {
-    const word = s => clean(s).normalize().trim(), name = word(d.name), nicknames = d.nicknames.split(/[,，]/).map(word).filter(Boolean);
+    const name = word(d.name), nicknames = nicknamesOf(d.nicknames);
     if (!name) return { error: '고양이 이름을 적어 주세요' };
     if (nicknames.length > 5) return { error: '별명은 5개까지예요' };
     const own = [...new Set([name, ...nicknames].map(n => n.toLowerCase()))];
@@ -128,6 +219,23 @@ export function analysisText({ waiting, aiDown, stuck }, total, { resting = fals
   if (noCats) return `고양이를 등록하면 분석해요 (${waiting}장이 기다려요)`;
   if (aiDown) return `AI가 꺼져 있어요. 켜지면 이어서 분석해요 (${count})`;
   return resting ? `${count} 분석했어요. 잠시 쉬고 있어요. 통화 중에는 분석을 쉬어요` : `${count} 분석 중이에요`;
+}
+
+export function uploadSummary({ done, skipped, failed }) {
+  const counts = [`새로 올린 사진 ${done}장`, skipped && `이미 있던 사진 ${skipped}장`, failed.length && `못 올린 사진 ${failed.length}장`].filter(Boolean).join(', ');
+  const then = failed.length ? ' 이 화면을 닫지 말고 [못 올린 사진만 다시 올리기]를 눌러 주세요.' : done ? ' 분석은 PC가 해요. 이 화면을 닫아도 돼요.' : '';
+  return `올리기를 마쳤어요. ${counts}.${then}`;
+}
+
+// The whole list is megabytes: only when it changed, and not often while the analysis keeps changing it
+export const listDue = ({ rev, have, waiting, since }) => rev !== have && (!waiting || since >= 30_000);
+
+// Photos newer than what is on the page wait to be asked for: they come first, and would move what is under the finger.
+// top: the newest number on the page, null before there is one
+export function holdNew(photos, top) {
+  const newest = photos.reduce((n, p) => Math.max(n, p.id), 0);
+  const shown = top === null ? photos : photos.filter(p => p.id <= top);
+  return shown.length && top !== null ? { shown, fresh: photos.length - shown.length, top } : { shown: photos, fresh: 0, top: newest };
 }
 
 // page counts from 0

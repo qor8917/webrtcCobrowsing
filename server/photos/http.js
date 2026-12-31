@@ -86,7 +86,8 @@ const isPicture = b => ['\xff\xd8\xff', '\x89PNG\r\n\x1a\n'].some(m => b.toStrin
 // The list as sent, checked whole before a picture of it is opened: null when anything is off. Ids are the store's
 // own to check against what it has.
 function catsOf(body) {
-  if (!only(body, ['cats']) || !Array.isArray(body.cats) || body.cats.length > CATS) return null;
+  if (!only(body, ['cats', 'known']) || !Array.isArray(body.cats) || body.cats.length > CATS) return null;
+  if (body.known !== undefined && !(Array.isArray(body.known) && body.known.every(id => Number.isSafeInteger(id) && id > 0))) return null;
   const taken = new Set(), cats = [];
   for (const c of body.cats) {
     if (!only(c, ['id', 'name', 'nicknames', 'looks', 'photo'])) return null;
@@ -196,8 +197,10 @@ export function createPhotoHttp({ store, worker, imaging, isOwner, known = () =>
       try {
         const bytes = await body(MAX_CATS_BODY);
         if (!bytes) return true;
-        const cats = catsOf(json(bytes));
+        const given = json(bytes), cats = catsOf(given);
         if (!cats) return out(400, { error: 'bad' });
+        // the list replaces the stored one: a page that has not seen a cat would remove it
+        if (given.known && String(store.cats().map(c => c.id)) !== String([...given.known].sort((a, b) => a - b))) return out(409, { error: 'cats-changed' });
         for (const cat of cats) {
           if (!cat.photo) continue;
           if (!isPicture(cat.photo)) return out(415, { error: 'not-image' });
@@ -282,8 +285,10 @@ export function createPhotoHttp({ store, worker, imaging, isOwner, known = () =>
         return photo ? send(200, 'image/jpeg', photo, { 'cache-control': 'private, no-store' }) : out(404);
       }
       if (reads && path === '/photos/api/list') {
-        return out(200, { cats: catList(store), photos: store.all(), state: worker.state(), actions: ACTIONS, postures: POSTURES });
+        return out(200, { cats: catList(store), photos: store.all(), rev: store.rev(), state: worker.state(), actions: ACTIONS, postures: POSTURES });
       }
+      // what the page asks every few seconds, instead of the whole list
+      if (reads && path === '/photos/api/state') return out(200, { ...worker.state(), ...store.counts(), rev: store.rev(), cats: catList(store) });
       if (req.method === 'PUT' && path === '/photos/api/cats') return await saveCats();
       if (req.method === 'POST' && path === '/photos/api/upload') return await upload();
       const [, what, id] = path.match(/^\/photos\/api\/(photo|again)\/([1-9]\d{0,14})$/) ?? [];

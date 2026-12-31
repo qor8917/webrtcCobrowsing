@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analysisText, catsToSave, clean, cleanMemo, createSender, namesFor, pageOf, patiently, uploadAll, why } from '../photos.js';
+import { analysisText, blankDraft, catsChanged, catsToSave, clean, cleanMemo, createSender, draftOf, hashFile, holdNew, listDue, mergeCats,
+  namesFor, pageOf, patiently, pause, uploadAll, uploadSummary, why } from '../photos.js';
 
 const file = (name, size = 10) => ({ name, size });
 const hash = async f => 'sha-' + f.name;
@@ -118,7 +119,7 @@ test('a file over 30 MB is not sent at all', async () => {
 });
 
 test('each refusal has a sentence of its own', () => {
-  const all = ['not-image', 'too-big', 'too-many-pixels', 'busy', 'too-heavy', 'disk-full', 'no-cats', 'unavailable', 'network', 'login', 'owner', 'bad', 'edited', 'gone', 'empty'].map(error => why({ error }));
+  const all = ['unreadable', 'cats-changed', 'not-image', 'too-big', 'too-many-pixels', 'busy', 'too-heavy', 'disk-full', 'no-cats', 'unavailable', 'network', 'login', 'owner', 'bad', 'edited', 'gone', 'empty'].map(error => why({ error }));
   assert.equal(new Set(all).size, all.length);
   assert.equal(why(new TypeError('Failed to fetch')), why({ error: 'network' }));
 });
@@ -172,4 +173,145 @@ test('the list in pages, never past its end', () => {
   assert.deepEqual(pageOf(items, 2, 30), { items: items.slice(60), page: 2, pages: 3 });
   assert.equal(pageOf(items, 9, 30).page, 2);
   assert.deepEqual(pageOf([], 3, 30), { items: [], page: 0, pages: 1 });
+});
+
+// a connection that is down for the first `down` asks, on a clock of its own
+const flaky = (down, more = {}) => {
+  let time = 0, asked = 0;
+  const waits = [], told = [];
+  const send = createSender({
+    fetch: async (url, o) => {
+      if (asked++ < down) throw new TypeError('Failed to fetch');
+      const [status, body] = o.body ? [200, { id: 1, isNew: true }] : [400, { error: 'empty' }];
+      return { ok: status === 200, status, json: async () => body };
+    },
+    now: () => time, rest: async ms => { waits.push(ms); time += ms; }, onWait: w => told.push(w), ...more,
+  });
+  return { send, waits, told };
+};
+
+test('a short gap in the network is waited out with the same photo', async () => {
+  const f = flaky(3);
+  assert.deepEqual(await f.send(file('a'), 'ab'), { id: 1, isNew: true });
+  assert.equal(f.waits.length, 3);
+  assert.deepEqual([f.told[0], f.told.at(-1)], [true, false]);
+});
+
+test('after two minutes without the network it gives up, and the rest is not tried while the server cannot be reached', async () => {
+  for (const reached of [false, true]) {
+    const f = flaky(Infinity, { reachable: async () => reached });
+    await assert.rejects(f.send(file('a'), 'ab'), { error: 'network', stop: !reached });
+    const waited = f.waits.reduce((a, b) => a + b, 0);
+    assert.ok(waited >= 120_000 && waited < 130_000, String(waited));
+  }
+});
+
+test('a photo whose answer was lost on the way counts as sent, not as one that was there', async () => {
+  let asked = 0;
+  const send = createSender({
+    fetch: async (url, o) => {
+      asked++;
+      if (asked === 2) throw new TypeError('lost'); // the bytes arrived, the answer did not
+      const [status, body] = asked === 1 ? [400, { error: 'empty' }] : [200, { id: 7, isNew: false }];
+      return { ok: status === 200, status, json: async () => body };
+    },
+    rest: async () => {},
+  });
+  assert.deepEqual(await send(file('a'), 'ab'), { id: 7, isNew: true });
+});
+
+test('an answer cut off in the middle is the network, not a success', async () => {
+  let asked = 0;
+  const send = createSender({ fetch: async () => ({ ok: true, status: 200, json: async () => { if (!asked++) throw new SyntaxError('cut'); return { id: 2, isNew: false }; } }), rest: async () => {} });
+  assert.deepEqual(await send(file('a'), 'ab'), { id: 2, isNew: false });
+  assert.equal(asked, 2);
+});
+
+test('the wait for the network ends as soon as the device says it is back', async () => {
+  const events = new EventTarget(), started = Date.now();
+  setTimeout(() => events.dispatchEvent(new Event('online')), 10);
+  await pause(60_000, events);
+  assert.ok(Date.now() - started < 5000);
+});
+
+const unreadable = async () => { throw new DOMException('gone', 'NotReadableError'); };
+
+test('a file too large is not even read, one that cannot be read says to choose it again', async () => {
+  let read = 0;
+  await assert.rejects(hashFile({ size: 700 * 1024 * 1024, arrayBuffer: async () => { read++; } }), { error: 'too-big' });
+  assert.equal(read, 0);
+  await assert.rejects(hashFile({ size: 10, arrayBuffer: unreadable }), { error: 'unreadable' });
+  // gone after it was read: fetch then fails as if the network had
+  const f = flaky(Infinity);
+  await assert.rejects(f.send({ name: 'a', size: 10, slice: () => ({ arrayBuffer: unreadable }) }, 'ab'), { error: 'unreadable' });
+  assert.equal(f.waits.length, 0);
+});
+
+test('"you may close this" only when nothing is left over', () => {
+  assert.match(uploadSummary({ done: 3, skipped: 1, failed: [] }), /3장.*1장.*닫아도 돼요/);
+  const left = uploadSummary({ done: 3, skipped: 0, failed: [1, 2] });
+  assert.match(left, /못 올린 사진 2장.*닫지 말고.*다시 올리기/);
+  assert.doesNotMatch(left, /닫아도/);
+  assert.doesNotMatch(uploadSummary({ done: 0, skipped: 2, failed: [] }), /닫아도/);
+});
+
+test('joiners, tabs and line breaks are taken out of names', () => {
+  assert.deepEqual(catsToSave([{ name: '나\u200D비\t', nicknames: '뚱\n냥', looks: '' }]).cats[0], { name: '나비', nicknames: ['뚱냥'], looks: '' });
+});
+
+const stored = (id, name, more = {}) => ({ id, name, nicknames: [], looks: '검은 털', hasPhoto: false, ...more });
+
+test('a cat added on another device joins the form, and what is typed stays', () => {
+  const base = [stored(1, '나비')], drafts = base.map(draftOf);
+  drafts[0].looks = '주황';
+  const typing = { ...blankDraft(), name: '콩' };
+  drafts.push(typing);
+  const merged = mergeCats(drafts, base, [stored(1, '나비', { nicknames: ['나비야'] }), stored(2, '까미')]);
+  assert.deepEqual(merged.map(d => [d.id, d.name, d.looks, d.nicknames]), [[1, '나비', '주황', '나비야'], [undefined, '콩', '', ''], [2, '까미', '검은 털', '']]);
+  assert.equal(merged[0], drafts[0]); // the same object: the inputs write into it
+  assert.equal(merged[1], typing);
+});
+
+test('a cat removed on another device leaves the form, unless it was being changed', () => {
+  const base = [stored(1, '나비'), stored(2, '까미')];
+  assert.deepEqual(mergeCats(base.map(draftOf), base, [stored(1, '나비')]).map(d => d.id), [1]);
+  const drafts = base.map(draftOf);
+  drafts[1].looks = '새로 적음';
+  assert.deepEqual(mergeCats(drafts, base, [stored(1, '나비')]).map(d => [d.id, d.name]), [[1, '나비'], [undefined, '까미']]);
+});
+
+test('a first save whose answer was lost: the stored cats of the same names are adopted', () => {
+  const drafts = [{ ...blankDraft(), name: ' 나비 ', photo: 'QUJD' }, { ...blankDraft(), name: '까미' }];
+  const merged = mergeCats(drafts, [], [stored(1, '나비', { hasPhoto: true }), stored(2, '까미')]);
+  assert.deepEqual(merged.map(d => [d.id, d.photo]), [[1, 'QUJD'], [2, undefined]]);
+  // the empty form of a first visit gives way to what is stored
+  assert.deepEqual(mergeCats([blankDraft()], [], [stored(1, '나비')]).map(d => d.id), [1]);
+  assert.deepEqual(mergeCats([], [], []), [blankDraft()]);
+});
+
+test('unsaved means different from what is stored, not merely touched', () => {
+  const base = [stored(1, '나비', { nicknames: ['a', 'b'] })], same = () => base.map(draftOf);
+  assert.equal(catsChanged(same(), base), false);
+  assert.equal(catsChanged([...same(), blankDraft()], base), false);
+  assert.equal(catsChanged([{ ...same()[0], name: '나비 ', nicknames: 'a,b' }], base), false);
+  assert.equal(catsChanged([{ ...same()[0], looks: 'x' }], base), true);
+  assert.equal(catsChanged([{ ...same()[0], photo: null }], base), true);
+  assert.equal(catsChanged([...same(), { ...blankDraft(), name: '콩' }], base), true);
+});
+
+test('the list is fetched only when it changed, at most every 30 s while analysing', () => {
+  const due = more => listDue({ rev: 'b', have: 'a', waiting: 5, since: 31_000, ...more });
+  assert.equal(due(), true);
+  assert.equal(due({ rev: 'a' }), false);
+  assert.equal(due({ since: 29_000 }), false);
+  assert.equal(due({ since: 1000, waiting: 0 }), true);
+});
+
+test('new photos are held back, so that the list stays where the finger is', () => {
+  const p = (...ids) => ids.map(id => ({ id }));
+  assert.deepEqual(holdNew(p(1, 2, 3), null), { shown: p(1, 2, 3), fresh: 0, top: 3 });
+  assert.deepEqual(holdNew(p(1, 2, 3, 4, 5), 3), { shown: p(1, 2, 3), fresh: 2, top: 3 });
+  // nothing on the page to move
+  assert.deepEqual(holdNew(p(4, 5), 3), { shown: p(4, 5), fresh: 0, top: 5 });
+  assert.deepEqual(holdNew([], null), { shown: [], fresh: 0, top: 0 });
 });
