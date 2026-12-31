@@ -452,3 +452,45 @@ test('메모를 기다리는 장수에는 다시 분석을 기다리는 것도 �
   store.again(b.id);
   assert.equal(store.waiting(), 2);
 });
+
+test('뒤로 미룬 사진은 다른 것이 없을 때 미룬 차례로 내준다', async t => {
+  const { store } = setup(t);
+  const ids = [];
+  for (const c of ['#111', '#222', '#333']) ids.push((await put(store, c)).id);
+  const [a, b, c] = ids, take = later => { const id = store.next(later); store.putBack(id); return id; };
+  assert.equal(take([a]), b);
+  assert.equal(take([c, a, b]), c);
+  store.remove(c);
+  assert.equal(take([c, b, a]), b);
+});
+
+test('내준 사진을 다시 시키면 답이 온 뒤에도 다시 분석한다', async t => {
+  const { store } = setup(t);
+  const { id } = await put(store);
+  store.next();
+  store.again(id);
+  assert.equal(store.setMemo(id, memoOf()), true);
+  assert.equal(store.get(id).state, 'done');
+  assert.equal(store.next(), id);
+  assert.equal(store.setMemo(id, memoOf()), true);
+  assert.equal(store.next(), null);
+  store.again(id);
+  store.next();
+  store.again(id);
+  store.fail(id);
+  assert.equal(store.next(), id, 'a failed one too');
+  store.fail(id);
+  assert.equal(store.next(), null);
+});
+
+test('버려진 답은 적었다고 하지 않는다', async t => {
+  const { store } = setup(t);
+  const { id } = await put(store);
+  store.next();
+  store.edit(id, { memo: memoOf() });
+  store.again(id);
+  assert.equal(store.setMemo(id, memoOf()), false);
+  assert.equal(store.next(), null);
+  store.remove(id);
+  assert.equal(store.setMemo(id, memoOf()), false);
+});

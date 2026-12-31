@@ -151,6 +151,7 @@ export function createStore(dir) {
 
   // The one photo out for analysis, with the cats as they were then: its memo comes back with those names. Until it
   // is answered for, next() gives no other: a second one would replace the names the first memo is read by.
+  // out.again: asked for once more while out, so the answer on its way does not settle it.
   let out = null;
   const release = id => { if (out?.id === id) out = null; };
   function current(id, memo) {
@@ -189,27 +190,35 @@ export function createStore(dir) {
     // how many want a memo, those to be analysed again among them
     waiting: () => q("SELECT count(*) FROM photos WHERE state = 'waiting' OR redo = 1").pluck().get(),
 
-    // the lowest photo that wants a memo, or null when there is none or one is still out
-    next() {
+    // The lowest photo that wants a memo, or null when there is none or one is still out. Those in `later` come after
+    // all the others, in the order given.
+    next(later = []) {
       if (out) return null;
-      const id = q("SELECT id FROM photos WHERE state = 'waiting' OR redo = 1 ORDER BY id LIMIT 1").pluck().get() ?? null;
+      const wanting = q("SELECT id FROM photos WHERE state = 'waiting' OR redo = 1 ORDER BY id").pluck().all();
+      const id = wanting.find(i => !later.includes(i)) ?? later.find(i => wanting.includes(i)) ?? null;
       if (id !== null) out = { id, cats: cats() };
       return id;
     },
     handedCats: id => out?.id === id ? out.cats : null,
     putBack: release, // not analysed after all (the model is off): next() gives it again
-    // what a person wrote is never written over (edited)
+    // what a person wrote is never written over (edited). False: the memo was not wanted any more
     setMemo(id, memo) {
       if (!isMemo(memo)) throw new Error('bad memo');
-      q("UPDATE photos SET memo = ?, state = 'done', redo = 0 WHERE id = ? AND edited = 0").run(JSON.stringify(current(id, memo)), id);
+      const redo = out?.id === id && out.again ? 1 : 0;
+      const { changes } = q("UPDATE photos SET memo = ?, state = 'done', redo = ? WHERE id = ? AND edited = 0")
+        .run(JSON.stringify(current(id, memo)), redo, id);
       release(id);
+      return changes > 0;
     },
     // a photo that has a memo keeps it and stays searchable
     fail(id) {
+      const again = out?.id === id && out.again;
       release(id);
+      if (again) return; // it still waits
       q("UPDATE photos SET state = CASE WHEN memo IS NULL THEN 'failed' ELSE 'done' END, redo = 0 WHERE id = ? AND edited = 0").run(id);
     },
     again(id) {
+      if (out?.id === id) out.again = true;
       q(`UPDATE photos SET state = CASE WHEN memo IS NULL THEN 'waiting' ELSE state END, redo = memo IS NOT NULL
         WHERE id = ? AND edited = 0`).run(id);
     },
