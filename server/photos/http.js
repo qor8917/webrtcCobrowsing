@@ -2,6 +2,7 @@
 // is settled before anything is read, and every answer forbids keeping it. Logs carry codes only.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { lines, UNWANTED } from './ai.js';
 import { isDay } from './images.js';
 import { ACTIONS, POSTURES } from './vocab.js';
 
@@ -67,7 +68,12 @@ function nameOf(v) {
   const name = v.normalize().trim();
   return name && name.length <= NAME && name !== '모름' ? name : null;
 }
-const isText = (v, lines) => typeof v === 'string' && v.length <= TEXT && !/\p{C}/u.test(lines ? v.replace(/[\n\t]/g, '') : v);
+// free text with its line breaks made alike, or null
+function freeText(v) {
+  if (typeof v !== 'string') return null;
+  const t = lines(v);
+  return t.length <= TEXT && t.search(UNWANTED) < 0 ? t : null;
+}
 
 // the picture as sent, if it is a JPEG, PNG or WebP
 function fromBase64(v) {
@@ -85,7 +91,8 @@ function catsOf(body) {
   for (const c of body.cats) {
     if (!only(c, ['id', 'name', 'nicknames', 'looks', 'photo'])) return null;
     if (c.id !== undefined && !(Number.isSafeInteger(c.id) && c.id > 0)) return null;
-    if (!Array.isArray(c.nicknames) || c.nicknames.length > NICKNAMES || !isText(c.looks, false)) return null;
+    const looks = freeText(c.looks);
+    if (!Array.isArray(c.nicknames) || c.nicknames.length > NICKNAMES || looks === null) return null;
     const name = nameOf(c.name), nicknames = c.nicknames.map(nameOf);
     if (!name || nicknames.includes(null)) return null;
     // one word must mean one cat
@@ -97,19 +104,23 @@ function catsOf(body) {
       photo = fromBase64(photo);
       if (!photo || photo.length > MAX_REFERENCE) return null;
     } else if (photo !== undefined && photo !== null) return null;
-    cats.push({ ...c.id !== undefined && { id: c.id }, name, nicknames, looks: c.looks.trim(), ...photo !== undefined && { photo } });
+    cats.push({ ...c.id !== undefined && { id: c.id }, name, nicknames, looks: looks.trim(), ...photo !== undefined && { photo } });
   }
   return cats;
 }
 
-// a memo written by hand: the words the search knows, and cats that are registered
+// A memo written by hand: the words the search knows, and cats that are registered or already in this photo's memo
+// (one removed since it was written is still in there)
 function memoOf(memo, names) {
   if (!only(memo, ['cats', 'place', 'note']) || !Array.isArray(memo.cats) || memo.cats.length > CATS) return null;
-  if (!isText(memo.place, true) || !isText(memo.note, true)) return null;
-  const ok = c => only(c, ['name', 'action', 'posture', 'face', 'note']) && (c.name === '모름' || names.includes(c.name))
-    && ACTIONS.includes(c.action) && POSTURES.includes(c.posture) && isText(c.face, true) && isText(c.note, true);
-  if (!memo.cats.every(ok)) return null;
-  return { cats: memo.cats.map(({ name, action, posture, face, note }) => ({ name, action, posture, face, note })), place: memo.place, note: memo.note };
+  const cats = memo.cats.map(c => {
+    if (!only(c, ['name', 'action', 'posture', 'face', 'note']) || !names.includes(c.name)) return null;
+    if (!ACTIONS.includes(c.action) || !POSTURES.includes(c.posture)) return null;
+    const face = freeText(c.face), note = freeText(c.note);
+    return face === null || note === null ? null : { name: c.name, action: c.action, posture: c.posture, face, note };
+  });
+  const place = freeText(memo.place), note = freeText(memo.note);
+  return place === null || note === null || cats.includes(null) ? null : { cats, place, note };
 }
 
 const catList = store => store.cats().map(({ photo, ...cat }) => ({ ...cat, hasPhoto: Boolean(photo) }));
@@ -139,6 +150,13 @@ export function createPhotoHttp({ store, worker, imaging, isOwner, known = () =>
     // whoever is refused is not listened to any further
     const refuse = status => out(status, {}, reads ? {} : { connection: 'close' });
     const busy = () => out(429, { error: 'busy' }, { 'retry-after': '5' });
+    // imaging.js: the file's fault, or a limit of ours
+    const undecoded = e => {
+      if (e.message === 'not an image') return out(415, { error: 'not-image' });
+      const error = e.message === 'busy' ? 'busy' : 'too-heavy';
+      console.log(`photo not decoded: ${error}`);
+      return out(503, { error }, { 'retry-after': '5' });
+    };
 
     // the whole body, or undefined when the request has already been answered or is gone
     async function body(max) {
@@ -158,10 +176,11 @@ export function createPhotoHttp({ store, worker, imaging, isOwner, known = () =>
       try {
         const bytes = await body(MAX_UPLOAD);
         if (!bytes) return true;
+        if (!bytes.length) return out(400, { error: 'empty' });
         const known = store.idOf(createHash('sha256').update(bytes).digest('hex'));
         if (known) return out(200, { id: known, isNew: false });
         let image;
-        try { image = await imaging.photo(bytes); } catch { return out(415, { error: 'not-image' }); }
+        try { image = await imaging.photo(bytes); } catch (e) { return undecoded(e); }
         const added = store.add(bytes, image);
         if (added.isNew) worker.poke();
         return out(200, added);
@@ -181,7 +200,7 @@ export function createPhotoHttp({ store, worker, imaging, isOwner, known = () =>
         for (const cat of cats) {
           if (!cat.photo) continue;
           if (!isPicture(cat.photo)) return out(415, { error: 'not-image' });
-          try { cat.photo = await imaging.reference(cat.photo); } catch { return out(415, { error: 'not-image' }); }
+          try { cat.photo = await imaging.reference(cat.photo); } catch (e) { return undecoded(e); }
         }
         try { store.saveCats(cats); } catch (e) {
           if (e.message === 'bad cats') return out(400, { error: 'bad' });
@@ -199,10 +218,11 @@ export function createPhotoHttp({ store, worker, imaging, isOwner, known = () =>
       if (!bytes) return true;
       const given = json(bytes);
       if (!only(given, ['memo', 'takenOn']) || !Object.keys(given).length) return out(400, { error: 'bad' });
-      if (!store.get(id)) return out(404);
+      const photo = store.get(id);
+      if (!photo) return out(404);
       const change = {};
       if (given.memo !== undefined) {
-        change.memo = memoOf(given.memo, store.cats().map(c => c.name));
+        change.memo = memoOf(given.memo, ['모름', ...store.cats().map(c => c.name), ...(photo.memo?.cats.map(c => c.name) ?? [])]);
         if (!change.memo) return out(400, { error: 'bad' });
       }
       if (given.takenOn !== undefined) {

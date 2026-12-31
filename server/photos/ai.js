@@ -97,7 +97,12 @@ function describeTurns(jpeg, cats) {
 }
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-const text = (v, max = TEXT) => typeof v === 'string' ? v.trim().slice(0, max) : '';
+// Free text, as a memo may hold it: one kind of line break, and no control or invisible characters but the joiner
+// emoji are made with. What a person writes is checked against the same (http.js), so a memo can be saved back.
+export const UNWANTED = /(?![\n\t\u200D])[\p{Cc}\p{Cf}\p{Cs}\p{Co}]/gu;
+export const lines = v => v.replace(/\r\n?/g, '\n');
+// the cut may fall inside an emoji: its half goes too
+const text = (v, max = TEXT) => typeof v === 'string' ? lines(v).replace(UNWANTED, '').trim().slice(0, max).replace(/\p{Cs}/gu, '').trimEnd() : '';
 
 // a name with a stray space is still that cat
 const named = (cats, said) => cats.find(c => [c.name, ...c.nicknames ?? []].some(n => n.trim() === said));

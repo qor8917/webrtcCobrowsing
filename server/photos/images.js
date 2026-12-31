@@ -79,8 +79,8 @@ export async function readImage(bytes) {
     }
     const large = await copy(source, LARGE);
     return { ext, takenOn: await dayTaken(exif), large, thumb: await copy(large, THUMB) };
-  } catch {
-    // what a decoder says can quote the file
-    throw new Error('not an image');
+  } catch (e) {
+    // what a decoder says can quote the file: the cause is for telling a lack of memory apart, never for a log
+    throw new Error('not an image', { cause: e });
   }
 }

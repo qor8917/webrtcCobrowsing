@@ -494,3 +494,14 @@ test('버려진 답은 적었다고 하지 않는다', async t => {
   store.remove(id);
   assert.equal(store.setMemo(id, memoOf()), false);
 });
+
+test('사진을 적지 못하면 오류에 까닭의 코드가 남는다', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'code-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = createStore(dir);
+  rmSync(join(dir, 'large'), { recursive: true });
+  writeFileSync(join(dir, 'large'), 'x');
+  const bytes = Buffer.from('made up');
+  assert.throws(() => store.add(bytes, { ext: 'jpg', takenOn: null, large: bytes, thumb: bytes }), e => e.code === 'ENOTDIR' && /^photo not written: ENOTDIR$/.test(e.message));
+  store.close();
+});

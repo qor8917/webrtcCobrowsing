@@ -103,7 +103,8 @@ export function createStore(dir) {
       syncFolders();
     } catch (e) {
       try { written.forEach(path => rmSync(path, { force: true })); } catch { /* skipped past */ }
-      throw new Error(`photo not written: ${e.code ?? 'error'}`);
+      const code = e.code ?? 'error';
+      throw Object.assign(new Error(`photo not written: ${code}`), { code });
     }
     return id;
   });
@@ -179,7 +180,8 @@ export function createStore(dir) {
       try {
         return { id: insert(sha, bytes, image), isNew: true };
       } catch (e) {
-        skipPast(); // the row is rolled back; if a file is in the way, the next try goes above it
+        // the row is rolled back; if a file is in the way, the next try goes above it
+        try { skipPast(); } catch { /* the error below says more */ }
         throw e;
       }
     },

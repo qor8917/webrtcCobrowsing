@@ -38,13 +38,16 @@ export function createPhone({ file, secret, push, pushApp = null, occupied, isOp
     name = nameOf(name);
     if (!name || typeof password !== 'string' || password.length < 6 || password.length > 200) return no(400, 'bad');
     const salt = randomBytes(16).toString('hex'), pass = (await hash(password, salt, 32)).toString('hex');
-    if (data.agents.some(a => a.name === name)) return no(409, 'taken');
+    // the same letters, composed or not, are one name
+    if (data.agents.some(a => a.name.normalize() === name.normalize())) return no(409, 'taken');
     const agent = { id: randomUUID(), name, salt, pass };
     data.agents.push(agent); save();
     return ok({}, cookie('agent', agent.id));
   }
   async function login(name, password) {
-    const agent = data.agents.find(a => a.name === nameOf(name));
+    const typed = nameOf(name), same = a => a.name.normalize() === typed.normalize();
+    // as written first: two older accounts may differ in this alone, and each keeps its login
+    const agent = data.agents.find(a => a.name === typed) ?? data.agents.find(same);
     const given = await hash(String(password), agent?.salt ?? 'nobody', 32);
     return agent && timingSafeEqual(given, Buffer.from(agent.pass, 'hex')) ? cookie('agent', agent.id) : null;
   }

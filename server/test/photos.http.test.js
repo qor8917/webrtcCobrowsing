@@ -1,14 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { createPhone } from '../phone.js';
 import { createStore } from '../photos/store.js';
 import { createPhotoHttp } from '../photos/http.js';
+import { createAi } from '../photos/ai.js';
 import { createImaging } from '../photos/imaging.js';
 import { openPhotos } from '../photos/setup.js';
 import { serveStatic } from '../static.js';
@@ -102,7 +104,6 @@ test('주인은 관리 화면을 받고, 다른 곳의 틀에는 넣지 못한�
 
 test('static.js 는 photos.html 을 어떤 주소로도 주지 않는다', async t => {
   const web = join(folder(t), 'web');
-  const { mkdirSync } = await import('node:fs');
   mkdirSync(web);
   writeFileSync(join(web, 'photos.html'), 'secret page');
   writeFileSync(join(web, 'ok.html'), 'ok');
@@ -227,10 +228,12 @@ test('30MB가 넘으면 413, 이미지가 아니면 415, 남은 디스크가 5GB
     req.end();
   });
   assert.equal(chunked, 413);
-  for (const bad of [Buffer.from('hello'), Buffer.alloc(0), Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), (await picture()).subarray(0, 40)]) {
+  for (const bad of [Buffer.from('hello'), Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), (await picture()).subarray(0, 40)]) {
     const r = await upload(bad);
     assert.deepEqual([r.status, r.body], [415, { error: 'not-image' }]);
   }
+  const empty = await upload(Buffer.alloc(0));
+  assert.deepEqual([empty.status, empty.body], [400, { error: 'empty' }]);
   disk.free = 5 * 1024 ** 3 - 1;
   const full = await upload(await picture());
   assert.deepEqual([full.status, full.body], [507, { error: 'disk-full' }]);
@@ -254,23 +257,98 @@ test('중간에 끊긴 올리기는 목록에 남지 않고, 한 번에 하나�
   assert.equal((await upload(bytes)).status, 200); // the place is free again
 });
 
-test('그림을 푸는 일이 죽거나 멈추거나 메모리를 다 쓰면 그 올리기만 실패한다', async t => {
-  const script = code => new URL(`data:text/javascript,${encodeURIComponent(code)}`);
-  const bytes = await picture();
+// stand-ins for the decoding child: they speak its few words and then misbehave
+function child(t, code, options = {}) {
+  const script = join(folder(t), 'child.mjs');
+  writeFileSync(script, `import { writeFileSync, readdirSync, readlinkSync } from 'node:fs';
+import os from 'node:os';
+process.on('message', job => { ${code} });
+process.send({ ready: true });`);
+  const imaging = createImaging({ script, ...options });
+  t.after(() => imaging.close());
+  return imaging;
+}
+const alive = pid => { try { return readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)[0] !== 'Z'; } catch { return false; } };
+const until = async check => { for (let i = 0; i < 100 && !check(); i++) await new Promise(r => setTimeout(r, 50)); return check(); };
+
+test('푸는 프로세스가 죽거나 멈추거나 스스로 끝나거나 메모리를 다 써도 그 올리기만 503이고, 바로 다음은 된다', async t => {
+  const pids = join(folder(t), 'pid');
+  const note = `writeFileSync(${JSON.stringify(pids)}, String(process.pid));`;
   const bad = {
-    crash: createImaging({ script: script('throw new Error("boom")') }),
-    exit: createImaging({ script: script('process.exit(0)') }),
-    hang: createImaging({ script: script('for (;;) {}'), timeoutMs: 500 }),
-    heap: createImaging({ script: script('const a = []; for (;;) a.push(new Array(1e5).fill(1))'), maxHeapMb: 32 }),
-    buffers: createImaging({ script: script('const a = []; setInterval(() => a.push(Buffer.alloc(32 * 1024 * 1024, 1)), 20)'), maxGrowth: 128 * 1024 * 1024 }),
+    killed: child(t, `${note} process.kill(process.pid, 'SIGKILL');`),
+    crashed: child(t, `${note} process.abort();`),
+    exits: child(t, `${note} process.exit(0);`),
+    hangs: child(t, `${note} for (;;) {}`, { timeoutMs: 1500 }),
+    // a loop no watch could get a word into: only a hard limit stops it
+    memory: child(t, `${note} const a = []; for (;;) a.push(Buffer.alloc(64 * 1024 * 1024, 1));`, { maxData: 512 * 1024 * 1024 }),
+    throws: child(t, `${note} throw new Error('boom');`),
   };
+  const good = createImaging();
+  let current;
+  const { upload, store } = await setup(t, { imaging: { photo: b => current.photo(b) } });
+  let n = 0;
   for (const [what, imaging] of Object.entries(bad)) {
-    await assert.rejects(imaging.photo(bytes), { message: 'not an image' }, what);
+    current = imaging;
+    const bytes = await picture(`#${(++n).toString(16)}00`);
+    const r = await upload(bytes);
+    assert.deepEqual([r.status, r.body], [503, { error: 'too-heavy' }], what);
+    assert.equal(alive(Number(readFileSync(pids, 'utf8'))), false, what);
+    assert.equal(store.all().length, n - 1, what);
+    current = good;
+    assert.equal((await upload(bytes)).status, 200, what);
   }
-  const { upload, ask, store } = await setup(t, { imaging: bad.hang });
-  assert.equal((await upload(bytes)).status, 415);
-  assert.equal((await ask('GET', '/photos/api/list')).status, 200);
-  assert.equal(store.all().length, 0);
+});
+
+test('자리는 프로세스가 끝난 뒤에야 비고, 서버가 멈추면 같이 끝난다', async t => {
+  const pids = join(folder(t), 'pid');
+  const hang = child(t, `writeFileSync(${JSON.stringify(pids)}, String(process.pid)); for (;;) {}`);
+  const { upload } = await setup(t, { imaging: hang });
+  const first = upload(await picture());
+  assert.ok(await until(() => existsSync(pids) && readFileSync(pids, 'utf8')));
+  assert.equal((await upload(await picture('#04a'))).status, 429);
+  const pid = Number(readFileSync(pids, 'utf8'));
+  hang.close();
+  assert.equal((await first).status, 503);
+  assert.equal(alive(pid), false);
+});
+
+test('서버가 죽으면 멈춰 있던 프로세스도 남지 않는다', async t => {
+  const dir = folder(t), pids = join(dir, 'pid'), script = join(dir, 'child.mjs'), parent = join(dir, 'parent.mjs');
+  writeFileSync(script, `import { writeFileSync } from 'node:fs'; process.on('message', () => { writeFileSync(${JSON.stringify(pids)}, String(process.pid)); for (;;) {} }); process.send({ ready: true });`);
+  writeFileSync(parent, `import { createImaging } from ${JSON.stringify(new URL('../photos/imaging.js', import.meta.url).href)}; createImaging({ script: ${JSON.stringify(script)} }).photo(Buffer.from('x')).catch(() => {});`);
+  const server = spawn(process.execPath, [parent], { stdio: 'ignore' });
+  t.after(() => server.kill('SIGKILL'));
+  assert.ok(await until(() => existsSync(pids) && readFileSync(pids, 'utf8')));
+  const pid = Number(readFileSync(pids, 'utf8'));
+  assert.equal(alive(pid), true);
+  server.kill('SIGKILL');
+  assert.ok(await until(() => !alive(pid)));
+});
+
+test('푸는 프로세스는 비밀도 열린 파일도 물려받지 않고, 낮은 순위로 돈다', async t => {
+  const dir = folder(t), secret = join(dir, 'secret');
+  writeFileSync(secret, 'x');
+  const fd = openSync(secret, 'r');
+  t.after(() => closeSync(fd));
+  const before = process.env.SESSION_SECRET;
+  process.env.SESSION_SECRET = 'not for the child';
+  t.after(() => { if (before === undefined) delete process.env.SESSION_SECRET; else process.env.SESSION_SECRET = before; });
+  const spy = child(t, `const files = readdirSync('/proc/self/fd').map(n => { try { return readlinkSync('/proc/self/fd/' + n); } catch { return ''; } });
+    process.send({ image: Buffer.from(JSON.stringify({ env: Object.keys(process.env), files, nice: os.getPriority() })) });`);
+  const seen = JSON.parse(await spy.reference(Buffer.from('x')));
+  assert.deepEqual(seen.env.filter(k => !['MALLOC_ARENA_MAX', 'PATH', 'UV_THREADPOOL_SIZE', 'VIPS_CONCURRENCY', 'NODE_CHANNEL_FD', 'NODE_CHANNEL_SERIALIZATION_MODE'].includes(k)), []);
+  assert.ok(!seen.files.includes(secret));
+  assert.equal(seen.nice, Math.min(19, os.getPriority() + 15));
+});
+
+test('메모리가 모자라 못 푼 진짜 그림은 415가 아니라 503이다', async t => {
+  // interlaced: the whole picture has to be in memory at once
+  const big = await sharp({ create: { width: 7000, height: 7000, channels: 4, background: '#a408' } }).png({ progressive: true }).toBuffer();
+  const tight = createImaging({ maxData: 330 * 1024 * 1024 });
+  t.after(() => tight.close());
+  await assert.rejects(tight.photo(big), { message: 'too heavy' });
+  await assert.rejects(createImaging().photo(Buffer.from('hello')), { message: 'not an image' });
+  await assert.rejects(createImaging({ script: '/nowhere', tools: '/nowhere/' }).photo(big), { message: 'busy' });
 });
 
 test('사진은 no-store로 보내고 원본은 주지 않는다', async t => {
@@ -418,4 +496,81 @@ test('목록이 오류를 내면 503이고, 적는 것은 코드뿐이다', asyn
   t.mock.method(console, 'log', (...a) => lines.push(a.join(' ')));
   assert.equal((await ask('GET', '/photos/api/list')).status, 503);
   assert.deepEqual(lines, ['photos request failed SQLITE_CORRUPT']);
+});
+
+test('돌아가는 중에 사진 폴더가 망가지면 주인에게는 503과 코드 한 줄, 남에게는 그대로 403', async t => {
+  const { phone, enter } = await people(t);
+  const owner = await enter(phone, '주인'), other = await enter(phone, '남');
+  const ruin = {
+    // the file is there and cannot be read
+    EISDIR: dir => { rmSync(join(dir, 'owner'), { force: true }); mkdirSync(join(dir, 'owner')); },
+    // there is none and it cannot be written
+    ENOTDIR: dir => { rmSync(dir, { recursive: true }); writeFileSync(dir, 'x'); },
+    EEMPTY: dir => writeFileSync(join(dir, 'owner'), ''),
+  };
+  for (const [code, break_] of Object.entries(ruin)) {
+    const dir = join(folder(t), 'photos');
+    const photos = await openPhotos({ owner: '주인', dir, url: 'http://127.0.0.1:1', model: 'm', who: h => phone.who('agent', h), busy: () => true, page: '/nowhere' });
+    t.after(() => { try { photos.stop(); } catch { /* the folder is gone */ } });
+    const ask = asker(await listen(t, photos.handle));
+    if (code === 'EISDIR') assert.equal((await ask('GET', '/photos/api/list', { cookie: owner })).status, 200);
+    break_(dir);
+    const lines = [];
+    t.mock.method(console, 'log', (...a) => lines.push(a.join(' ')));
+    const mine = await ask('GET', '/photos/api/list', { cookie: owner });
+    const theirs = await ask('GET', '/photos/api/list', { cookie: other });
+    t.mock.restoreAll();
+    assert.deepEqual([mine.status, theirs.status], [503, 403], code);
+    assert.deepEqual(lines, [`photos request failed ${code}`]);
+  }
+});
+
+test('주인 파일은 통째로 쓰이고, 이름은 풀어쓴 한글이어도 같다', async t => {
+  const { phone, enter } = await people(t);
+  const owner = await enter(phone, '주인'.normalize('NFD'));
+  const dir = join(folder(t), 'photos');
+  const photos = await openPhotos({ owner: '주인'.normalize('NFC'), dir, url: 'http://127.0.0.1:1', model: 'm', who: h => phone.who('agent', h), busy: () => true, page: '/nowhere' });
+  t.after(() => photos.stop());
+  const ask = asker(await listen(t, photos.handle));
+  assert.equal((await ask('GET', '/photos/api/list', { cookie: owner })).status, 200);
+  assert.equal(readFileSync(join(dir, 'owner'), 'utf8'), phone.who('agent', owner).id);
+  assert.deepEqual(readdirSync(dir).filter(f => f.startsWith('owner')), ['owner']);
+});
+
+test('보통 메모는 받는다: 이어 붙인 이모지와 여러 줄, 윈도 줄바꿈', async t => {
+  const { ask, upload, store } = await setup(t, { cats: false });
+  const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467} \u2764\uFE0F';
+  const put = await ask('PUT', '/photos/api/cats', { body: { cats: [cat('보리', { looks: `검은 털\r\n${family}` })] } });
+  assert.equal(put.status, 200);
+  assert.equal(put.body.cats[0].looks, `검은 털\n${family}`);
+  await upload(await picture());
+  const sent = { cats: [{ name: '보리', action: '잠', posture: '식빵', face: family, note: '가\r\n나\r다' }], place: family, note: family };
+  const r = await ask('POST', '/photos/api/photo/1', { body: { memo: sent } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(store.get(1).memo, { ...sent, cats: [{ ...sent.cats[0], note: '가\n나\n다' }] });
+  // names stay strict, and control characters are still no text
+  assert.equal((await ask('PUT', '/photos/api/cats', { body: { cats: [cat('보\u200D리', { id: 1 })] } })).status, 400);
+  for (const note of ['a\u0000b', 'a\u202Eb', 'a\uD800b']) assert.equal((await ask('POST', '/photos/api/photo/1', { body: { memo: { ...sent, note } } })).status, 400);
+});
+
+test('AI가 쓴 메모는 목록에서 받은 그대로 다시 저장된다, 고양이를 지운 뒤에도', async t => {
+  const { ask, upload, store } = await setup(t);
+  await upload(await picture());
+  const said = { count: 1, cats: [{ coat: '', name: '보리', body: '', action: '잠', posture: '식빵', face: `눈\u0000 감음\u202E\r\n${'가'.repeat(190)}\u{1F63A}\u{1F63A}\u{1F63A}\u{1F63A}\u{1F63A}`, note: '  a\rb\u200D  ' }], place: 'so\u0007fa', note: `${'x'.repeat(199)}\u{1F63A}` };
+  const ai = createAi({ url: 'http://model', model: 'm', fetch: async () => ({ ok: true, json: async () => ({ message: { content: JSON.stringify(said) } }) }) });
+  store.setMemo(1, await ai.describe(Buffer.from('jpeg'), store.cats()));
+  const back = async () => (await ask('GET', '/photos/api/list')).body.photos[0].memo;
+  const saveBack = async memo => ask('POST', '/photos/api/photo/1', { body: { memo } });
+  const first = await back();
+  assert.equal(first.cats[0].note, 'a\nb\u200D');
+  assert.equal(first.place, 'sofa');
+  assert.equal(first.note, 'x'.repeat(199));
+  assert.equal((await saveBack(first)).status, 200);
+  assert.deepEqual(await back(), first);
+  // 보리 is removed: the photo's memo still has the name, another photo's may not take it
+  assert.equal((await ask('PUT', '/photos/api/cats', { body: { cats: [cat('콩이', { id: 2 })] } })).status, 200);
+  assert.equal((await saveBack(first)).status, 200);
+  assert.deepEqual(await back(), first);
+  await upload(await picture('#04a'));
+  assert.equal((await ask('POST', '/photos/api/photo/2', { body: { memo: first } })).status, 400);
 });
