@@ -172,6 +172,7 @@ export function createPhotoView({ now = Date.now, waitMs = WAIT_MS } = {}) {
     if (isSharing(room)) return send(conn, { type: 'photo-error', reason: 'sharing' });
     if (view.question) return send(conn, { type: 'photo-error', reason: 'busy' });
     if (parts.store.isEmpty()) return tell(room, { type: 'photo-error', reason: 'empty' });
+    if (parts.store.isUnread()) return tell(room, { type: 'photo-error', reason: 'analysing' });
     const question = view.question = { text, started: now(), stop: new AbortController() };
     tell(room, { type: 'photo-busy' });
     answer(room, question).catch(e => console.error('photos', codeOf(e)));
@@ -224,7 +225,8 @@ export function createPhotoView({ now = Date.now, waitMs = WAIT_MS } = {}) {
       // their page may still show what was closed while they were away
       if (!view.query && !view.question) send(conn, { type: 'photo-closed' });
       show(room, msg => send(conn, msg));
-      warm().catch(() => {}); // a question tries again, and says so
+      // without a photo there is nothing to ask, and the screen shares have more use for the graphics memory
+      if (!parts.store.isEmpty()) warm().catch(() => {}); // a question tries again, and says so
     },
     // gone for good, not only cut off
     left(room, role) {

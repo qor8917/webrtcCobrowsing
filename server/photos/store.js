@@ -189,8 +189,9 @@ export function createStore(dir) {
       }
     },
     idOf: sha => bySha.get(sha) ?? null,
-    has: sha => bySha.get(sha) !== undefined,
     isEmpty: () => q('SELECT 1 FROM photos LIMIT 1').get() === undefined,
+    // none has a memo yet, and some are waiting for theirs
+    isUnread: () => q(`SELECT EXISTS (SELECT 1 FROM photos WHERE state = 'waiting') AND NOT EXISTS (SELECT 1 FROM photos WHERE memo IS NOT NULL)`).pluck().get() === 1,
     all: () => q('SELECT * FROM photos ORDER BY id').all().map(toPhoto),
     // cheap to ask: how many there are, and a value that is another one whenever the list may be
     counts: () => counts.get(),

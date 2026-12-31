@@ -112,10 +112,10 @@ test('화소가 너무 많은 진짜 사진은 따로 알려 준다', async () =
 test('같은 파일은 한 번만 저장한다', async t => {
   const { dir, store } = setup(t);
   const bytes = await jpeg(), image = await readImage(bytes);
-  assert.equal(store.has(sha(bytes)), false);
+  assert.equal(store.idOf(sha(bytes)), null);
   const first = store.add(bytes, image);
   assert.deepEqual(first, { id: 1, isNew: true });
-  assert.equal(store.has(sha(bytes)), true);
+  assert.notEqual(store.idOf(sha(bytes)), null);
   assert.deepEqual(store.add(bytes, image), { id: 1, isNew: false });
   assert.equal(store.all().length, 1);
   assert.deepEqual(files(dir), ['large/1.jpg', 'original/1.jpg', 'thumb/1.jpg']);
@@ -147,7 +147,7 @@ test('파일을 다 쓰지 못하면 목록에 남지 않는다', async t => {
   const bytes = await jpeg(), image = await readImage(bytes);
   chmodSync(join(dir, 'thumb'), 0o500); // the last of the three cannot be written
   assert.throws(() => store.add(bytes, image));
-  assert.deepEqual([store.all(), store.has(sha(bytes)), store.next()], [[], false, null]);
+  assert.deepEqual([store.all(), store.idOf(sha(bytes)), store.next()], [[], null, null]);
   chmodSync(join(dir, 'thumb'), 0o700);
   assert.deepEqual(files(dir), []);
   assert.deepEqual(store.add(bytes, image), { id: 1, isNew: true });
@@ -355,7 +355,7 @@ test('지우면 파일 세 개와 목록에서 함께 사라진다', async t => 
   await put(store, '#222');
   store.remove(1);
   assert.deepEqual(files(dir), ['large/2.jpg', 'original/2.jpg', 'thumb/2.jpg']);
-  assert.deepEqual([store.all().map(p => p.id), store.get(1), store.has(sha(bytes))], [[2], null, false]);
+  assert.deepEqual([store.all().map(p => p.id), store.get(1), store.idOf(sha(bytes))], [[2], null, null]);
   store.remove(1);
   store.remove(99);
   // a number is not used twice: an address or a view of the old photo must not show a new one
@@ -517,4 +517,16 @@ test('사진을 적지 못하면 오류에 까닭의 코드가 남는다', t => 
   const bytes = Buffer.from('made up');
   assert.throws(() => store.add(bytes, { ext: 'jpg', takenOn: null, large: bytes, thumb: bytes }), e => e.code === 'ENOTDIR' && /^photo not written: ENOTDIR$/.test(e.message));
   store.close();
+});
+
+test('isUnread: 기다리는 사진만 있고 메모는 하나도 없을 때', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'photos-')), store = createStore(dir);
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const add = n => store.add(Buffer.from([n]), { ext: 'jpg', takenOn: null, large: Buffer.from('l'), thumb: Buffer.from('t') }).id;
+  const seen = [store.isUnread()], a = add(1), b = add(2);
+  seen.push(store.isUnread());
+  store.fail(a); seen.push(store.isUnread());
+  store.fail(b); seen.push(store.isUnread()); // nothing is on its way any more
+  store.again(a); store.setMemo(b, { cats: [], place: '', note: '' }); seen.push(store.isUnread());
+  assert.deepEqual(seen, [false, true, true, false, false]);
 });

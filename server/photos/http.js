@@ -2,7 +2,7 @@
 // is settled before anything is read, and every answer forbids keeping it. Logs carry codes only.
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { lines, UNWANTED } from './ai.js';
+import { isObject, lines, UNWANTED } from './ai.js';
 import { isDay } from './images.js';
 import { ACTIONS, POSTURES } from './vocab.js';
 
@@ -57,7 +57,6 @@ function receive(req, max) {
   });
 }
 
-const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const only = (v, keys) => isObject(v) && Object.keys(v).every(k => keys.includes(k));
 const json = bytes => { try { return JSON.parse(bytes.toString('utf8')); } catch { return undefined; } };
 const fold = s => s.toLowerCase();
@@ -150,6 +149,10 @@ export function createPhotoHttp({ store, worker, imaging, isOwner, known = () =>
     const out = (status, body = {}, headers) => send(status, 'application/json', JSON.stringify(body), headers);
     // whoever is refused is not listened to any further
     const refuse = status => out(status, {}, reads ? {} : { connection: 'close' });
+    // the folder or the list: someone who opened the page is told in words
+    const unavailable = () => (reads && path === '/photos.html'
+      ? send(503, 'text/plain; charset=utf-8', '사진 저장 폴더를 읽을 수 없어요. PC에서 폴더를 확인해 주세요.')
+      : out(503, { error: 'unavailable' }));
     const busy = () => out(429, { error: 'busy' }, { 'retry-after': '5' });
     // imaging.js: the file's fault, or a limit of ours
     const undecoded = e => {
@@ -270,7 +273,7 @@ export function createPhotoHttp({ store, worker, imaging, isOwner, known = () =>
         return refuse(401);
       }
       if (!reads && !ourPage(req)) return refuse(403);
-      if (!store) return out(503, { error: 'unavailable' });
+      if (!store) return unavailable();
 
       if (reads && path === '/photos.html') {
         let html;
@@ -303,7 +306,7 @@ export function createPhotoHttp({ store, worker, imaging, isOwner, known = () =>
     } catch (e) {
       console.log(`photos request failed ${e.code ?? 'error'}`); // a message may quote a memo or a path
       if (res.headersSent) res.destroy();
-      else out(503, { error: 'unavailable' });
+      else unavailable();
       return true;
     }
   };

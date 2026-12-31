@@ -96,7 +96,7 @@ function describeTurns(jpeg, cats) {
   ];
 }
 
-const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+export const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 // Free text, as a memo may hold it: one kind of line break, and no control or invisible characters but the joiner
 // emoji are made with. What a person writes is checked against the same (http.js), so a memo can be saved back.
 export const UNWANTED = /(?![\n\t\u200D])[\p{Cc}\p{Cf}\p{Cs}\p{Co}]/gu;

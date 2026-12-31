@@ -190,6 +190,10 @@ test('폴더나 목록이 망가져도 서버는 뜨고, 사진만 503이며 한
       assert.equal((await ask(method, path, { cookie: owner, ...method !== 'GET' && { body: {} } })).status, 503, path);
       assert.notEqual((await ask(method, path, { cookie: other })).status, 503, path);
     }
+    const page = await ask('GET', '/photos.html', { cookie: owner });
+    assert.equal(page.headers['content-type'], 'text/plain; charset=utf-8');
+    assert.match(page.bytes.toString(), /^사진 저장 폴더를 읽을 수 없어요/);
+    assert.deepEqual((await ask('GET', '/photos/api/list', { cookie: owner })).body, { error: 'unavailable' });
   }
 });
 
@@ -440,12 +444,13 @@ test('푸는 프로세스는 비밀도 열린 파일도 물려받지 않고, 낮
   process.env.SESSION_SECRET = 'not for the child';
   t.after(() => { if (before === undefined) delete process.env.SESSION_SECRET; else process.env.SESSION_SECRET = before; });
   const spy = child(t, `const files = readdirSync('/proc/self/fd').map(n => { try { return readlinkSync('/proc/self/fd/' + n); } catch { return ''; } });
-    const seen = Buffer.concat([jpeg, Buffer.from(JSON.stringify({ env: Object.keys(process.env), files, nice: os.getPriority() }))]);
+    const seen = Buffer.concat([jpeg, Buffer.from(JSON.stringify({ env: Object.keys(process.env), files, nice: os.getPriority(), uid: process.getuid() }))]);
     answer({ reference: seen.length }, seen);`);
   const seen = JSON.parse((await spy.reference(Buffer.from('x'))).subarray(4));
   assert.deepEqual(seen.env.filter(k => !['MALLOC_ARENA_MAX', 'PATH', 'UV_THREADPOOL_SIZE', 'VIPS_CONCURRENCY'].includes(k)), []);
   assert.ok(!seen.files.includes(secret));
   assert.equal(seen.nice, Math.min(19, os.getPriority() + 15));
+  assert.equal(seen.uid, process.getuid() === 0 ? 65534 : process.getuid());
 });
 
 test('메모리가 모자라 못 푼 진짜 그림은 415가 아니라 503이다', async t => {
@@ -632,6 +637,7 @@ test('돌아가는 중에 사진 폴더가 망가지면 주인에게는 503과 �
     const mine = await ask('GET', '/photos/api/list', { cookie: owner });
     const theirs = await ask('GET', '/photos/api/list', { cookie: other });
     t.mock.restoreAll();
+    assert.match((await ask('GET', '/photos.html', { cookie: owner })).bytes.toString(), /^사진 저장 폴더를/, code);
     assert.deepEqual([mine.status, theirs.status], [503, 403], code);
     assert.deepEqual(lines, [`photos request failed ${code}`]);
   }

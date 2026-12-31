@@ -75,9 +75,9 @@ export async function openPhotos({ owner, dir, url, model, who, busy, mayView, p
       worker.start();
       view?.open({ store, ai, idle: worker.idle });
       console.log('photos on');
-      // the photo being analysed is not waited for: it still wants a memo, and gets one after the next start
       // asked on every look at the phone page and for every call's connection: a fault of the check must not reach them
       const owns = cookie => { try { return isOwner(cookie); } catch { return false; } };
+      // stop: the photo being analysed is not waited for: it still wants a memo, and gets one after the next start
       return { handle, owns, stop: () => { imaging.close(); worker.stop(); store.close(); } };
     } catch (e) {
       unavailable(e);

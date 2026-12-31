@@ -1,7 +1,9 @@
-node_modules
-.superpowers
-certs
-.env
-.git
-data
-photo-trial
+# a name alone would mean the top folder only
+**/node_modules
+**/.superpowers
+**/certs
+**/.env
+**/.env.*
+**/.git
+**/data
+**/photo-trial

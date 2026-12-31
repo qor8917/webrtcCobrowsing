@@ -318,3 +318,9 @@ test('초점: 큰 사진은 목록으로, 닫으면 그 사진으로, 쓰는 중
   s.photos.onMessage(result());
   assert.equal(active, s.input);
 });
+
+test('아직 분석 중이면 그렇다고 말한다', () => {
+  const s = ready();
+  s.photos.onMessage({ type: 'photo-error', reason: 'analysing' });
+  assert.equal(s.line.textContent, '아직 사진을 분석하고 있어요');
+});

@@ -33,7 +33,7 @@ const janus = () => {
 function setup({ photos = 3, waitMs, waits = false } = {}) {
   const list = Array.from({ length: photos }, (_, i) => photo(i + 1));
   const s = { list, asked: [], warmed: 0, reads: 0, searches: 0, query: query(), waits, warm: async () => {}, idle: async () => {}, clock: Date.now() };
-  const store = { all: () => { s.searches++; return structuredClone(s.list); }, get: id => s.list.find(p => p.id === id) ?? null, cats: () => [{ id: 1, name: '나비', nicknames: [] }], isEmpty: () => !s.list.length,
+  const store = { all: () => { s.searches++; return structuredClone(s.list); }, get: id => s.list.find(p => p.id === id) ?? null, cats: () => [{ id: 1, name: '나비', nicknames: [] }], isEmpty: () => !s.list.length, isUnread: () => s.list.some(p => p.state === 'waiting') && !s.list.some(p => p.memo),
     days: ids => { s.reads++; if (s.broken) throw new Error('disk'); return s.list.filter(p => ids.includes(p.id)).map(p => ({ id: p.id, takenOn: p.takenOn })); } };
   const ai = {
     warm() { s.warmed++; return s.warm(); },
@@ -593,4 +593,21 @@ test('조건을 뺀 뒤 찾다가 보내지도 못하면 서버는 그대로다'
   c.send = send;
   await s.ask(a);
   assert.equal(last(c).type, 'photo-result');
+});
+
+test('사진이 없으면 모델을 미리 부르지 않는다: 화면 공유가 쓸 그래픽 메모리다', async () => {
+  const { s } = await call({ photos: 0 });
+  assert.equal(s.warmed, 0);
+  assert.equal((await call()).s.warmed, 1);
+});
+
+test('아직 한 장도 분석되지 않았으면 analysing, 한 장이라도 되었으면 찾는다', async () => {
+  const { s, a, c } = await call({ photos: 2 });
+  for (const p of s.list) Object.assign(p, { state: 'waiting', memo: null });
+  await s.ask(a);
+  for (const x of [a, c]) assert.deepEqual(last(x), { type: 'photo-error', reason: 'analysing' });
+  assert.equal(s.asked.length, 0);
+  Object.assign(s.list[0], photo(1));
+  await s.ask(c);
+  assert.deepEqual(last(a).items.map(i => i.id), [1]);
 });

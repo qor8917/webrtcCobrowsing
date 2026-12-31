@@ -4,7 +4,7 @@ import { readingTime, setIcon } from './ui.js';
 
 const LOOKING = '찾고 있어요', SHARING = '화면 공유를 끝내면 사진을 볼 수 있어요';
 const NEAR = '딱 맞는 사진은 없어요. 비슷한 사진이에요', NONE = '맞는 사진이 없어요', MANY = '사진이 많아요. 더 자세히 물어보면 찾기 쉬워요';
-const ERRORS = { empty: '아직 올린 사진이 없어요', down: '지금은 사진을 찾을 수 없어요', sharing: SHARING, busy: '앞 질문을 아직 찾고 있어요' };
+const ERRORS = { empty: '아직 올린 사진이 없어요', analysing: '아직 사진을 분석하고 있어요', down: '지금은 사진을 찾을 수 없어요', sharing: SHARING, busy: '앞 질문을 아직 찾고 있어요' };
 
 const dayOf = takenOn => {
   const [y, m, d] = (takenOn ?? '').split('-').map(Number);
