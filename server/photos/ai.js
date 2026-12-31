@@ -338,8 +338,9 @@ export function createAi({ url, model, fetch = globalThis.fetch, timeoutMs = 200
   }
 
   // One time limit for both tries: whoever asked is waiting no longer than that.
-  async function ask(messages, format, check, ms) {
-    const signal = AbortSignal.timeout(ms);
+  // stop: they no longer want to know.
+  async function ask(messages, format, check, ms, stop) {
+    const signal = AbortSignal.any([AbortSignal.timeout(ms), ...stop ? [stop] : []]);
     for (let tries = 0; tries < 2; tries++) {
       const content = await chat({ messages, format, options: { temperature: 0 } }, signal);
       let answer;
@@ -354,9 +355,9 @@ export function createAi({ url, model, fetch = globalThis.fetch, timeoutMs = 200
       [{ role: 'system', content: describePrompt(cats) }, ...describeTurns(jpeg, cats)],
       memoFormat(cats.map(c => c.name)), a => toMemo(a, cats), DESCRIBE_MS),
     // the question goes in as the user's words only, never into the rules
-    understand: (question, cats) => ask(
+    understand: (question, cats, { signal } = {}) => ask(
       [{ role: 'system', content: understandPrompt(cats) }, { role: 'user', content: question }],
-      QUERY_FORMAT, a => toQuery(a, cats, question.normalize()), timeoutMs),
+      QUERY_FORMAT, a => toQuery(a, cats, question.normalize()), timeoutMs, signal),
     // loads the model before the first question and keeps it there for a while
     async warm() { await chat({ messages: [] }, AbortSignal.timeout(WARM_MS)); },
   };

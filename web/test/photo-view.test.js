@@ -53,6 +53,8 @@ test('photo-ready 전에는 [사진] 버튼이 없다', () => {
   assert.equal(get({ type: 'peer-joined' }), true, 'whoever came may be another agent');
   get({ type: 'photo-ready' });
   assert.equal(get({ type: 'joined', peerPresent: false }), true);
+  get({ type: 'photo-ready' }); s.button.onclick();
+  assert.deepEqual([get({ type: 'photo-off' }), s.form.hidden], [true, true], 'another agent took the place');
 });
 
 test('버튼을 누르면 입력칸이 나오고, 빈 글은 보내지 않는다', () => {
@@ -137,6 +139,14 @@ test('조건, 비슷함, 없음, 더 보기', () => {
   assert.doesNotMatch(s.says(), /비슷한|더 보기/);
   s.photos.onMessage(result());
   assert.doesNotMatch(s.says(), /없어요/);
+});
+
+test('너무 많으면 더 자세히 묻게 한다', () => {
+  const s = ready();
+  s.photos.onMessage(result({ tooMany: true }));
+  assert.match(s.says(), /사진이 많아요\. 더 자세히 물어보면 찾기 쉬워요/);
+  s.photos.onMessage(result({ tooMany: false }));
+  assert.doesNotMatch(s.says(), /많아요/);
 });
 
 test('받은 사진은 다시 받지 않고, 못 받은 것은 다음 결과에서 다시 받는다', () => {

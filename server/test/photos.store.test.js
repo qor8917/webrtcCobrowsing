@@ -494,3 +494,13 @@ test('버려진 답은 적었다고 하지 않는다', async t => {
   store.remove(id);
   assert.equal(store.setMemo(id, memoOf()), false);
 });
+
+test('days: 날짜만, 아직 있는 사진만', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'photos-')), store = createStore(dir);
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const add = (n, takenOn) => store.add(Buffer.from([n]), { ext: 'jpg', takenOn, large: Buffer.from('l'), thumb: Buffer.from('t') }).id;
+  const a = add(1, '2026-05-01'), b = add(2, null), c = add(3, null);
+  store.remove(c);
+  assert.deepEqual(store.days([b, c, a, 99]).sort((x, y) => x.id - y.id), [{ id: a, takenOn: '2026-05-01' }, { id: b, takenOn: null }]);
+  assert.deepEqual(store.days([]), []);
+});

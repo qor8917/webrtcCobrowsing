@@ -3,7 +3,7 @@
 import { readingTime, setIcon } from './ui.js';
 
 const LOOKING = '찾고 있어요', SHARING = '화면 공유를 끝내면 사진을 볼 수 있어요';
-const NEAR = '딱 맞는 사진은 없어요. 비슷한 사진이에요', NONE = '맞는 사진이 없어요';
+const NEAR = '딱 맞는 사진은 없어요. 비슷한 사진이에요', NONE = '맞는 사진이 없어요', MANY = '사진이 많아요. 더 자세히 물어보면 찾기 쉬워요';
 const ERRORS = { empty: '아직 올린 사진이 없어요', down: '지금은 사진을 찾을 수 없어요', sharing: SHARING, busy: '앞 질문을 아직 찾고 있어요' };
 
 const dayOf = takenOn => {
@@ -33,9 +33,9 @@ function createPhotos({ $, small, send, room, showToast, doc = document, win = w
   const day = el('span', { className: 'photos-day' });
   const bigHead = el('div', { className: 'photos-chips', hidden: true }, toList, day);
   const grid = el('div', { className: 'photos-grid' });
-  const none = spoken('photos-none');
+  const none = spoken('photos-none'), many = spoken('photos-none');
   const more = press('photos-more', '더 보기', () => send({ type: 'photo-more' }));
-  const list = el('div', { className: 'photos-list' }, grid, none, more);
+  const list = el('div', { className: 'photos-list' }, grid, none, more, many);
   const picture = el('img', { alt: '', draggable: false });
   const early = el('canvas', { hidden: true }); // the small picture, until the large one has come
   const lost = spoken('photos-none');
@@ -175,6 +175,7 @@ function createPhotos({ $, small, send, room, showToast, doc = document, win = w
     if (JSON.stringify(m.chips) !== JSON.stringify(before?.chips)) chips.replaceChildren(...m.chips.map(({ key, label }) => named(press('photos-chip', `${label} ✕`, () => send({ type: 'photo-drop', key })), `${label} 조건 빼기`)));
     none.textContent = m.items.length ? '' : NONE;
     more.hidden = !m.more;
+    many.textContent = m.tooMany ? MANY : ''; // instead of the button, at the end
     const kept = new Set(m.items.map(i => i.id));
     for (const [id, tile] of tiles) if (!kept.has(id)) { tile.button.remove(); tiles.delete(id); }
     const fresh = m.items.find(i => !tiles.has(i.id));
@@ -192,7 +193,7 @@ function createPhotos({ $, small, send, room, showToast, doc = document, win = w
     showBig(null);
     section.hidden = true;
     chips.replaceChildren();
-    none.textContent = '';
+    none.textContent = many.textContent = '';
     picture.removeAttribute('src');
     bigOf = null;
     grid.replaceChildren();
@@ -239,6 +240,7 @@ function createPhotos({ $, small, send, room, showToast, doc = document, win = w
       case 'photo-ready': button.hidden = false; return;
       case 'joined': if (!m.peerPresent) { button.hidden = true; shut(); } return;
       case 'peer-joined': button.hidden = true; return; // photo-ready follows, if it is still that kind of call
+      case 'photo-off': // another agent in the owner's place
       case 'peer-left': button.hidden = true; return shut();
       case 'peer-screen': return m.on ? shut() : undefined;
       case 'photo-busy': looking = true; return say(LOOKING);

@@ -553,3 +553,13 @@ test('cat names are compared without the spaces around them', async () => {
   const asked = setup({ ...query, cats: ['치즈 ', '나비'] });
   assert.deepEqual((await asked.ai.understand('치즈', spaced)).cats, ['나비 ']);
 });
+
+test('그만두라고 하면 모델에 보낸 질문도 끊는다', async () => {
+  const stop = new AbortController();
+  let seen;
+  const ai = createAi({ url: 'http://x', model: 'm', fetch: (url, { signal }) => { seen = signal; return new Promise((_, no) => signal.addEventListener('abort', () => no(signal.reason))); } });
+  const asked = ai.understand('나비', [], { signal: stop.signal });
+  stop.abort();
+  await assert.rejects(asked);
+  assert.equal(seen.aborted, true);
+});

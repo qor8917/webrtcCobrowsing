@@ -188,6 +188,8 @@ export function createStore(dir) {
     isEmpty: () => q('SELECT 1 FROM photos LIMIT 1').get() === undefined,
     all: () => q('SELECT * FROM photos ORDER BY id').all().map(toPhoto),
     get,
+    // only the days, of those still there: a call asks for up to 240 at every tap, and memos are slow to read
+    days: ids => q('SELECT id, taken_on AS takenOn FROM photos WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids)),
     // how many want a memo, those to be analysed again among them
     waiting: () => q("SELECT count(*) FROM photos WHERE state = 'waiting' OR redo = 1").pluck().get(),
 

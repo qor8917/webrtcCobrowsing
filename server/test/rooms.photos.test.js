@@ -30,15 +30,16 @@ const janus = () => {
 };
 
 // answers: 'at once' gives the query set in `s.query`; otherwise the test settles s.asked[n]
-function setup({ photos = 3, readyMs, waits = false } = {}) {
+function setup({ photos = 3, waitMs, waits = false } = {}) {
   const list = Array.from({ length: photos }, (_, i) => photo(i + 1));
-  const s = { list, asked: [], warmed: 0, query: query(), waits, warm: async () => {}, idle: async () => {}, clock: Date.now() };
-  const store = { all: () => structuredClone(s.list), get: id => s.list.find(p => p.id === id) ?? null, cats: () => [{ id: 1, name: '나비', nicknames: [] }], isEmpty: () => !s.list.length };
+  const s = { list, asked: [], warmed: 0, reads: 0, query: query(), waits, warm: async () => {}, idle: async () => {}, clock: Date.now() };
+  const store = { all: () => structuredClone(s.list), get: id => s.list.find(p => p.id === id) ?? null, cats: () => [{ id: 1, name: '나비', nicknames: [] }], isEmpty: () => !s.list.length,
+    days: ids => { s.reads++; return s.list.filter(p => ids.includes(p.id)).map(p => ({ id: p.id, takenOn: p.takenOn })); } };
   const ai = {
     warm() { s.warmed++; return s.warm(); },
-    understand(text) { const d = deferred(); s.asked.push({ text, ...d }); if (!s.waits) d.resolve(s.query); return d.promise; },
+    understand(text, cats, { signal } = {}) { const d = deferred(); s.asked.push({ text, signal, ...d }); if (!s.waits) d.resolve(s.query); return d.promise; },
   };
-  s.view = createPhotoView({ now: () => s.clock, ...readyMs && { readyMs } });
+  s.view = createPhotoView({ now: () => s.clock, ...waitMs && { waitMs } });
   s.view.open({ store, ai, idle: () => s.idle() });
   s.janus = janus();
   s.rooms = createRooms({ janus: s.janus, ctrlHandle: 1, docker: { async removeContainer() {} }, pool: { take: async () => ({ id: 'c1', conn: conn() }) }, photos: s.view });
@@ -167,11 +168,10 @@ test('닫고 바로 다시 물으면 앞 답이 아니라 새 답이 나오고, 
   const { s, a } = await call({ waits: true });
   await s.ask(a, '하나');
   for (const text of ['둘', '셋']) { await s.say(a, { type: 'photo-close' }); await s.ask(a, text); }
-  assert.deepEqual(s.asked.map(x => x.text), ['하나']);
+  assert.deepEqual(s.asked.map(x => [x.text, x.signal.aborted]), [['하나', true], ['둘', true], ['셋', false]], 'the model is told to stop');
   s.asked[0].resolve(query()); await settle();
-  assert.deepEqual(s.asked.map(x => x.text), ['하나', '셋'], 'nobody waits for the second any more');
   assert.equal(last(a).type, 'photo-busy');
-  s.asked[1].resolve(query({ actions: [] })); await settle();
+  s.asked[2].resolve(query({ actions: [] })); await settle();
   assert.equal(last(a).chips.length, 1);
 });
 
@@ -272,7 +272,7 @@ test('모델을 아직 불러오는 중이면 down이 아니라 기다린다', a
 });
 
 test('불러오기가 끝나지 않으면 언젠가는 down, 미리 부르기가 실패했으면 물을 때 다시 부른다', async () => {
-  const s = setup({ readyMs: 20 }), a = conn(), c = customer();
+  const s = setup({ waitMs: 20 }), a = conn(), c = customer();
   s.warm = () => new Promise(() => {});
   await s.join(a, 'agent'); await s.join(c, 'customer'); await s.ask(a);
   await new Promise(r => setTimeout(r, 40)); await settle();
@@ -361,8 +361,14 @@ test('다른 상담사가 주인의 자리에 들어오면 사진은 닫히고 �
   await s.say(c, { type: 'photo-open', id: 1 });
   await joining; await s.ask(other); await s.ask(c);
   assert.deepEqual(photosOf(other), []);
-  assert.equal(last(c).type, 'photo-closed');
+  assert.deepEqual(photosOf(c).slice(-2).map(m => m.type), ['photo-closed', 'photo-off'], 'and their button goes');
   assert.deepEqual([s.rooms.mayView('r1', 'g1', 1), s.asked.length], [false, 1]);
+  const c2 = customer();
+  await s.rooms.onClientClose(c); await s.join(c2, 'customer', 'r1', { resume: true });
+  assert.deepEqual(photosOf(c2).map(m => m.type), ['photo-off']);
+  const back = conn();
+  await s.join(back, 'agent'); await settle();
+  assert.equal(photosOf(c2).some(m => m.type === 'photo-ready'), true);
 });
 
 test('로그에 질문 글이 없다', async t => {
@@ -422,4 +428,93 @@ test('진짜 저장소와 주소로: 통화 중인 고객의 브라우저만 결
   assert.deepEqual([await picture(cookie), await picture(null), await picture(cookie.replace(/1$/, '2')), await picture(cookie, 'r2'), await picture('who=owner')], [200, 401, 401, 401, 200]);
   await rooms.onClientMessage(a, { type: 'photo-close' });
   assert.equal(await picture(cookie), 401);
+});
+
+test('한 결과는 240장까지: 그 뒤에는 더 없고, 많다고 알려 준다', async () => {
+  const { s, a } = await call({ photos: 300 });
+  await s.ask(a);
+  assert.deepEqual([last(a).more, last(a).tooMany], [true, undefined]);
+  for (let i = 0; i < 25; i++) { s.clock += 1000; await s.say(a, { type: 'photo-more' }); }
+  assert.deepEqual([last(a).items.length, last(a).more, last(a).tooMany], [240, false, true]);
+  assert.equal(photosOf(a).filter(m => m.type === 'photo-result').length, 20);
+  assert.equal(s.rooms.mayView('r1', 'g1', 1), false);
+  const few = await call({ photos: 240 });
+  await few.s.ask(few.a);
+  for (let i = 0; i < 19; i++) await few.s.say(few.a, { type: 'photo-more' });
+  assert.deepEqual([last(few.a).items.length, last(few.a).tooMany], [240, undefined]);
+});
+
+test('바뀌는 것이 없는 메시지는 아무 일도 하지 않고, 목록은 한 번에 읽는다', async () => {
+  const { s, a, c } = await call({ photos: 30 });
+  await s.ask(a);
+  assert.equal(s.reads, 1);
+  await s.say(a, { type: 'photo-open', id: 30 });
+  const n = c.sent.length, { reads } = s;
+  for (let i = 0; i < 5; i++) await s.say(a, { type: 'photo-open', id: 30 });
+  await s.say(a, { type: 'photo-open', id: null });
+  await s.say(c, { type: 'photo-open', id: null });
+  assert.deepEqual([c.sent.length, s.reads], [n + 1, reads + 1]);
+});
+
+test('너무 많은 사진 메시지는 조용히 버리고, 통화 메시지와 상대의 것은 세지 않는다', async () => {
+  const { s, a, c } = await call({ photos: 30 });
+  await s.ask(a);
+  await s.say(c, { type: 'call-publish', jsep: { type: 'offer', sdp: '' } });
+  const n = a.sent.length, own = c.sent.length;
+  for (let i = 0; i < 1000; i++) await s.say(c, { type: 'photo-open', id: i % 2 ? null : 30 });
+  const got = a.sent.length - n;
+  assert.ok(got >= 20 && got <= 40, String(got));
+  assert.equal(c.sent.length - own, got, 'nothing says so');
+  await s.say(c, { type: 'call-ice', target: 'pub', candidate: null });
+  assert.equal(s.janus.trickled, 1);
+  await s.say(a, { type: 'photo-more' });
+  assert.equal(last(c).items.length, 24);
+  s.clock += 1000;
+  const m = a.sent.length;
+  await s.say(c, { type: 'photo-open', id: 29 });
+  assert.equal(a.sent.length, m + 1, 'a moment later it goes on');
+  for (let i = 0; i < 100; i++) await s.say(c, { type: 'photo-open', id: i % 2 ? null : 30 });
+  await s.say(c, { type: 'photo-close' });
+  assert.equal(last(a).type, 'photo-closed', 'closing always counts');
+});
+
+test('기다리는 시간은 물은 때부터 세고, 줄에 선 동안도 들어간다', async () => {
+  const s = setup({ waits: true, waitMs: 30 }), rooms = [];
+  for (const id of ['r1', 'r2']) {
+    const a = conn(), c = customer(id);
+    await s.join(a, 'agent', id); await s.join(c, 'customer', id); await s.ask(a, id);
+    rooms.push(a);
+  }
+  assert.deepEqual(s.asked.map(x => x.text), ['r1'], 'one at a time');
+  await new Promise(r => setTimeout(r, 60)); await settle();
+  for (const a of rooms) assert.deepEqual(last(a), { type: 'photo-error', reason: 'down' });
+  // asked a moment later, the second may still reach the model for that moment, not for a time of its own
+  assert.ok(s.asked.every(x => x.signal.aborted));
+});
+
+test('줄에 선 질문은 방마다 가장 새것 하나다', async () => {
+  const s = setup({ waits: true }), a = conn(), c = customer(), a2 = conn(), c2 = customer('g2');
+  await s.join(a, 'agent'); await s.join(c, 'customer'); await s.join(a2, 'agent', 'r2'); await s.join(c2, 'customer', 'r2');
+  await s.ask(a, '첫째');
+  for (const text of ['하나', '둘', '셋']) { await s.ask(a2, text); if (text !== '셋') await s.say(a2, { type: 'photo-close' }); }
+  s.asked[0].resolve(query()); await settle();
+  assert.deepEqual(s.asked.map(x => x.text), ['첫째', '셋']);
+  s.asked[1].resolve(query()); await settle();
+  assert.equal(last(c2).type, 'photo-result');
+});
+
+test('다른 상담사가 주인의 자리에 들어오는 중에는 결과가 나가지 않는다', async () => {
+  const { s, a, c } = await call({ waits: true });
+  await s.ask(a);
+  let go;
+  s.janus.detach = () => new Promise(r => { go = r; });
+  await s.say(c, { type: 'call-publish', jsep: { type: 'offer', sdp: '' } });
+  await s.say(a, { type: 'call-publish', jsep: { type: 'offer', sdp: '' } });
+  const other = conn({ isOwner: false }), joining = s.join(other, 'agent');
+  await settle();
+  assert.equal(typeof go, 'function', 'still coming in');
+  s.asked[0].resolve(query()); await settle();
+  assert.equal([...photosOf(a), ...photosOf(c), ...photosOf(other)].some(m => m.type === 'photo-result'), false);
+  s.janus.detach = async () => {}; go?.(); await joining;
+  assert.deepEqual(photosOf(c).slice(-2).map(m => m.type), ['photo-closed', 'photo-off']);
 });
