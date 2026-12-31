@@ -55,14 +55,16 @@ Janus 미디어 포트는 UDP 20000–20100.
 
 ### 서버만 새로 올리기
 
-서버를 다시 켜면 진행 중인 통화와 공유가 모두 끊긴다. 아무도 통화하지 않을 때 한다.
+이미 돌고 있는 서버를 바꿀 때 쓴다. 서버를 다시 켜면 진행 중인 통화와 공유가 모두 끊긴다. 아무도 통화하지 않을 때 한다. `--no-deps`는 방화벽을 확인하지 않으므로, 먼저 `docker compose ps`에서 janus가 켜져 있고 firewall이 healthy인지 본다.
 
 ```bash
-docker tag cobrowse-server:latest cobrowse-server:before   # 지금 이미지를 남겨 둔다
+docker tag cobrowse-server:latest cobrowse-server:before   # 지금 잘 되는 이미지를 남겨 둔다
 docker compose build server
 docker compose up -d --no-deps --no-build server
 docker compose logs --tail 30 server
 ```
+
+새 서버가 잘못되어 다시 만들 때는 **첫 줄을 다시 하지 않는다.** 남겨 둔 이미지가 잘못된 것으로 덮여 되돌릴 수 없게 된다.
 
 되돌리기: `docker tag cobrowse-server:before cobrowse-server:latest` 다음에 `docker compose up -d --no-deps --no-build server`.
 
