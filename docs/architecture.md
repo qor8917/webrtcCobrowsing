@@ -34,9 +34,12 @@
  │  Chrome (GPU) ─► Wayland 컴포지터 ─► NVENC (H.264) ─► RTP ───────────────┘ │
  │  에이전트(Node): 입력을 화면에 넣기, 고객 기기 정보 적용, 파일·위치 요청 처리     │
  └──────────────────────────────────────────────────────────────────────────┘
+
+ Node WAS 서버 ──(http:11434, cobrowse-photo-ai, 인터넷 없음)──► photo-ai (Ollama + Qwen3-VL, 같은 GPU)
+   └ 사진 폴더 (PHOTO_DIR)                                        └ 볼륨 cobrowse-photo-models
 ```
 
-Docker 네트워크는 둘이에요. Node WAS 서버와 janus는 `cobrowse-net`(밖과 통신)과 `cobrowse-browsers`(인스턴스와 통신)에 모두 있고, 코브라우징 인스턴스는 `cobrowse-browsers`에만 있어요. 인스턴스가 나갈 수 있는 곳은 인터넷과 그 둘뿐이에요 ([firewall/rules.sh](../firewall/rules.sh)).
+Docker 네트워크는 셋이에요. Node WAS 서버와 janus는 `cobrowse-net`(밖과 통신)과 `cobrowse-browsers`(인스턴스와 통신)에 모두 있고, 코브라우징 인스턴스는 `cobrowse-browsers`에만 있어요. 인스턴스가 나갈 수 있는 곳은 인터넷과 그 둘뿐이에요 ([firewall/rules.sh](../firewall/rules.sh)). `cobrowse-photo-ai`에는 Node WAS 서버와 photo-ai만 있고, 밖으로 나가는 길이 없어요(`internal`).
 
 ## 3. 구성 요소
 
@@ -47,6 +50,8 @@ Docker 네트워크는 둘이에요. Node WAS 서버와 janus는 `cobrowse-net`(
 | Node WAS 서버 | Docker (`cobrowse-server`) | HTTPS 정적 파일, 시그널링 웹소켓, 방·공유 상태, Janus 클라이언트, 대기 코브라우징 인스턴스 풀·헬스체크 | `server/index.js`, `server/rooms.js`, `server/pool.js`, `server/sockets.js`, `server/janus.js`, `server/docker.js`, `server/protocol.js` |
 | janus | Docker (`cobrowse-janus`) | 통화 중계 (VideoRoom 플러그인), 인스턴스가 보낸 RTP를 받아 시청자마다 WebRTC로 전달 (Streaming 플러그인) | `janus/janus.jcfg.tmpl`, `janus/entrypoint.sh` |
 | firewall | Docker (`cobrowse-firewall`, 호스트 네트워크) | 공유 크롬이 이 PC와 내부망에 닿지 못하게 iptables 규칙을 넣고 30초마다 다시 확인 | `firewall/rules.sh` |
+| 고양이 사진 (선택, 12절) | Node WAS 서버 안 | 사진 저장과 분석 순서, 관리 화면의 요청, 통화 중 찾기. `PHOTO_OWNER`가 비어 있으면 꺼짐 | `server/photos/`, `web/photos.html`, `web/photos.js`, `web/photo-view.js` |
+| photo-ai | Docker (`ollama/ollama`, 볼륨 `cobrowse-photo-models`) | 사진을 메모로, 질문을 조건으로 바꾸는 모델. 서버는 이것이 없어도 켜져요 | `docker-compose.yml`, `server/photos/ai.js` |
 | 코브라우징 인스턴스 | Docker 컨테이너 (`cobrowse-browser-gpu` 이미지, 대기 풀에서 꺼내 공유 1건에 1개) | Google Chrome (안정판) + 컴포지터·인코더(GStreamer) + 소리용 ffmpeg + 에이전트 | `browser/agent.js`, `browser/chrome.js`, `browser/compositor.js`, `browser/gpu/`, `browser/audio.js`, `browser/input.js`, `browser/inject.js`, `browser/tabs.js`, `browser/natives.js`, `browser/policy.json` |
 
 ## 4. 연결과 포트
@@ -59,6 +64,7 @@ Docker 네트워크는 둘이에요. Node WAS 서버와 janus는 `cobrowse-net`(
 | 공유 화면 조작 | WebRTC 데이터 채널, 위와 같은 UDP `20000-20100` | 예 | 브라우저 → Janus VideoRoom(데이터만 보내는 참가자, 아무도 구독 안 함) → `rtp_forward` → Node WAS 서버 ([web/input-channel.js](../web/input-channel.js), [server/input-port.js](../server/input-port.js)) |
 | Janus → Node WAS 서버 (조작) | UDP, 사람마다 빈 포트 하나 | 아니요 | 포트로 누구인지 구분하고, Janus가 보낸 것만 받아요 |
 | Node WAS 서버 → Janus 제어 | WS `8188` | 아니요 | `api_secret` 필요 |
+| Node WAS 서버 → photo-ai | HTTP `11434` | 아니요 | `cobrowse-photo-ai` 네트워크에서만. photo-ai는 인터넷에 나가지 못해서 모델은 볼륨에 미리 받아 둬요 |
 | 코브라우징 인스턴스 → Node WAS 서버 | WS `3001/agent` | 아니요 | 인스턴스마다 만들 때 준 일회용 토큰으로 인증 (`pool-ready`). `Origin`이 있는 연결(공유 크롬 안의 웹페이지)은 거절 |
 | 코브라우징 인스턴스 → Janus | RTP UDP `5000-5099` | 아니요 | 공유마다 4칸 고정: 영상 p, 영상 RTCP p+1, 소리 p+2, 소리 RTCP p+3 (p = 5000, 5004, …). 채널 ID = p |
 
@@ -76,6 +82,7 @@ Docker 네트워크는 둘이에요. Node WAS 서버와 janus는 `cobrowse-net`(
 - 연결 요청(`call-publish`, `input-publish`)과 답(`call-pub-answer`, `input-answer`)에는 같은 번호 `n`이 붙어요. 다른 앱에서 돌아오면 요청 두 개가 겹칠 수 있는데, 먼저 온 답을 나중 연결에 쓰면 12초 뒤 연결이 실패해요
 - 공유: `share-start`, `share-stop` (상담사만), `share-answer`, `share-ice`
 - 조작 채널 열기: `input-publish` (데이터 채널 offer). 입장할 때와 웹소켓이 다시 붙을 때마다 새로 열어요
+- 고양이 사진: `photo-ask` (질문 1~200자), `photo-drop` (조건 하나 빼기), `photo-more`, `photo-open` (크게 보기, `null`이면 목록으로), `photo-close` (12절)
 - 공유 브라우저로 전달: `file-reply` (최대 7MB라 데이터 채널로 못 보냄), `geo-reply` (고객만, 고객 기기 위치 또는 거부)
 
 **클라이언트 → Node WAS 서버 (데이터 채널)**
@@ -121,6 +128,7 @@ Docker 네트워크는 둘이에요. Node WAS 서버와 janus는 `cobrowse-net`(
 - 조작 채널: `input-answer`
 - 통화: `call-pub-answer`, `call-offer` (상대 피드. 상대 미디어가 Janus에 실제로 연결된 뒤(`webrtcup`) 보내요)
 - 공유: `share-size` (공유 페이지의 폭. 설명 표시의 크기를 두 화면에서 똑같은 비율로 그리는 데 써요), `share-offer`, `share-error` (`busy`, `failed` 등), `share-stopped`
+- 고양이 사진: `photo-ready`, `photo-off`, `photo-busy`, `photo-result`, `photo-error`, `photo-closed` (12절)
 - 공유 브라우저에서 옴: `editables` (입력칸 위치, 주소창 포함), `focus`, `clipboard`, `filechooser`, `notice`, `geo-request` (고객에게만, 사이트가 위치를 요청)
 
 **대기 코브라우징 인스턴스 (warm pool)**
@@ -420,3 +428,68 @@ cobrowse-browser-gpu 컨테이너 (NVIDIA GPU, 2GB, 4코어)
 
 화질은 같은 글 화면을 인코더에 직접 넣어 원본과 비교한 값이에요. 60프레임은 한 장마다 바뀌는 양이 적어서, 상한이 같아도 나빠지지 않았어요. 이 위의 비교표는 24프레임일 때의 값이에요.
 - 상담사 로그인: IP마다 5번 틀리면 1시간, 24시간, 7일 막아요. 전에 성공한 적 없는 IP들은 합쳐서 하루 10번 틀리면 하루 동안 막아요([server/guard.js](../server/guard.js), `data/logins.json`). 이미 로그인한 폰은 영향이 없어요. 인터넷 방문자는 다른 PC의 Caddy가 Tailscale로 넘겨줘요. `.env`의 `PUBLIC_URL`이 있으면 Caddy가 적어 준 도메인과 IP로 방문자를 구분해요
+
+## 12. 고양이 사진 찾기
+
+사진 주인(`PHOTO_OWNER`에 적은 상담사 한 명)이 올려 둔 사진을 통화 중에 글로 찾아 둘이 같이 봐요. 켜고 끄는 방법은 [README](../README.md), 배경은 [설계 문서](superpowers/specs/2026-12-31-cat-photo-search-design.md)에 있어요.
+
+### 흐름
+
+```
+올릴 때:  photos.html → 사진 푸는 프로세스 → 저장(파일 + SQLite) → 통화가 없을 때 한 장씩 photo-ai → 메모
+통화 중:  질문 → photo-ai → 조건 → 메모에서 찾기 → 두 사람 화면에 같은 결과
+```
+
+- **사진 풀기** ([imaging.js](../server/photos/imaging.js)): 올린 파일은 믿지 않고, 장마다 따로 띄운 프로세스에서 열어요. 권한 없는 사용자(uid 65534)로 돌고 메모리와 시간에 상한이 있으며, 서버의 비밀값은 받지 않아요. 긴 쪽 1600과 400픽셀 사본을 만들고, 사본에는 위치 같은 숨은 정보가 없어요. 네트워크는 막지 않아요.
+- **저장** ([store.js](../server/photos/store.js)): `original/`, `large/`, `thumb/`과 `photos.db`. 같은 파일은 한 번만 저장해요.
+- **분석** ([worker.js](../server/photos/worker.js)): 메모에는 고양이마다 이름, 행동, 자세, 표정이 있고 장소와 설명이 붙어요. 주인이 고친 메모는 다시 분석해도 덮어쓰지 않아요.
+- **찾기** ([view.js](../server/photos/view.js), [search.js](../server/photos/search.js)): 모델은 질문을 조건으로 바꾸기만 하고, 찾는 것은 코드가 해요. 날짜는 한국 달력으로 계산해요. 다 맞는 사진이 없으면 이름과 날짜는 지키고 비슷한 것을 보여줘요. 조건을 빼면 모델을 다시 부르지 않아요.
+
+### 누가 볼 수 있나
+
+| 누구 | 무엇을 |
+|---|---|
+| 주인 (자기 이름으로 로그인) | 모두. 관리 화면도 주인만 써요 |
+| 통화 중인 고객 | 주인과 같은 방에 있는 동안, 지금 결과에서 이미 나온 사진만. 그 방의 `guest` 쿠키로 확인해요 |
+| 그 밖의 사람 (다른 상담사, 공용 비밀번호만 쓴 사람 포함) | 없음 |
+
+닫기, 화면 공유 시작, 나가기, 통화 끝과 동시에 고객은 더 받을 수 없어요. 사진은 `no-store`로 보내요. 이미 화면에 나온 것을 캡처하는 일은 막지 못해요. 처음 들어온 주인 계정의 번호를 사진 폴더의 `owner`에 적어 두어, 나중에 같은 이름으로 만든 계정은 거절해요.
+
+### 메시지
+
+| 서버 → 두 사람 | 뜻 |
+|---|---|
+| `photo-ready` | 주인과 고객이 다 있음. [사진] 버튼이 나와요 |
+| `photo-off` | 다른 상담사가 주인의 자리에 들어옴. 고객에게만 가고 버튼이 사라져요 |
+| `photo-busy` | 찾는 중 |
+| `photo-result` | `chips`(조건), `items`(번호와 날짜), `exact`(딱 맞는지), `more`, `open`(크게 보는 사진). 240장에서 멈췄고 더 있으면 `tooMany: true` |
+| `photo-error` | `empty`(올린 사진 없음), `analysing`(아직 한 장도 분석되지 않음), `down`(찾을 수 없음), `sharing`(공유 중), `busy`(앞 질문을 찾는 중) |
+| `photo-closed` | 닫힘 |
+
+누가 물어도 결과는 둘에게 같이 가고, 다시 접속하면 보던 결과를 다시 받아요. 사진 메시지는 통화 메시지를 기다리게 하지 않아요.
+
+### 제한
+
+| 항목 | 값 |
+|---|---|
+| 올리는 사진 | 한 장 30MB, 5천만 화소. JPG, PNG, WebP, HEIC |
+| 디스크 여유 | 5GB보다 적으면 올리기 거절 |
+| 결과 | 한 번에 12장, 한 질문에 240장까지 |
+| 질문 | 모델의 답 20초, 기다리는 시간까지 모두 80초(모델 불러오기 약 40초 포함). 한 번에 하나 |
+| 사진 메시지 | 방의 한쪽마다 한꺼번에 30개, 그 뒤 1초에 10개. 넘으면 조용히 버려요. 닫기와 목록으로 돌아가기는 버리지 않아요 |
+| 분석 | 두 사람이 통화 중이거나 화면을 공유하는 동안 쉬어요 |
+
+**그래픽 메모리:** 모델과 공유 화면이 GPU 하나를 같이 써요. 공유 한 건과 모델이 함께 있을 때 8.19GB 중 약 7.75GB를 썼고, 공유 화면은 60프레임을 지켰어요. **공유 두 건과 모델을 함께 쓰는 것은 시험하지 않았어요.** 주인의 통화가 시작되면 모델을 미리 불러오고(사진이 한 장도 없으면 부르지 않아요), 30분 동안 쓰지 않으면 내려요.
+
+### 고장 났을 때
+
+통화와 화면 공유는 어느 경우에나 그대로예요.
+
+| 상황 | 모습 |
+|---|---|
+| photo-ai가 꺼짐, 모델을 받지 않음 | 질문에는 "지금은 사진을 찾을 수 없어요". 올리기는 되고, 관리 화면에 AI가 꺼져 있다고 나오며, 켜지면 이어서 분석해요 |
+| 사진 폴더나 목록을 읽을 수 없음 | 관리 화면 대신 폴더를 확인하라는 안내(503). 서버가 켜질 때부터 그랬으면 통화에 [사진] 버튼이 없고, 폴더를 고친 뒤 서버를 다시 켜야 해요 |
+| NAS가 연결되지 않아 빈 폴더로 보임 | 고장으로 알아채지 못하고, 사진이 없는 새 화면이 나와요 |
+| 디스크가 참 | 올리기만 거절해요. 메모를 쓰지 못하면 관리 화면에 분석이 멈췄다고 나오고, 공간이 생기면 이어서 해요 |
+
+**로그**에는 번호, 개수, 걸린 시간, 오류 코드만 남아요: `photos on`, `photos unavailable`, `photo analysed`, `photo analysis stuck`, `photos found`, `photo question failed`, `photos request failed`. 질문, 이름, 메모는 남기지 않아요.

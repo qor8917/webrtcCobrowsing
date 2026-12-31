@@ -28,6 +28,56 @@ NVIDIA 드라이버 560 이상(`nvidia-drm.modeset=1`), Docker Engine, NVIDIA Co
 
 Janus 미디어 포트는 UDP 20000–20100.
 
+4번의 `docker compose up -d --build`는 고양이 사진용 AI 이미지(`photo-ai`, 8.65GB)도 받는다. 사진 기능을 쓰지 않으면 `docker compose up -d --build server`로 켠다. 필요한 janus와 firewall은 같이 켜진다.
+
+## 고양이 사진 찾기 (선택)
+
+사진 주인이 올려 둔 고양이 사진을 통화 중에 글로 찾아("작년 겨울에 하품하는 사진") 두 사람이 같이 본다. 사진과 질문은 이 PC 밖의 AI로 보내지 않는다. 구조와 제한은 `docs/architecture.md` 12절.
+
+### 켜기
+
+1. **주인의 계정을 먼저 만든다.** `https://<주소>:8443/phone.html?as=agent`에서 이름과, 다른 데서 쓰지 않는 긴 비밀번호로 등록한다. 공용 비밀번호를 아는 사람은 누구나 계정을 만들 수 있어서, 이름을 먼저 `.env`에 적으면 다른 사람이 그 이름으로 등록해 사진을 차지할 수 있다.
+2. `.env`에 적는다.
+   - `PHOTO_OWNER`: 주인의 계정 이름. 비어 있으면 기능 전체가 꺼진다.
+   - `PHOTO_MODEL`: 비우면 `qwen3-vl:8b-instruct-q4_K_M`.
+   - `PHOTO_DIR`: 사진을 둘 폴더의 전체 경로. 비우면 `./data/photos`.
+3. **모델을 받는다.** `photo-ai`는 인터넷에 나가지 못해서 스스로 받을 수 없다. 모델이 없으면 켜져 있어도 사진이 분석되지 않는다. 인터넷이 되는 임시 컨테이너로 볼륨에 받아 둔다.
+   ```bash
+   docker run -d --rm --name photo-model-pull -v cobrowse-photo-models:/root/.ollama ollama/ollama:0.40.26
+   sleep 3; docker exec photo-model-pull ollama pull qwen3-vl:8b-instruct-q4_K_M   # PHOTO_MODEL을 바꿨으면 그 이름
+   docker stop photo-model-pull
+   ```
+   볼륨을 Compose가 만들지 않았다는 경고가 나와도 그대로 쓰면 된다.
+4. `docker compose up -d photo-ai`로 AI를 켜고, 아래 "서버만 새로 올리기"를 한다. 로그에 `photos on`이 나오면 켜진 것이다.
+5. 주인이 이름으로 로그인하면 전화 목록에 [고양이 사진]이 나온다. 고양이를 먼저 등록하고 사진을 올린다. 분석은 통화가 없을 때 한 장씩 한다.
+
+통화에서는 주인이 **자기 이름으로 로그인한** 상담사여야 [사진] 버튼이 나온다. 공용 비밀번호로만 들어오면 나오지 않는다.
+
+### 서버만 새로 올리기
+
+서버를 다시 켜면 진행 중인 통화와 공유가 모두 끊긴다. 아무도 통화하지 않을 때 한다.
+
+```bash
+docker tag cobrowse-server:latest cobrowse-server:before   # 지금 이미지를 남겨 둔다
+docker compose build server
+docker compose up -d --no-deps --no-build server
+docker compose logs --tail 30 server
+```
+
+되돌리기: `docker tag cobrowse-server:before cobrowse-server:latest` 다음에 `docker compose up -d --no-deps --no-build server`.
+
+### 끄기
+
+`.env`의 `PHOTO_OWNER`를 비우고 `docker compose up -d --no-deps --no-build server`. AI도 멈추려면 `docker compose stop photo-ai`. 올린 사진은 그대로 남는다.
+
+### 알아 둘 것
+
+- **백업이 없다.** 원본을 폰에서 지우지 않는다.
+- 사진 폴더가 있는 디스크의 여유가 5GB보다 적으면 올리기를 거절한다.
+- **사진 폴더를 NAS로 옮길 때:** 그 폴더에서 `chmod`, `fsync`(폴더에도), SQLite의 파일 잠금이 되어야 한다. NAS로 시험해 보지는 않았다. 서버를 멈추고 폴더를 통째로 옮긴 뒤 `PHOTO_DIR`을 바꾼다.
+- **NAS가 연결되지 않은 채 서버가 켜지면** 빈 폴더로 보여서, 고장 표시 없이 고양이도 사진도 없는 새 화면이 나온다. 이때 등록하거나 올리지 말고, NAS를 연결한 뒤 `docker compose restart server`를 한다(통화가 끊긴다).
+- **`owner` 파일:** 사진 폴더의 `owner`에는 처음 들어온 주인 계정의 번호가 있어서, 나중에 같은 이름으로 만든 계정은 사진을 보지 못한다. 주인이 계정을 잃고 다시 만들었을 때만 이 파일을 손으로 지운다. 지우고 나서 그 이름으로 먼저 들어온 계정이 새 주인이 되므로, 그 이름의 계정이 주인의 것인지 먼저 확인한다.
+
 ## 테스트
 
 ```bash
