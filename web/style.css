@@ -143,20 +143,19 @@ button:disabled { background: #555; cursor: default; }
 
 /* the cat photos (web/photo-view.js): a sheet of glass over the lower part of the face, which moves up to stay in sight; beside
    it where the screen is wide or low. --vt, --kb, --foot: what a phone's keyboard leaves of the screen */
-/* dark glass, for the photos alone: the rest of the call keeps its own look. The tint keeps white words readable over a white picture */
-.call { --tint: rgba(16, 22, 42, .6); --tint-words: rgba(16, 22, 42, .66); --frost: blur(20px) saturate(1.6); --ease: cubic-bezier(.2,.8,.25,1); --floor: var(--bar); --mid: 50%;
-  --rim: inset 0 1px 0 rgba(255,255,255,.38), inset 0 0 0 1px rgba(255,255,255,.13), inset 0 -10px 20px -12px rgba(255,255,255,.16); --lift: 0 14px 34px rgba(3,7,20,.4), 0 2px 6px rgba(3,7,20,.28); }
-@media (prefers-reduced-transparency: reduce) { .call { --tint: #1B2440; --tint-words: #1B2440; --frost: none; } }
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .call { --tint: rgba(20,28,52,.9); --tint-words: rgba(20,28,52,.94); } }
+/* glass, for the photos alone, in the colours of the call: the grey of the settings (#panel, .tile), the logo's blue, the white of the round buttons */
+.call { --tint: rgba(32, 33, 36, .86); --key: #3a3d42; --frost: blur(20px); --ease: cubic-bezier(.2,.8,.25,1); --floor: var(--bar); --mid: 50%;
+  --rim: inset 0 1px 0 rgba(255,255,255,.38), inset 0 0 0 1px rgba(255,255,255,.13), inset 0 -10px 20px -12px rgba(255,255,255,.16); --lift: 0 14px 34px rgba(0,0,0,.4), 0 2px 6px rgba(0,0,0,.28); }
+@media (prefers-reduced-transparency: reduce) { .call { --tint: #202124; --frost: none; } }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .call { --tint: rgba(32,33,36,.96); } }
 /* --floor: what stands at the bottom of a call, the line for the photos included */
 .call:has(#photo:not([hidden])):not(.full) { --floor: calc(var(--bar) + 62px); }
 #photo, #photos, #photo-say { background: var(--tint); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); box-shadow: var(--rim), var(--lift); color: #fff; }
-#photo-say { background: var(--tint-words); }
 .call:not(.full) #remote { transition: translate .4s var(--ease), width .4s var(--ease); }
 /* the line above the buttons: a tap makes it the field to write in */
-#photo { position: fixed; left: var(--mid); translate: -50% 0; bottom: calc(var(--bar) + 6px); z-index: 27; display: flex; align-items: center; gap: 10px; width: min(330px, calc(100% - 24px)); height: 48px; padding: 0 18px; border-radius: 24px;
-  color: #E9EEFB; font-size: 16px; text-align: left; transition: opacity .22s, visibility .22s, scale .15s, left .4s var(--ease); }
-#photo svg { width: 22px; height: 22px; }
+#photo { position: fixed; left: var(--mid); translate: -50% 0; bottom: calc(var(--bar) + 6px); z-index: 27; display: flex; align-items: center; gap: 10px; width: min(330px, calc(100% - 24px)); height: 48px; padding: 0 18px 0 7px; border-radius: 24px;
+  color: #eee; font-size: 16px; text-align: left; transition: opacity .22s, visibility .22s, scale .15s, left .4s var(--ease); }
+#photo .icon { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--blue-fill); color: #fff; } #photo svg { width: 20px; height: 20px; }
 #photo:active { scale: .96; }
 .call:has(#panel:not(.hidden)) #photo { visibility: hidden; opacity: 0; } /* the settings lie over it, and are not quite opaque */
 #photo[hidden], .full #photo, #photos [hidden], #photos[hidden], #photo-form[hidden] { display: none; }
@@ -173,7 +172,8 @@ button:disabled { background: #555; cursor: default; }
 .photos-note { margin: 8px 4px 0; color: #FFDD94; }
 .photos-note:empty, #photos .photos-none:empty { margin: 0; padding: 0; }
 #photo-say:empty { display: none; }
-#photos .photos-chip, .photos-back, .photos-x { min-height: 44px; border-radius: 22px; background: rgba(255,255,255,.13); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+#photos .photos-chip, .photos-back, .photos-x { min-height: 44px; border-radius: 22px; background: var(--key); color: #fff; }
+#photos :is(.photos-back, .photos-x) { background: var(--plain-fill); color: #16213E; }
 #photos button:focus-visible { outline-offset: -3px; } /* the sheet's edge would cut it */
 #photos .photos-x { flex: none; width: 44px; padding: 0; font-size: 18px; }
 .photos-body { flex: 1; min-height: 0; position: relative; }
@@ -182,24 +182,24 @@ button:disabled { background: #555; cursor: default; }
   -webkit-mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(transparent, #000 12px, #000 calc(100% - 24px), transparent); }
 .photos-list[inert] { visibility: hidden; opacity: 0; }
 .photos-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(max(140px, 12vw), 40%), 1fr)); gap: 8px; }
-.photo-tile { position: relative; padding: 0; aspect-ratio: 1; min-width: 0; border-radius: 18px; overflow: hidden; background: rgba(255,255,255,.1); box-shadow: 0 4px 12px rgba(3,7,20,.3); }
+.photo-tile { position: relative; padding: 0; aspect-ratio: 1; min-width: 0; border-radius: 18px; overflow: hidden; background: var(--key); box-shadow: 0 4px 12px rgba(0,0,0,.3); }
 .photo-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .photo-tile::before { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 1px 0 rgba(255,255,255,.4), inset 0 0 0 1px rgba(255,255,255,.12); }
 .photo-tile.gone img { visibility: hidden; }
-.photo-tile.gone::after { content: '볼 수 없어요'; position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; color: #DCE3F4; }
-.photos-none { margin: 0; padding: 32px 12px; text-align: center; color: #DCE3F4; font-size: 17px; }
+.photo-tile.gone::after { content: '볼 수 없어요'; position: absolute; inset: 0; display: grid; place-items: center; padding: 8px; color: #ddd; }
+.photos-none { margin: 0; padding: 32px 12px; text-align: center; color: #ddd; font-size: 17px; }
 .photos-more { display: block; margin: 12px auto 0; min-height: 48px; padding: 8px 28px; border-radius: 24px; }
 .photos-big { position: absolute; inset: 0 12px 12px; display: grid; place-items: center; }
 .photos-big img, .photos-big canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 /* the box is as wide as the screen and measured (--foot); the glass is drawn inside it */
 #photo-form { --side: max(10px, (var(--room, 100vw) - 620px) / 2); --under: max(10px, var(--safe-bottom) - var(--kb, 0px)); position: fixed; inset: auto 0 var(--kb, 0px); z-index: 31; display: flex; align-items: center; gap: 6px; padding: 16px calc(var(--side) + 8px) calc(var(--under) + 8px); pointer-events: none; }
-#photo-form::before { content: ''; position: absolute; inset: 8px var(--side) var(--under); border-radius: 32px; background: var(--tint-words); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); box-shadow: var(--rim), var(--lift); }
-#photo-form:focus-within::before { box-shadow: var(--rim), 0 0 0 1.5px rgba(160,190,255,.6), var(--lift); }
+#photo-form::before { content: ''; position: absolute; inset: 8px var(--side) var(--under); border-radius: 32px; background: var(--tint); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); box-shadow: var(--rim), var(--lift); }
+#photo-form:focus-within::before { box-shadow: var(--rim), 0 0 0 1.5px #8ab4f8, var(--lift); }
 #photo-form > * { position: relative; pointer-events: auto; }
-#photo-form .round { flex: none; width: 46px; height: 46px; background: rgba(255,255,255,.17); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.4), 0 3px 8px rgba(3,7,20,.22); } #photo-form .round svg { fill: currentColor; stroke: none; }
-.photo-text { flex: 1; min-width: 0; min-height: 46px; padding: 8px 10px; border: 0; outline: 0; background: none; color: #fff; caret-color: #A9C1FF; font: 17px/1.3 system-ui, sans-serif; } /* under 16px an iPhone zooms in */
-.photo-text::placeholder { color: #C6D0E8; opacity: 1; }
-#photo-form [type=submit] { flex: none; min-height: 46px; padding: 8px 20px; border-radius: 23px; font-weight: 700; box-shadow: inset 0 1px 0 rgba(255,255,255,.4), 0 4px 12px rgba(20,50,150,.4); }
+#photo-form .round { flex: none; width: 46px; height: 46px; } #photo-form .round svg { fill: currentColor; stroke: none; }
+.photo-text { flex: 1; min-width: 0; min-height: 46px; padding: 8px 10px; border: 0; outline: 0; background: none; color: #fff; caret-color: #8ab4f8; font: 17px/1.3 system-ui, sans-serif; } /* under 16px an iPhone zooms in */
+.photo-text::placeholder { color: #c4c7cc; opacity: 1; }
+#photo-form [type=submit] { flex: none; min-height: 46px; padding: 8px 20px; border-radius: 23px; font-weight: 700; }
 #photo-say { position: fixed; left: var(--mid); translate: -50% 0; bottom: calc(var(--kb, 0px) + var(--foot, var(--floor)) + 12px); z-index: 57; margin: 0; width: max-content; max-width: min(440px, calc(100vw - 24px)); padding: 12px 20px; border-radius: 22px; font-size: 15px; line-height: 1.45; text-align: center; word-break: keep-all; overflow-wrap: anywhere; pointer-events: none; }
 /* what else has something to say makes room: over the face, not over the photos */
 .photo-asking .cb-toast { bottom: auto; top: calc(12px + var(--safe-top)); }
