@@ -45,7 +45,7 @@ function createPhotos({ $, small, send, room, showToast, doc = document, win = w
     el('div', { className: 'photos-body' }, list, big)), '고양이 사진');
 
   const toButtons = el('button', { type: 'button', className: 'round', onclick: () => closeForm() }, el('span', { className: 'icon' }));
-  setIcon(toButtons, 'more', '통화 버튼 보기');
+  setIcon(toButtons, 'back', '통화 버튼 보기');
   const input = named(el('input', { type: 'text', className: 'photo-text', placeholder: '어떤 사진을 찾을까요?', maxLength: 200, autocomplete: 'off', enterKeyHint: 'search' }), '어떤 사진을 찾을까요?');
   const form = el('form', { id: 'photo-form', hidden: true }, toButtons, input, el('button', { type: 'submit', textContent: '찾기' }));
   const line = spoken('', 'photo-say');
