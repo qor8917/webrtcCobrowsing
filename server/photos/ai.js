@@ -109,7 +109,8 @@ const TAIL = '(?:이|가|는|은|도|를|을|랑|하고|와|과|의|야|아|만|
   + '(?:(?:자는|자던|잠|하품|밥|먹|노는|놀던|그루밍|식빵|사진)\\p{L}*)?';
 // "둘이", "같이" after "with someone or something" are about that and one cat, not two cats: "아빠랑 단 둘이"
 const COMPANY = /\p{L}(?:랑|와|과|하고)(?!\p{L})/u;
-const BOTH = /(?<![\p{L}\p{N}])(?:둘이|둘\s*다)/u;
+// two of something else ("새 두 마리") are not the two cats
+const BOTH = /(?<![\p{L}\p{N}])(?:둘이|둘\s*다|(?<!(?:새|비둘기|참새|인형|물고기|벌레)\s*)두\s*(?:마리|냥이))/u;
 // nor is a length of time ("3년 함께"), living or doing something together, or looking at the photos together. Seeing
 // counts as the cats' only when what they look at is named: "같이 창밖 보는", "같이 보는 창밖". Otherwise whole forms:
 // "같이 하품" and "같이 살금살금" are both cats

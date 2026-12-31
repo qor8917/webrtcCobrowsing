@@ -87,6 +87,22 @@ test('올해 겨울은 가장 최근에 시작한 겨울', () => {
   assert.deepEqual(fits(w, '2026-05-01', WINTERS), ['2025-12-01', '2026-02-28']);
 });
 
+test('올해의 아직 오지 않은 때는 가장 최근에 시작한 것', () => {
+  const days = ['2025-03-05', '2025-12-24', '2026-03-05', '2026-12-10', '2026-12-25', '2027-01-02'];
+  const xmas = { year: 'this', event: 'christmas' };
+  assert.deepEqual(fits(xmas, '2026-12-31', days), ['2026-12-25']);
+  assert.deepEqual(fits(xmas, '2027-01-03', days), ['2026-12-25']);
+  assert.deepEqual(fits(xmas, '2026-12-24', days), ['2026-12-25']);
+  assert.deepEqual(fits(xmas, '2026-12-23', days), ['2025-12-24']);
+  assert.deepEqual(fits({ year: 'this', month: 12 }, '2027-01-03', days), ['2026-12-10', '2026-12-25']);
+  assert.deepEqual(fits({ year: 'this', month: 12 }, '2026-12-01', days), ['2026-12-10', '2026-12-25']);
+  assert.deepEqual(fits({ year: 'this', month: 3, day: 5 }, '2027-01-03', days), ['2026-03-05']);
+  assert.deepEqual(fits({ year: 'this', month: 1 }, '2027-01-03', days), ['2027-01-02']);
+  // 'last' and a year said in numbers stay as said
+  assert.deepEqual(fits({ year: 'last', event: 'christmas' }, '2027-01-03', days), ['2026-12-25']);
+  assert.deepEqual(fits({ year: 2027, event: 'christmas' }, '2027-01-03', days), []);
+});
+
 test('해 없는 겨울은 모든 겨울', () => {
   for (const today of ['2026-12-31', '2027-01-15']) {
     assert.deepEqual(fits({ season: 'winter' }, today, WINTERS), WINTERS.filter(d => d !== '2026-03-01'));
@@ -137,6 +153,14 @@ test('어떻게 알아들었는지 짧게', () => {
   assert.equal(label({ year: 'this', event: 'new-year' }), '올해 새해');
   assert.equal(label({ rel: 'last-week' }), '지난주');
   assert.equal(labelOf(null, TODAY), '');
+});
+
+test('올해라고 해도 지난해를 찾았으면 작년이라고 적는다', () => {
+  const label = o => labelOf(C(o), '2027-01-03');
+  assert.equal(label({ year: 'this', event: 'christmas' }), '작년 크리스마스');
+  assert.equal(label({ year: 'this', month: 12 }), '작년 12월');
+  assert.equal(label({ year: 'this', month: 1 }), '올해 1월');
+  assert.equal(label({ year: 'this', season: 'winter' }), '올해 겨울');
 });
 
 test('까미 하품: 나비가 하품하고 까미는 자는 사진은 딱 맞음이 아니다', () => {

@@ -307,6 +307,15 @@ test('understand: 둘이 and 같이 mean both cats when there are two', async ()
   assert.deepEqual(await found('둘이 있는 사진', cats.slice(0, 1)), []);
 });
 
+test('understand: 두 마리 means both cats, with the same guards as 둘이', async () => {
+  for (const q of ['두 마리 다 자는 사진', '두마리 같이', '두 냥이 자는 거', '고양이 두 마리']) assert.deepEqual(await found(q), ['나비', '까미'], q);
+  assert.deepEqual(await found('까미 말고도 두 마리'), ['까미']);
+  for (const q of ['인형이랑 두 마리', '열두 마리', '새 두 마리 보는 거', '인형 두 마리']) assert.deepEqual(await found(q), [], q);
+  const three = [...cats, { name: '콩이', nicknames: [], looks: '' }];
+  assert.deepEqual(await found('두 마리 다 자는 사진', three), []);
+  assert.deepEqual(await found('두 마리 다 자는 사진', cats.slice(0, 1)), []);
+});
+
 test('understand: a cat whose name is a season is not that season', async () => {
   const list = [{ name: '가을', nicknames: [], looks: '' }];
   const { ai } = setup({ ...query, cats: [], when: { season: 'autumn' } });

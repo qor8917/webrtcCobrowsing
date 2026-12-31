@@ -26,14 +26,21 @@ function inRel(rel, date, today) {
   }
 }
 
-// A winter is named after the year of its December: "작년 겨울" runs from last December to this February. "올해 겨울"
-// is the latest winter that has begun, as the one named after this year has no photos before December.
-function yearFits(said, date, season, today) {
-  const [y, m] = parts(date), [ty, tm] = parts(today);
-  const winter = season === 'winter';
-  let asked = typeof said === 'number' ? said : ty - YEARS_AGO[said];
-  if (winter && said === 'this' && tm < 12) asked -= 1;
-  return (winter && m <= 2 ? y - 1 : y) === asked;
+// "올해" for a time that has not come yet means the latest one that has begun: this year's has no photos. A winter is
+// named after the year of its December: "작년 겨울" runs from last December to this February.
+function yearAsked({ year, month, day, season, event }, today) {
+  const [ty, tm, td] = parts(today);
+  if (typeof year === 'number') return year;
+  const asked = ty - YEARS_AGO[year];
+  if (year !== 'this') return asked;
+  const from = season === 'winter' ? 12 : month ?? EVENTS[event]?.month;
+  const fromDay = season === 'winter' ? 1 : day ?? EVENTS[event]?.days[0] ?? 1;
+  return from > tm || (from === tm && fromDay > td) ? asked - 1 : asked;
+}
+
+function yearFits(when, date, today) {
+  const [y, m] = parts(date);
+  return (when.season === 'winter' && m <= 2 ? y - 1 : y) === yearAsked(when, today);
 }
 
 // Everything said has to hold together. What cannot (30 February) fits no day.
@@ -42,7 +49,7 @@ export function matchesWhen(takenOn, when, today) {
   if (!takenOn) return false;
   const [, month, day] = parts(takenOn);
   const { year, season, event, rel } = when;
-  if (year !== null && !yearFits(year, takenOn, season, today)) return false;
+  if (year !== null && !yearFits(when, takenOn, today)) return false;
   if (when.month !== null && month !== when.month) return false;
   if (when.day !== null && day !== when.day) return false;
   if (season !== null && !MONTHS_OF[season]?.includes(month)) return false;
@@ -57,12 +64,14 @@ const LABELS = {
   rel: { today: '오늘', yesterday: '어제', 'this-week': '이번 주', 'last-week': '지난주', 'this-month': '이번 달', 'last-month': '지난달' },
 };
 
-// The words for a chip, as they were said: no date is worked out, so today is not needed.
+// The words for a chip, as they were said. But "올해" that was searched as last year says so: the chip must not
+// contradict the photos under it. A winter runs over two years, so it keeps the word.
 export function labelOf(when, today) {
   if (!when) return '';
   const { year, month, day, season, event, rel } = when;
+  const past = year === 'this' && season !== 'winter' && yearAsked(when, today) < parts(today)[0];
   return [
-    typeof year === 'number' ? `${year}년` : LABELS.year[year],
+    typeof year === 'number' ? `${year}년` : LABELS.year[past ? 'last' : year],
     LABELS.season[season],
     month && `${month}월`,
     day && `${day}일`,
