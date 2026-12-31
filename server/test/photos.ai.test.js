@@ -83,10 +83,13 @@ test('understand: at most 5 words of 20 characters', async () => {
   assert.deepEqual((await ai.understand('상자', cats)).words, ['상자', '가'.repeat(20), '나', '다', '라']);
 });
 
+const none = { year: null, month: null, day: null, season: null, event: null, rel: null };
+const whenFor = async (question, when) => (await setup({ ...query, cats: [], when }).ai.understand(question, cats)).when;
+
 test('understand: when keeps only what fits, and is null when nothing does', async () => {
-  const when = async w => (await setup({ ...query, when: w }).ai.understand('언제', cats)).when;
-  const none = { year: null, month: null, day: null, season: null, event: null, rel: null };
-  assert.deepEqual(await when({ year: 'last', event: 'christmas' }), { ...none, year: 'last', event: 'christmas' });
+  // every word is there, so that only the values decide
+  const all = '1989년 2101년 26년 1990년 2100년 2024년 올해 12월 31일 겨울 지난주';
+  const when = w => whenFor(all, w);
   assert.deepEqual(await when({ year: 2024, month: 12, day: 31, season: 'winter', rel: 'last-week' }), { ...none, year: 2024, month: 12, day: 31, season: 'winter', rel: 'last-week' });
   assert.equal(await when({ year: 'next', month: 13, day: 0, season: 'rainy', event: 'birthday', rel: 'tomorrow' }), null);
   assert.equal(await when({ ...none }), null);
@@ -94,6 +97,84 @@ test('understand: when keeps only what fits, and is null when nothing does', asy
   for (const year of [1990, 2100]) assert.deepEqual(await when({ year }), { ...none, year });
   assert.equal(await when('작년'), null);
   assert.equal(await when(undefined), null);
+});
+
+test('understand: a time condition stays only when the question has a word for it', async () => {
+  const said = {
+    year: { this: ['올해', '금년에', '이번 해', '올 해'], last: ['작년', '지난해', '지난 해'], 'before-last': ['재작년', '지지난해'], 2024: ['2024년', '24년 여름', '2024'] },
+    month: { 6: ['6월', '06월', '유월'], 10: ['10월', '시월'], 1: ['1월', '일월'], 12: ['12월', '십이월'] },
+    day: { 5: ['5일', '05일'], 25: ['25 일'] },
+    season: { spring: ['봄', '지난봄에', '올봄', '작년봄'], summer: ['여름'], autumn: ['가을'], winter: ['겨울', '한겨울'] },
+    event: { christmas: ['크리스마스', '성탄절', '크리스마쓰', 'christmas'], 'new-year': ['새해', '신정', '1월 1일'] },
+    rel: { today: ['오늘'], yesterday: ['어제', '어젯밤'], 'this-week': ['이번 주', '이번주'], 'last-week': ['지난주', '지난 주', '저번주'], 'this-month': ['이번 달', '이달'], 'last-month': ['지난달', '저번 달'] },
+  };
+  const not = {
+    year: { this: ['작년', '올라간', '올려다보는'], last: ['재작년', '지지난해'], 'before-last': ['작년'], 2024: ['2023년', '120240', '4년'] },
+    month: { 1: ['11월', '십일월', '1일'], 2: ['12월', '십이월'] },
+    day: { 5: ['25일', '5월'], 1: ['1월'] },
+    season: { spring: ['바라봄', '돌봄'], winter: ['크리스마스'] },
+    event: { christmas: ['겨울'], 'new-year': ['설날', '11월 1일'] },
+    rel: { today: ['어제'], 'this-week': ['지난주'], 'last-week': ['지지난주', '이번 주'], 'this-month': ['둘이 달려'], 'last-month': ['지지난달'] },
+  };
+  const value = (k, v) => ['month', 'day'].includes(k) || (k === 'year' && +v) ? +v : v;
+  for (const [table, kept] of [[said, true], [not, false]]) {
+    for (const [k, values] of Object.entries(table)) {
+      for (const [v, questions] of Object.entries(values)) {
+        for (const q of questions) {
+          assert.deepEqual(await whenFor(`${q} 사진`, { [k]: value(k, v) }), kept ? { ...none, [k]: value(k, v) } : null, `${q}: ${k} ${v}`);
+        }
+      }
+    }
+  }
+  assert.equal(await whenFor('나비 하품', { year: 'this', rel: 'today' }), null);
+  assert.deepEqual(await whenFor('작년 크리스마스', { year: 'last', season: 'winter', event: 'christmas', month: 12 }), { ...none, year: 'last', event: 'christmas' });
+});
+
+test('understand: "기타" and "모름" are never a condition', async () => {
+  const { ai, calls } = setup({ ...query, actions: ['모름', '기타', '하품'], postures: ['모름', '기타'] });
+  const got = await ai.understand('나비 하품', cats);
+  assert.deepEqual([got.actions, got.postures], [['하품'], []]);
+  const { actions, postures } = calls[0].body.format.properties;
+  assert.deepEqual(actions.items.enum, ACTIONS.filter(v => v !== '기타' && v !== '모름'));
+  assert.deepEqual(postures.items.enum, POSTURES.filter(v => v !== '기타' && v !== '모름'));
+});
+
+const found = async (question, list = cats, model = []) => (await setup({ ...query, cats: model }).ai.understand(question, list)).cats;
+
+test('understand: names written in the question are found even when the model misses them', async () => {
+  for (const q of ['나비 하품', '치즈가 자는 거', '나비는?', '나비야', '작년에 치즈랑은 뭐했지', '나비사진', '"나비" 사진', '나비의 식빵']) assert.deepEqual(await found(q), ['나비'], q);
+  assert.deepEqual(await found('까망이랑 치즈'), ['나비', '까미']);
+  assert.deepEqual(await found('나비 하품', cats, ['까망이']), ['나비', '까미']);
+  assert.deepEqual(await found('하품', cats, ['까미']), ['까미']);
+});
+
+test('understand: a name inside another word is not that cat', async () => {
+  for (const q of ['나비넥타이 한 사진', '호랑나비 보는 거', '치즈케이크 옆에서', '까미노', '하품']) assert.deepEqual(await found(q), [], q);
+});
+
+test('understand: the longest name wins, and a name is read as written', async () => {
+  const two = [{ name: '콩', nicknames: ['우리 애기'], looks: '' }, { name: '콩이', nicknames: ['애기'], looks: '' }, { name: '루(2)', nicknames: [''], looks: '' }];
+  assert.deepEqual(await found('우리 애기 자는 거', two), ['콩']);
+  assert.deepEqual(await found('애기 자는 거', two), ['콩이']);
+  assert.deepEqual(await found('콩이 자는 거', two), ['콩이']); // not 콩 with a particle
+  assert.deepEqual(await found('콩은 자', two), ['콩']);
+  assert.deepEqual(await found('루(2) 사진', two), ['루(2)']);
+});
+
+test('understand: 둘이 and 같이 mean both cats when there are two', async () => {
+  for (const q of ['둘이 있는 사진', '둘 다 나온 거', '둘다', '둘이서 자는 거', '같이 있는 사진', '함께 찍은 거']) assert.deepEqual(await found(q), ['나비', '까미'], q);
+  // with one cat named, or something else, 같이 does not add the other: that would hide right photos
+  assert.deepEqual(await found('까미랑 같이 있는 사진'), ['까미']);
+  for (const q of ['인형이랑 같이 자는 거', '사람과 함께 있는 거', '사진 같이 보자', '같이 볼래', '식빵같이 앉은 거', '둘째 날']) assert.deepEqual(await found(q), [], q);
+  const three = [...cats, { name: '콩이', nicknames: [], looks: '' }];
+  assert.deepEqual(await found('둘이 있는 사진', three), []);
+  assert.deepEqual(await found('둘이 있는 사진', cats.slice(0, 1)), []);
+});
+
+test('understand: a cat whose name is a season is not that season', async () => {
+  const list = [{ name: '가을', nicknames: [], looks: '' }];
+  const { ai } = setup({ ...query, cats: [], when: { season: 'autumn' } });
+  assert.deepEqual(await ai.understand('가을이 하품', list), { ...query, cats: ['가을'] });
 });
 
 test('understand: 틀에 안 맞는 답은 한 번만 다시 묻고, 또 틀리면 실패한다', async () => {
