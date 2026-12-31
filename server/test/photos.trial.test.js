@@ -6,13 +6,14 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTrial } from '../../tools/photo-trial/run.js';
+import { arrived, tallies, verdicts } from '../../tools/photo-trial/score.js';
 
 const HOST = '127.0.0.1:8790';
 const cats = [{ name: '나비', nicknames: ['치즈'], looks: '주황 줄무늬' }];
 const score = {
   who: { bright: { graded: 8, right: 7 }, dark: { graded: 2, right: 0 } },
   action: { graded: 10, right: 8 }, posture: { graded: 10, right: 9 }, questions: { graded: 20, right: 19 },
-  ms: { describe: [4200, 3900], understand: [800] },
+  ms: { describe: [4200, 3900], understand: [800] }, ungraded: { photos: 0, questions: 1 },
 };
 const memo = { cats: [{ name: '나비', action: '하품', posture: '식빵', face: '입', note: '비밀 메모' }], place: '소파', note: '' };
 const jpeg = Buffer.from([0xff, 0xd8, 1, 2]).toString('base64');
@@ -79,6 +80,9 @@ test('a score with text or anything else in it is not written', async t => {
     { ...score, posture: { graded: -1, right: 0 } },
     { ...score, questions: { graded: 1, right: 2 } },
     { ...score, questions: undefined },
+    { ...score, ungraded: undefined },
+    { ...score, ungraded: { photos: '비밀.jpg', questions: 0 } },
+    { ...score, ungraded: { photos: 0, questions: 0, names: ['비밀.jpg'] } },
     [score], 'null', '{', '"비밀"',
   ];
   for (const body of bad) assert.equal((await post('/score', body)).status, 400, JSON.stringify(body));
@@ -147,4 +151,66 @@ test('an AI that is off or has no model is said so', async t => {
 
   const on = await setup(t);
   assert.equal(JSON.parse((await on.call('/status')).text).ai, 'on');
+});
+
+test('the page gets its arithmetic from score.js', async t => {
+  const { call } = await setup(t);
+  const r = await call('/score.js');
+  assert.equal(r.status, 200);
+  assert.match(r.text, /export function tallies/);
+});
+
+// The grading arithmetic. state is what the page keeps in the browser.
+const cat = (who, action, posture) => ({ who, action, posture });
+const seen = (marks, more) => ({ memo: { cats: marks.map(() => ({})) }, marks, dark: false, missed: 0, ...more });
+const asked = (right, ms = 1000) => ({ right, ms });
+const state = (photos, questions = []) => ({ photos, questions, ms: { describe: [4000] } });
+
+test('who is counted apart for dark photos, and a missed cat is wrong in all three', () => {
+  const got = tallies(['a', 'b'], state({ a: seen([cat(true, true, false)], { missed: 1 }), b: seen([cat(false, true, true)], { dark: true }) }));
+  assert.deepEqual(got, {
+    who: { bright: { graded: 2, right: 1 }, dark: { graded: 1, right: 0 } },
+    action: { graded: 3, right: 2 }, posture: { graded: 3, right: 1 }, questions: { graded: 0, right: 0 },
+    ms: { describe: [4000], understand: [] }, ungraded: { photos: 0, questions: 0 },
+  });
+});
+
+test('ungraded: photos with a mark missing or no memo, and questions with no mark', () => {
+  const photos = {
+    half: seen([cat(true), cat(true, true, true)]), none: { memo: null, marks: [], missed: 0 },
+    gone: seen([cat()]), // no longer in the folder
+    empty: seen([]), failed: { memo: null, marks: [], missed: 1 },
+  };
+  const got = tallies(['half', 'none', 'new', 'empty', 'failed'], state(photos, [asked(true), asked(undefined), asked(false)]));
+  assert.deepEqual(got.ungraded, { photos: 3, questions: 1 });
+  assert.deepEqual(got.questions, { graded: 2, right: 1 });
+});
+
+test('a memo that arrives after a failure starts its grades over: the missed cat is in it now', () => {
+  const p = { memo: null, error: 'timeout', marks: [], dark: true, missed: 1 };
+  arrived(p, { memo: { cats: [{ name: '나비' }, { name: '모름' }] }, ms: 5 });
+  assert.deepEqual(p, { memo: p.memo, error: undefined, marks: [{}, { who: false }], dark: true, missed: 0 });
+  const failed = { memo: null, marks: [], missed: 1 };
+  arrived(failed, { error: 'bad' });
+  assert.deepEqual([failed.memo, failed.error, failed.missed], [null, 'bad', 1]);
+});
+
+test('a deleted question takes its time with it', () => {
+  const s = state({}, [asked(true, 700), asked(true, 30000)]);
+  s.questions.splice(1, 1);
+  assert.deepEqual(tallies([], s).ms.understand, [700]);
+});
+
+test('no verdict until everything is graded; the pass marks count as passed', () => {
+  const ten = (who, action, posture) => Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i, seen([cat(i < who, i < action, i < posture)])]));
+  const names = Object.keys(ten(0, 0, 0));
+  const twenty = (right, ms) => Array.from({ length: 20 }, (_, i) => asked(i < right, ms));
+  const judge = (photos, questions, list = names) => verdicts(tallies(list, state(photos, questions)));
+  assert.deepEqual(judge(ten(9, 7, 7), twenty(18, 5000)), { who: true, action: true, posture: true, questions: true, time: true });
+  assert.deepEqual(judge(ten(8, 6, 6), twenty(17, 5001)), { who: false, action: false, posture: false, questions: false, time: false });
+  assert.deepEqual(judge(ten(10, 10, 10), twenty(20).slice(1)), { who: true, action: true, posture: true, questions: null, time: null });
+  assert.deepEqual(judge(ten(10, 10, 10), twenty(20), [...names, 'new']), { who: null, action: null, posture: null, questions: true, time: true });
+  assert.equal(judge({}, [...twenty(20), asked(undefined)], []).questions, null);
+  assert.equal(judge({}, [...twenty(19), asked(true, 10001)], []).time, false);
+  assert.equal(judge({}, [], []).who, null);
 });

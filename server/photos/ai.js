@@ -51,10 +51,10 @@ when의 year는 올해 this, 작년 last, 재작년 before-last, 연도를 말�
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const text = (v, max = TEXT) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 
-// Both return undefined for an answer that does not fit.
 // a name with a stray space is still that cat
 const named = (cats, said) => cats.find(c => [c.name, ...c.nicknames ?? []].some(n => n.trim() === said));
 
+// Both return undefined for an answer that does not fit.
 function toMemo(a, cats) {
   if (!isObject(a) || !Array.isArray(a.cats) || !a.cats.every(isObject)) return;
   return {

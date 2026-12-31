@@ -10,10 +10,10 @@ import { createAi } from '../../server/photos/ai.js';
 const PORT = 8790;
 // Names the page is opened by. Any other Host is a website that pointed its own name at this PC.
 const HOSTS = [`127.0.0.1:${PORT}`, `localhost:${PORT}`];
-const PAGE = new URL('./page.html', import.meta.url);
+const FILES = { '/': ['page.html', 'text/html'], '/score.js': ['score.js', 'text/javascript'] };
 const TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
 const BODY = 8 * 1024 * 1024;
-const CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'";
+const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'";
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const has = (v, keys) => isObject(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
@@ -21,10 +21,11 @@ const count = v => Number.isSafeInteger(v) && v >= 0;
 const tally = v => has(v, ['graded', 'right']) && count(v.graded) && count(v.right) && v.right <= v.graded;
 const times = v => Array.isArray(v) && v.length <= 1000 && v.every(count);
 // Exactly this shape, so no name, memo, question or file name can end up in the file.
-const isScore = s => has(s, ['who', 'action', 'posture', 'questions', 'ms'])
+const isScore = s => has(s, ['who', 'action', 'posture', 'questions', 'ms', 'ungraded'])
   && has(s.who, ['bright', 'dark']) && tally(s.who.bright) && tally(s.who.dark)
   && tally(s.action) && tally(s.posture) && tally(s.questions)
-  && has(s.ms, ['describe', 'understand']) && times(s.ms.describe) && times(s.ms.understand);
+  && has(s.ms, ['describe', 'understand']) && times(s.ms.describe) && times(s.ms.understand)
+  && has(s.ungraded, ['photos', 'questions']) && count(s.ungraded.photos) && count(s.ungraded.questions);
 
 const text = v => typeof v === 'string' ? v.trim().slice(0, 200) : '';
 function toCats(v) {
@@ -122,7 +123,10 @@ export function createTrial({ dir, url, model, fetch = globalThis.fetch, hosts =
       return send(...await posts[path](body));
     }
     if (req.method !== 'GET') return send(404, { error: 'none' });
-    if (path === '/') return send(200, await readFile(PAGE), 'text/html; charset=utf-8');
+    if (Object.hasOwn(FILES, path)) {
+      const [file, type] = FILES[path];
+      return send(200, await readFile(new URL(file, import.meta.url)), `${type}; charset=utf-8`);
+    }
     if (path === '/favicon.ico') return send(204);
     if (path === '/status') return send(200, { ai: await status(), model });
     if (path === '/photos') return send(200, await photos());

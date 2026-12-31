@@ -66,7 +66,9 @@
   <button id="reset">채점 처음부터 다시</button>
 </div>
 
-<script>
+<script type="module">
+import { arrived, median, tallies, verdicts } from './score.js';
+
 const $ = id => document.getElementById(id);
 const h = (tag, props = {}, ...children) => {
   const e = Object.assign(document.createElement(tag), props);
@@ -83,19 +85,23 @@ const WHY = {
   input: '고양이 이름을 먼저 적어 주세요.',
   image: '이 사진은 열 수 없어요. JPG로 다시 저장해 넣어 주세요.',
 };
+const BUSY = 'AI가 아직 일하는 중이에요. 끝난 다음에 다시 눌러 주세요.';
 const load = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
-const fresh = () => ({ photos: {}, questions: [], ms: { describe: [], understand: [] } });
+// graded: the owner has marked something since the last reset
+const fresh = () => ({ photos: {}, questions: [], ms: { describe: [] }, graded: false });
 let cats = load('trial.cats', [{ name: '', nicknames: '', looks: '' }]);
 let state = load('trial.state', fresh());
 let names = [], busy = false, saving;
 
-// Grades survive a reload; score.json gets only the numbers.
+// Grades survive a reload; score.json gets only the numbers. It is not written until something has been graded,
+// so that starting over leaves the last results in the file.
 function changed() {
   localStorage.setItem('trial.state', JSON.stringify(state));
   renderSummary();
+  if (!state.graded) return;
   clearTimeout(saving);
+  const score = tallies(names, state); // as it is now: a reset before the timer fires must not empty it
   saving = setTimeout(async () => {
-    const { score } = tallies();
     const r = await post('/score', score);
     $('saved').textContent = r.error ? '점수를 저장하지 못했어요. ' + WHY.server : '점수를 score.json에 저장했어요.';
   }, 300);
@@ -131,9 +137,15 @@ function marks(value, set) {
 
 const record = name => state.photos[name] ??= { memo: null, marks: [], dark: false, missed: 0 };
 
+// something the owner marked
+function graded() {
+  state.graded = true;
+  changed();
+}
+
 function renderPhoto(name) {
   const p = record(name), side = $('side-' + name);
-  const set = fn => () => { fn(); changed(); renderPhoto(name); };
+  const set = fn => () => { fn(); graded(); renderPhoto(name); };
   const parts = [h('label', { className: 'row' }, h('input', { type: 'checkbox', checked: p.dark, onchange: e => { p.dark = e.target.checked; changed(); } }), '어두운 사진')];
   if (p.memo) {
     p.memo.cats.forEach((cat, i) => {
@@ -206,11 +218,7 @@ async function describeAll() {
     $('progress').textContent = `${todo.length}장 중 ${i + 1}번째 사진을 보고 있어요…`;
     let r;
     try { r = await post('/describe', { image: await shrink(name), cats: sent }); } catch { r = { error: 'image' }; }
-    const p = record(name);
-    p.memo = r.memo ?? null;
-    p.error = r.error;
-    // a cat the model could not name counts as wrong until the owner says otherwise
-    p.marks = (r.memo?.cats ?? []).map(c => c.name === '모름' ? { who: false } : {});
+    arrived(record(name), r);
     if (r.memo) run.ms.describe.push(r.ms);
     stopped = ['off', 'no-model', 'server'].includes(r.error) ? r.error : undefined;
     changed();
@@ -239,7 +247,7 @@ function renderQuestions() {
     if (!lines.length) lines.push('조건이 없어요. 모든 사진을 보여주게 돼요.');
     return h('div', { className: 'box' },
       h('div', { className: 'row' }, h('strong', { className: 'grow', textContent: `${i + 1}. ${item.question}` }),
-        ...marks(item.right, v => { item.right = v; changed(); renderQuestions(); }),
+        ...marks(item.right, v => { item.right = v; graded(); renderQuestions(); }),
         h('button', { textContent: '지우기', onclick: () => { state.questions.splice(i, 1); changed(); renderQuestions(); } })),
       ...lines.map(textContent => h('p', { textContent })));
   }).reverse()); // the newest right under the box
@@ -250,86 +258,66 @@ async function ask(event) {
   const question = $('question').value.trim(), sent = catsToSend(), run = state;
   if (!question) return;
   const say = text => $('ask-message').replaceChildren(...text ? [h('p', { className: 'warn', textContent: text })] : []);
-  if (busy) return say('AI가 아직 일하는 중이에요. 끝난 다음에 다시 눌러 주세요.');
+  if (busy) return say(BUSY);
   if (!sent.length) return say(WHY.input);
   busy = true;
   say('');
+  $('reset').disabled = true; // the answer belongs to the grading it was asked in
   event.submitter && (event.submitter.disabled = true);
   const r = await post('/understand', { question, cats: sent });
   event.submitter && (event.submitter.disabled = false);
   busy = false;
+  $('reset').disabled = false;
+  if ($('progress').textContent === BUSY) $('progress').textContent = '';
   // no answer at all is not the model getting it wrong
   if (['off', 'no-model', 'server', 'error', 'input'].includes(r.error)) return say(WHY[r.error]);
-  run.questions.push({ question, query: r.query, error: r.error, right: r.error ? false : undefined });
-  run.ms.understand.push(r.ms); // a failed one took its time too
+  // a failed one took its time too
+  run.questions.push({ question, query: r.query, error: r.error, right: r.error ? false : undefined, ms: r.ms });
   $('question').value = '';
   changed();
   renderQuestions();
 }
 
-// Counts over the photos in the folder now. `left` is what has no grade yet: no verdict until it is nothing.
-function tallies() {
-  const t = () => ({ graded: 0, right: 0 });
-  const score = { who: { bright: t(), dark: t() }, action: t(), posture: t(), questions: t(), ms: state.ms };
-  const left = { photos: 0, questions: 0 };
-  const add = (into, v) => {
-    if (v === undefined) return false;
-    into.graded++;
-    into.right += v ? 1 : 0;
-    return true;
-  };
-  for (const name of names) {
-    const p = state.photos[name];
-    if (!p?.memo && !p?.missed) { left.photos++; continue; }
-    const who = score.who[p.dark ? 'dark' : 'bright'];
-    for (const m of p.marks) {
-      for (const [into, v] of [[who, m.who], [score.action, m.action], [score.posture, m.posture]]) if (!add(into, v)) left.photos++;
-    }
-    for (let i = 0; i < p.missed; i++) for (const into of [who, score.action, score.posture]) add(into, false);
-  }
-  for (const q of state.questions) if (!add(score.questions, q.right)) left.questions++;
-  return { score, left };
-}
-
 const seconds = ms => (ms / 1000).toFixed(1) + '초';
-const median = list => { const s = [...list].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 function renderSummary() {
-  const { score, left } = tallies();
-  const verdict = (ready, ok) => h('td', { className: ready ? ok ? 'pass' : 'fail' : 'hint', textContent: ready ? ok ? '통과' : '모자라요' : '아직' });
-  const row = (label, t, mark, pass, ready) => h('tr', {}, h('td', { textContent: label }),
+  const score = tallies(names, state), passed = verdicts(score), { ungraded, ms } = score, asked = score.questions.graded;
+  // undefined: nothing to pass, shown for reference
+  const verdict = ok => ok === undefined ? h('td')
+    : h('td', { className: ok === null ? 'hint' : ok ? 'pass' : 'fail', textContent: ok === null ? '아직' : ok ? '통과' : '모자라요' });
+  const row = (label, t, mark, ok) => h('tr', {}, h('td', { textContent: label }),
     h('td', { textContent: t.graded ? `${Math.round(100 * t.right / t.graded)}% (${t.right}/${t.graded})` : '-' }),
-    h('td', { textContent: mark }), pass === null ? h('td') : verdict(ready && t.graded > 0, t.graded && t.right / t.graded >= pass));
-  const photosReady = !left.photos, asked = score.questions.graded, ms = state.ms;
-  const time = (label, list, mark, ready, ok) => h('tr', {}, h('td', { textContent: label }),
+    h('td', { textContent: mark }), verdict(ok));
+  const time = (label, list, mark, ok) => h('tr', {}, h('td', { textContent: label }),
     h('td', { textContent: list.length ? `보통 ${seconds(median(list))}, 가장 오래 ${seconds(Math.max(...list))}` : '-' }),
-    h('td', { textContent: mark }), ready === null ? h('td') : verdict(ready, ok));
+    h('td', { textContent: mark }), verdict(ok));
   $('summary').replaceChildren(
     h('table', {},
       h('tr', {}, ...['항목', '결과', '통과 기준', ''].map(textContent => h('th', { textContent }))),
-      row('누구인지 (밝은 사진)', score.who.bright, '90% 이상', 0.9, photosReady),
-      row('누구인지 (어두운 사진)', score.who.dark, '참고만 해요', null),
-      row('행동', score.action, '70% 이상', 0.7, photosReady),
-      row('자세', score.posture, '70% 이상', 0.7, photosReady),
-      row('질문을 조건으로', score.questions, '20개 중 18개 이상', 0.9, asked >= 20 && !left.questions),
-      time('질문에 걸린 시간', ms.understand, '보통 5초, 길어도 10초', ms.understand.length >= 20, median(ms.understand) <= 5000 && Math.max(...ms.understand) <= 10000),
-      time('사진 한 장 보는 시간', ms.describe, '참고만 해요', null)),
+      row('누구인지 (밝은 사진)', score.who.bright, '90% 이상', passed.who),
+      row('누구인지 (어두운 사진)', score.who.dark, '참고만 해요'),
+      row('행동', score.action, '70% 이상', passed.action),
+      row('자세', score.posture, '70% 이상', passed.posture),
+      row('질문을 조건으로', score.questions, '20개 중 18개 이상', passed.questions),
+      time('질문에 걸린 시간', ms.understand, '보통 5초, 길어도 10초', passed.time),
+      time('사진 한 장 보는 시간', ms.describe, '참고만 해요')),
     h('p', { className: 'hint', textContent: [
-      left.photos ? `사진에서 아직 채점할 것이 ${left.photos}개 있어요.` : '',
-      left.questions ? `채점 안 한 질문이 ${left.questions}개 있어요.` : '',
+      ungraded.photos ? `채점이 안 끝난 사진이 ${ungraded.photos}장 있어요.` : '',
+      ungraded.questions ? `채점 안 한 질문이 ${ungraded.questions}개 있어요.` : '',
       asked < 20 ? `질문을 ${20 - asked}개 더 채점해 주세요.` : '',
     ].filter(Boolean).join(' ') }));
 }
 
 $('add-cat').onclick = () => { cats.push({ name: '', nicknames: '', looks: '' }); renderCats(); };
-$('describe').onclick = () => busy || describeAll();
+$('describe').onclick = () => busy ? $('progress').textContent = BUSY : describeAll();
 $('reload').onclick = () => { if (!busy) { readFolder(); checkAi(); } };
 $('ask').onsubmit = ask;
 $('question').onfocus = () => busy || post('/warm', {});
 $('reset').onclick = () => {
-  if (busy || !confirm('받은 메모와 채점, 질문을 모두 지워요. 고양이 이름은 남아요. 지울까요?')) return;
+  if (busy || !confirm('받은 메모와 채점, 질문을 모두 지워요. 고양이 이름과 결과 파일(score.json)은 남아요. 지울까요?')) return;
   state = fresh();
   changed();
+  $('saved').textContent = '';
   renderPhotos();
   renderQuestions();
 };
