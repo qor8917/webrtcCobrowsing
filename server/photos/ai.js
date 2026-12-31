@@ -3,6 +3,8 @@ import { ACTIONS, POSTURES } from './vocab.js';
 // Hands photos and questions to the model (Ollama on this PC). A JSON schema goes with each request, but the answer
 // is checked here all the same. Errors end up in logs: they never carry the question, the memo or the answer.
 const DESCRIBE_MS = 120_000, WARM_MS = 120_000;
+// the same in every request: Ollama loads the model again when the context size changes
+const NUM_CTX = 8192, KEEP_ALIVE = '30m';
 const CATS = 10, TEXT = 200, WORDS = 5, WORD = 20;
 const SPAN = { // what a question can say about the day, besides the year
   month: Array.from({ length: 12 }, (_, i) => i + 1),
@@ -50,12 +52,14 @@ const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const text = (v, max = TEXT) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 
 // Both return undefined for an answer that does not fit.
+// a name with a stray space is still that cat
+const named = (cats, said) => cats.find(c => [c.name, ...c.nicknames ?? []].some(n => n.trim() === said));
+
 function toMemo(a, cats) {
   if (!isObject(a) || !Array.isArray(a.cats) || !a.cats.every(isObject)) return;
-  const names = cats.map(c => c.name);
   return {
     cats: a.cats.slice(0, CATS).map(c => ({
-      name: names.includes(c.name) ? c.name : '모름',
+      name: cats.find(k => k.name.trim() === text(c.name))?.name ?? '모름',
       action: ACTIONS.includes(c.action) ? c.action : '기타',
       posture: POSTURES.includes(c.posture) ? c.posture : '기타',
       face: text(c.face), note: text(c.note),
@@ -66,7 +70,8 @@ function toMemo(a, cats) {
 
 function toWhen(w) {
   if (!isObject(w)) return null;
-  const when = { year: YEARS.includes(w.year) || Number.isInteger(w.year) ? w.year : null };
+  const inRange = Number.isInteger(w.year) && w.year >= 1990 && w.year <= 2100;
+  const when = { year: YEARS.includes(w.year) || inRange ? w.year : null };
   for (const [k, v] of Object.entries(SPAN)) when[k] = v.includes(w[k]) ? w[k] : null;
   return Object.values(when).some(v => v !== null) ? when : null;
 }
@@ -75,7 +80,7 @@ function toQuery(a, cats) {
   if (!isObject(a) || !['cats', 'actions', 'postures', 'words'].every(k => Array.isArray(a[k]))) return;
   const unique = values => [...new Set(values.filter(Boolean))];
   return {
-    cats: unique(a.cats.map(said => cats.find(c => c.name === said || c.nicknames.includes(said))?.name)),
+    cats: unique(a.cats.map(said => named(cats, text(said))?.name)),
     actions: unique(a.actions.filter(v => ACTIONS.includes(v))),
     postures: unique(a.postures.filter(v => POSTURES.includes(v))),
     words: unique(a.words.map(v => text(v, WORD))).slice(0, WORDS),
@@ -88,7 +93,7 @@ export function createAi({ url, model, fetch = globalThis.fetch, timeoutMs = 200
     let r;
     try {
       r = await fetch(`${url}/api/chat`, { method: 'POST', signal, headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ model, ...body, stream: false }) });
+        body: JSON.stringify({ model, keep_alive: KEEP_ALIVE, ...body, options: { num_ctx: NUM_CTX, ...body.options }, stream: false }) });
       if (r.ok) return (await r.json())?.message?.content;
     } catch (e) {
       if (signal.aborted) throw new Error('ollama timeout');
@@ -119,6 +124,6 @@ export function createAi({ url, model, fetch = globalThis.fetch, timeoutMs = 200
       [{ role: 'system', content: understandPrompt(cats) }, { role: 'user', content: question }],
       QUERY_FORMAT, a => toQuery(a, cats), timeoutMs),
     // loads the model before the first question and keeps it there for a while
-    async warm() { await chat({ messages: [], keep_alive: '30m' }, AbortSignal.timeout(WARM_MS)); },
+    async warm() { await chat({ messages: [] }, AbortSignal.timeout(WARM_MS)); },
   };
 }

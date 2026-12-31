@@ -90,6 +90,8 @@ test('understand: when keeps only what fits, and is null when nothing does', asy
   assert.deepEqual(await when({ year: 2024, month: 12, day: 31, season: 'winter', rel: 'last-week' }), { ...none, year: 2024, month: 12, day: 31, season: 'winter', rel: 'last-week' });
   assert.equal(await when({ year: 'next', month: 13, day: 0, season: 'rainy', event: 'birthday', rel: 'tomorrow' }), null);
   assert.equal(await when({ ...none }), null);
+  for (const year of [1989, 2101, 26, -1, 2024.5]) assert.equal(await when({ year }), null);
+  for (const year of [1990, 2100]) assert.deepEqual(await when({ year }), { ...none, year });
   assert.equal(await when('작년'), null);
   assert.equal(await when(undefined), null);
 });
@@ -121,6 +123,7 @@ test('errors never carry the question or the answer: they end up in logs', async
 // a model that never answers; the timer keeps the test alive, as a real socket would
 const silent = calls => (url, { signal }) => new Promise((_, reject) => {
   calls.push(url);
+  if (signal.aborted) return reject(signal.reason);
   const alive = setTimeout(() => {}, 5000);
   signal.addEventListener('abort', () => { clearTimeout(alive); reject(signal.reason); });
 });
@@ -135,12 +138,20 @@ test('20초 안에 답이 없으면 끊는다', async () => {
 test('the time limit covers both tries of one question', async () => {
   let calls = 0;
   const fetch = (url, o) => ++calls === 1
-    ? new Promise(done => setTimeout(done, 150, { ok: true, status: 200, json: async () => ({ message: { content: '?' } }) }))
+    ? new Promise(done => setTimeout(done, 600, { ok: true, status: 200, json: async () => ({ message: { content: '?' } }) }))
     : silent([])(url, o);
   const started = Date.now();
-  await assert.rejects(createAi({ url: 'http://x', model: 'm1', fetch, timeoutMs: 200 }).understand('나비', cats), /timeout/);
+  await assert.rejects(createAi({ url: 'http://x', model: 'm1', fetch, timeoutMs: 1000 }).understand('나비', cats), /timeout/);
   assert.equal(calls, 2);
-  assert.ok(Date.now() - started < 300);
+  assert.ok(Date.now() - started < 1500); // a limit of its own would end the second try at 1600 or later
+});
+
+test('describe is not bound by timeoutMs: nobody is waiting on the call', async () => {
+  const fetch = (url, { signal }) => new Promise((done, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason));
+    setTimeout(done, 100, { ok: true, status: 200, json: async () => ({ message: { content: JSON.stringify(memo) } }) });
+  });
+  assert.deepEqual(await createAi({ url: 'http://x', model: 'm1', fetch, timeoutMs: 10 }).describe(jpeg, cats), memo);
 });
 
 test('a refused connection and an error status fail at once', async () => {
@@ -157,5 +168,23 @@ test('warm: an empty request that keeps the model loaded', async () => {
   const { ai, calls } = setup('');
   await ai.warm();
   assert.equal(calls[0].url, 'http://ollama:11434/api/chat');
-  assert.deepEqual(calls[0].body, { model: 'm1', messages: [], stream: false, keep_alive: '30m' });
+  assert.deepEqual(calls[0].body, { model: 'm1', messages: [], stream: false, keep_alive: '30m', options: { num_ctx: 8192 } });
+});
+
+test('every request asks for the same context size and keeps the model: another size would load it again', async () => {
+  const { ai, calls } = setup(memo, query);
+  await ai.describe(jpeg, cats);
+  await ai.understand('나비 하품', cats);
+  for (const { body } of calls) {
+    assert.deepEqual(body.options, { num_ctx: 8192, temperature: 0 });
+    assert.equal(body.keep_alive, '30m');
+  }
+});
+
+test('cat names are compared without the spaces around them', async () => {
+  const spaced = [{ id: 1, name: '나비 ', nicknames: [' 치즈'], looks: '주황' }];
+  const seen = setup({ cats: [{ ...memoCat, name: ' 나비' }], place: '', note: '' });
+  assert.equal((await seen.ai.describe(jpeg, spaced)).cats[0].name, '나비 ');
+  const asked = setup({ ...query, cats: ['치즈 ', '나비'] });
+  assert.deepEqual((await asked.ai.understand('치즈', spaced)).cats, ['나비 ']);
 });
