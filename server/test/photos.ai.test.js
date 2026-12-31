@@ -100,7 +100,7 @@ test('understand: a time condition stays only when the question has a word for i
   const said = {
     year: { this: ['올해', '금년에', '이번 해', '올 해'], last: ['작년', '지난해', '지난 해'], 'before-last': ['재작년', '지지난해'], 2024: ['2024년', '24년 여름', '2024'] },
     month: { 6: ['6월', '06월', '유월'], 10: ['10월', '시월'], 1: ['1월', '일월'], 12: ['12월', '십이월'] },
-    day: { 5: ['5일', '05일'], 25: ['25 일'] },
+    day: { 5: ['5일에', '05일에'], 25: ['25 일에'] },
     season: { spring: ['봄', '지난봄에', '올봄', '작년봄'], summer: ['여름'], autumn: ['가을'], winter: ['겨울', '한겨울'] },
     event: { christmas: ['크리스마스', '성탄절', '크리스마쓰', 'christmas'], 'new-year': ['새해', '신정', '1월 1일'] },
     rel: { today: ['오늘'], yesterday: ['어제', '어젯밤'], 'this-week': ['이번 주', '이번주'], 'last-week': ['지난주', '지난 주', '저번주'], 'this-month': ['이번 달', '이달'], 'last-month': ['지난달', '저번 달'] },
@@ -137,7 +137,8 @@ test('understand: a year written in the question is read by code', () => reads([
   ['올해 사진', { year: 'this' }], ['금년에 찍은 거', { year: 'this' }], ['올 해 사진', { year: 'this' }],
   ['작년 사진', { year: 'last' }], ['지난해에', { year: 'last' }], ['지난 해 사진', { year: 'last' }],
   ['재작년 사진', { year: 'before-last' }], ['재 작년', { year: 'before-last' }], ['지지난해', { year: 'before-last' }],
-  ['2024년 사진', { year: 2024 }], ['2024 년', { year: 2024 }], ['24년 사진', { year: 2024 }], ['05년에', { year: 2005 }], ['99년', { year: 1999 }],
+  ['2024년 사진', { year: 2024 }], ['2024 년', { year: 2024 }], ['24년에', { year: 2024 }], ['05년에', { year: 2005 }], ['99년에', { year: 1999 }], ['24년도 사진', { year: 2024 }], ['24년 겨울', { year: 2024, season: 'winter' }],
+  ['24년 사진', null], ['99년', null], ['10년도 더 된', null],
   ['3년 전 사진', null], ['10년 전', null], ['15년 된 고양이', null], ['12년 동안', null], ['1234년', null], ['24시 내내', null],
 ]));
 
@@ -145,7 +146,7 @@ test('understand: month and day written in the question are read by code', () =>
   ['12월 25일 사진', { month: 12, day: 25 }], ['12월25일', { month: 12, day: 25 }], ['12/25', { month: 12, day: 25 }], ['03/05에 찍은 거', { month: 3, day: 5 }],
   ['2024/12/25', { year: 2024, month: 12, day: 25 }], ['2024-03-05 사진', { year: 2024, month: 3, day: 5 }], ['2024.3.5', { year: 2024, month: 3, day: 5 }],
   ['3월 사진', { month: 3 }], ['3월에', { month: 3 }], ['12월달', { month: 12 }], ['유월', { month: 6 }], ['시월에', { month: 10 }], ['십이월', { month: 12 }],
-  ['25일 사진', { day: 25 }], ['25일에 찍은', { day: 25 }], ['5 일날', { day: 5 }],
+  ['25일 사진', null], ['25일에 찍은', { day: 25 }], ['5 일날', { day: 5 }],
   // not dates: how long ago or for how long, how often, a half, round the clock
   ['2일 전', null], ['3일 동안', null], ['3일째 자', null], ['2일 만에', null], ['1일 1식', null], ['3개월 된', null], ['24시', null], ['24/7', null],
   ['1/2 크기', null], ['1/2만 나온', null], ['3/4 보이는', null], ['13월', null], ['32일', null], ['3일본', null],
@@ -195,7 +196,8 @@ const found = async (question, list = cats, model = []) => (await setup({ ...que
 test('understand: names written in the question are found even when the model misses them', async () => {
   for (const q of ['나비 하품', '치즈가 자는 거', '나비는?', '나비야', '작년에 치즈랑은 뭐했지', '나비사진', '"나비" 사진', '나비의 식빵']) assert.deepEqual(await found(q), ['나비'], q);
   assert.deepEqual(await found('까망이랑 치즈'), ['나비', '까미']);
-  assert.deepEqual(await found('나비 하품', cats, ['까망이']), ['나비', '까미']);
+  assert.deepEqual(await found('나비 하품', cats, ['까망이']), ['나비']);
+  assert.deepEqual(await found('하품', cats, ['나비', '까미']), []); // nothing in the question says two
   assert.deepEqual(await found('하품', cats, ['까미']), ['까미']);
 });
 
@@ -243,6 +245,65 @@ test('understand: 질문 속 지시문은 자료로만 넘긴다', async () => {
   assert.deepEqual(await ai.understand(question, cats), { ...query, actions: [] });
   const { messages } = calls[0].body;
   assert.deepEqual(messages.filter(m => m.content.includes(question)), [{ role: 'user', content: question }]);
+});
+
+const cases = async (table, model) => {
+  for (const [question, want] of table) {
+    const got = await setup({ ...query, cats: [], actions: [], ...model(want) }).ai.understand(question, cats);
+    assert.deepEqual({ cats: got.cats, when: got.when }, { cats: want.cats ?? [], when: want.when ? { ...none, ...want.when } : null }, question);
+  }
+};
+const both = ['나비', '까미'];
+
+test('review: a person, a toy or a length of time does not add the second cat', () => cases([
+  ['엄마랑 둘이 있는 까미', { cats: ['까미'] }], ['나랑 둘이 찍은 나비 사진', { cats: ['나비'] }], ['인형이랑 둘이 자는 나비', { cats: ['나비'] }],
+  ['나비 혼자 말고 아빠랑 둘이', { cats: ['나비'] }], ['3년 함께한', {}], ['함께한 3년', {}], ['3년 같이 산 기념', {}], ['엄마랑 둘이 찍은 거', {}],
+  ['같이 봤던 그 사진', {}], ['같이 보던 거', {}],
+], () => ({ cats: both })));
+
+test('review: an amount of time is not a date', () => cases([
+  ['나비랑 함께한 15년 사진', { cats: ['나비'] }], ['15년 함께한 나비 사진', { cats: ['나비'] }], ['나비 10년 키운 기념', { cats: ['나비'] }],
+  ['10년지기 나비', { cats: ['나비'] }], ['20년 가까이 된 사진', {}], ['나비가 10일 지나서', { cats: ['나비'] }],
+  ['입양하고 10일 지났을 때 까미', { cats: ['까미'] }], ['생후 20일 때 나비', { cats: ['나비'] }], ['생후 20일에 나비', { cats: ['나비'] }],
+  ['30일 챌린지', {}], ['10일에 한 번', {}], ['함께한 지 15년에', {}],
+], () => ({ when: { year: 2015, day: 10 } })));
+
+test('review: a season after "this year" or "last year" is read', () => cases([
+  ['올해 여름에 나비', { cats: ['나비'], when: { year: 'this', season: 'summer' } }], ['올해 겨울 까미', { cats: ['까미'], when: { year: 'this', season: 'winter' } }],
+  ['지난해 겨울에 자던 거', { when: { year: 'last', season: 'winter' } }], ['지난 해 가을 사진', { when: { year: 'last', season: 'autumn' } }],
+  ['올해 봄 사진', { when: { year: 'this', season: 'spring' } }], ['올해봄 사진', { when: { year: 'this', season: 'spring' } }],
+  ['2024년 봄', { when: { year: 2024, season: 'spring' } }], ['작년 봄', { when: { year: 'last', season: 'spring' } }],
+], () => ({})));
+
+test('review: of two dates only what they share stays', () => cases([
+  ['12월 25일이랑 26일 사진', { when: { month: 12 } }], ['12월 24일이나 25일', { when: { month: 12 } }], ['3월 1일하고 2일', { when: { month: 3 } }],
+  ['작년 12월 25일이랑 올해 1월 1일', {}], ['25일이랑 26일', {}], ['12월 24~25일', { when: { month: 12 } }], ['12월 24, 25일', { when: { month: 12 } }],
+  ['12/24~25', { when: { month: 12 } }], ['12월 25일이랑 26', { when: { month: 12 } }], ['3~4월 사진', {}], ['3월 1일부터 5일까지', { when: { month: 3 } }],
+], () => ({ when: { day: 25, month: 1 } })));
+
+test('review: "봄" for having seen something is not spring', () => cases([
+  ['나비 하품하는 거 봄', { cats: ['나비'] }], ['나비가 창밖을 보는 거 봄', { cats: ['나비'] }], ['작년에 봄', { when: { year: 'last' } }], ['거 봄 사진', {}],
+], () => ({ when: { season: 'spring' } })));
+
+test('review: a christmas tree or hat is not christmas, whatever the model says', () => cases([
+  ['크리스마스 트리 앞에 있는 나비', { cats: ['나비'] }], ['크리스마스 모자 쓴 까미', { cats: ['까미'] }], ['성탄 트리', {}], ['크리스마수 양말', {}],
+  ['크리스마스 케이크 옆', {}], ['크리스마스에 트리 앞', { when: { event: 'christmas' } }], ['크리스마스 때', { when: { event: 'christmas' } }],
+], () => ({ when: { event: 'christmas' } })));
+
+test('review: "엔", and names run into the next word', async () => {
+  await cases([
+    ['여름엔', { when: { season: 'summer' } }], ['겨울엔', { when: { season: 'winter' } }], ['25일엔', { when: { day: 25 } }],
+    ['까미꺼', { cats: ['까미'] }], ['나비자는사진', { cats: ['나비'] }],
+  ], () => ({}));
+});
+
+test('errors from describe never carry a memo or a cat name', async () => {
+  const secret = [{ id: 1, name: '비밀이', nicknames: ['비밀별명'], looks: '비밀 생김새' }];
+  for (const answer of ['비밀 메모', { cats: '비밀이', note: '비밀 메모' }]) {
+    const e = await setup(answer).ai.describe(jpeg, secret).catch(e => e);
+    assert.match(e.message, /bad answer/);
+    assert.ok(!`${e.message} ${e.stack} ${e.cause}`.includes('비밀'));
+  }
 });
 
 test('errors never carry the question or the answer: they end up in logs', async () => {
