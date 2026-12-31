@@ -21,6 +21,7 @@
   .phone .signed-out a { display: grid; place-content: center; }
   /* over the page, not in it: the list stays where it is */
   .phone #news { position: fixed; z-index: 6; bottom: calc(12px + var(--safe-bottom)); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); min-height: 48px; border-radius: 24px; box-shadow: 0 4px 14px rgba(22, 33, 62, .35); }
+  .phone.photos:has(#form :focus) #news { display: none; } /* a keyboard may shorten the page and bring it over the field */
   .phone.photos:has(#news:not([hidden])) { padding-bottom: calc(96px + var(--safe-bottom)); } /* the end of the page can be scrolled clear of it */
   .phone.photos input[type=checkbox] { width: 24px; height: 24px; margin: 0; flex: none; }
   .photos label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
