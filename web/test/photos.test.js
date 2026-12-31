@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { analysisText, blankDraft, catsChanged, catsToSave, clean, cleanMemo, createSender, draftOf, hashFile, holdNew, listDue, mergeCats,
-  namesFor, pageOf, patiently, pause, uploadAll, uploadSummary, why } from '../photos.js';
+  hopeless, namesFor, ownChanges, pageOf, patiently, pause, saveCatList, uploadAll, uploadSummary, why } from '../photos.js';
 
 const file = (name, size = 10) => ({ name, size });
 const hash = async f => 'sha-' + f.name;
@@ -314,4 +314,80 @@ test('new photos are held back, so that the list stays where the finger is', () 
   // nothing on the page to move
   assert.deepEqual(holdNew(p(4, 5), 3), { shown: p(4, 5), fresh: 0, top: 5 });
   assert.deepEqual(holdNew([], null), { shown: [], fresh: 0, top: 0 });
+});
+
+test('a save that waits its turn says which cats it knew when it was made, not what a poll has seen since', async () => {
+  let base = [stored(1, '나비')];
+  const bodies = [];
+  const ask = async body => {
+    bodies.push(structuredClone(body));
+    if (bodies.length === 1) {
+      base.push(stored(2, '까미')); // a poll, while we wait
+      throw { busy: true, status: 429 };
+    }
+    return 'saved';
+  };
+  assert.equal(await saveCatList(ask, [{ id: 1, name: '나비' }], base, { wait: async () => {} }), 'saved');
+  assert.deepEqual(bodies.map(b => b.known), [[1], [1]]);
+});
+
+test('a number the server no longer has is taken off the form, though nothing else is new', () => {
+  const merged = mergeCats([{ ...blankDraft(), id: 9, name: '콩' }, draftOf(stored(1, '나비'))], [stored(1, '나비')], [stored(1, '나비')]);
+  assert.deepEqual(merged.map(d => [d.id, d.name]), [[undefined, '콩'], [1, '나비']]);
+});
+
+test('files that can never go up do not keep the page open', () => {
+  for (const error of ['not-image', 'too-big', 'too-many-pixels', 'empty', 'unreadable']) assert.ok(hopeless({ error }), error);
+  for (const error of ['network', 'login', 'disk-full', 'busy', 'too-heavy', 'unavailable', undefined]) assert.ok(!hopeless({ error }), String(error));
+  const only = uploadSummary({ done: 0, skipped: 0, failed: [], refused: [1, 2] });
+  assert.match(only, /올릴 수 없는 파일 2개.*닫아도 돼요/);
+  assert.doesNotMatch(only, /다시 올리기/);
+  assert.match(uploadSummary({ done: 1, skipped: 0, failed: [1], refused: [1] }), /못 올린 사진 1장.*올릴 수 없는 파일 1개.*다시 올리기/);
+});
+
+test('any answer at all ends the wait for the network', async () => {
+  const told = [];
+  let asked = 0;
+  const send = createSender({
+    fetch: async () => { if (!asked++) throw new TypeError('down'); return { ok: false, status: 507, json: async () => ({ error: 'disk-full' }) }; },
+    rest: async () => {}, onWait: w => told.push(w),
+  });
+  await assert.rejects(send(file('a'), 'ab'), { error: 'disk-full' });
+  assert.deepEqual(told, [true, false]);
+});
+
+test('a phone that slept does not count the sleep as waiting', async () => {
+  let time = 0, asked = 0;
+  const send = createSender({
+    fetch: async (url, o) => {
+      if (asked++ < 3) throw new TypeError('down');
+      return { ok: true, status: 200, json: async () => ({ id: 1, isNew: false }) };
+    },
+    now: () => time, rest: async () => { time += 10 * 60_000; },
+  });
+  assert.deepEqual(await send(file('a'), 'ab'), { id: 1, isNew: false });
+});
+
+test('an empty list is filled at once, however busy the analysis', () => {
+  assert.equal(listDue({ rev: 'b', have: 'a', waiting: 5, since: 10, empty: true }), true);
+  assert.equal(listDue({ rev: 'a', have: 'a', waiting: 5, since: 10, empty: true }), false);
+});
+
+test('an answer asked for before our own last change is told apart', () => {
+  const own = ownChanges();
+  const early = own.asked();
+  assert.ok(early());
+  own.changed();
+  assert.ok(!early());
+  assert.ok(own.asked()());
+});
+
+test('a network that swallows what is sent is still given up on', async () => {
+  let time = 0, asked = 0;
+  const send = createSender({
+    fetch: async () => { asked++; time += 6 * 60_000; throw new TypeError('lost'); },
+    now: () => time, rest: async ms => { time += ms; }, reachable: async () => false,
+  });
+  await assert.rejects(send(file('a'), 'ab'), { error: 'network', stop: true });
+  assert.ok(asked <= 6, `asked ${asked} times`);
 });

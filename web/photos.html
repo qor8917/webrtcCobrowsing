@@ -20,7 +20,9 @@
   #signed-out { position: sticky; top: var(--safe-top); z-index: 5; margin-top: 12px; }
   .phone .signed-out a { display: grid; place-content: center; }
   /* over the page, not in it: the list stays where it is */
-  .phone #news { position: fixed; z-index: 6; top: calc(8px + var(--safe-top)); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); min-height: 48px; border-radius: 24px; box-shadow: 0 4px 14px rgba(22, 33, 62, .35); }
+  .phone #news { position: fixed; z-index: 6; bottom: calc(12px + var(--safe-bottom)); left: 50%; translate: -50% 0; width: max-content; max-width: calc(100vw - 32px); min-height: 48px; border-radius: 24px; box-shadow: 0 4px 14px rgba(22, 33, 62, .35); }
+  .phone.photos:has(#form :focus) #news { display: none; } /* a keyboard may shorten the page and bring it over the field */
+  .phone.photos:has(#news:not([hidden])) { padding-bottom: calc(96px + var(--safe-bottom)); } /* the end of the page can be scrolled clear of it */
   .phone.photos input[type=checkbox] { width: 24px; height: 24px; margin: 0; flex: none; }
   .photos label.check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
   summary { min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; cursor: pointer; }
@@ -98,8 +100,8 @@
 <script type="module">
 import { askLeave } from './ui.js';
 import { inApp } from './phone.js';
-import { analysisText, answerOf, blankDraft, catsChanged, catsToSave, cleanMemo, createSender, draftOf, hashFile, holdNew, isBlank, listDue, mergeCats,
-  namesFor, pageOf, patiently, shrink, uploadAll, uploadSummary, why } from './photos.js';
+import { analysisText, answerOf, blankDraft, catsChanged, catsToSave, cleanMemo, createSender, draftOf, hashFile, holdNew, hopeless, isBlank, listDue,
+  mergeCats, namesFor, ownChanges, pageOf, saveCatList, shrink, uploadAll, uploadSummary, why } from './photos.js';
 const $ = id => document.getElementById(id);
 // everything from the server or typed by the owner goes in as text (append, textContent, value), never as HTML
 const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k !== null && k !== false)); return e; };
@@ -113,12 +115,23 @@ let data = null, base = [], drafts = [blankDraft()], uploading = false, leftOver
 // Signed out in the middle: the page stays, with what failed and what was typed, and says how to get back in. A new tab
 // keeps this one as it is (our app has no tabs, and nothing is uploaded from it)
 for (const a of document.querySelectorAll('a.login')) Object.assign(a, { href: '/login.html?next=' + encodeURIComponent('/photos.html'), target: inApp(navigator.userAgent) ? '' : '_blank' });
+if (inApp(navigator.userAgent)) {
+  $('signed-out').querySelector('p').textContent = '로그인이 풀렸어요. 다시 로그인해 주세요.';
+  $('one-signed-out').querySelector('p').textContent = '로그인이 풀렸어요. 로그인하러 가면 여기 적은 내용은 사라져요. 필요한 글은 먼저 복사해 두세요.';
+  for (const a of document.querySelectorAll('a.login')) a.onclick = e => {
+    if (!unsaved()) return;
+    e.preventDefault();
+    askLeave({ title: '로그인하러 갈까요?', text: '저장하지 않은 내용이 사라져요.', yes: '로그인', no: '계속 있기' }, () => { leaving = true; location.href = a.href; })();
+  };
+}
 const signedOut = out => { $('signed-out').hidden = $('one-signed-out').hidden = !out; };
 
+const own = ownChanges(); // an answer asked for before our last change does not know it
 async function api(path, { method, body, timeout = 30_000 } = {}) {
   try {
     const answer = await answerOf(await fetch(`/photos/api/${path}`, { method, ...body && { body: JSON.stringify(body) }, signal: AbortSignal.timeout(timeout) }));
     signedOut(false);
+    if (method) own.changed();
     return answer;
   } catch (e) {
     if (e.error === 'login' && data) signedOut(true);
@@ -127,7 +140,7 @@ async function api(path, { method, body, timeout = 30_000 } = {}) {
 }
 
 // ---- the state from the server every few seconds while something is going on, and the list only when it changed
-let poll, lost = false, listing = null, listedAt = 0, latest;
+let poll, lost = false, listing = null, listedAt = 0, latest, release = false; // release: the next list shows all its photos
 function heard(state) {
   const still = state.waiting && !state.working && data.state.waiting === state.waiting;
   idle = still ? idle + 1 : 0;
@@ -137,8 +150,11 @@ function heard(state) {
 async function load() {
   while (listing) await listing.catch(() => {});
   listing = (async () => {
+    const current = own.asked(), all = release;
     // megabytes with a few thousand photos: a slow line gets its time
     const next = await api('list', { timeout: 180_000 });
+    if (data && !current()) return; // the one asked after the change is on its way, or the next poll asks
+    if (all) { top = null; release = false; }
     if (data) heard(next.state);
     data = { ...next, total: next.photos.length, failed: next.photos.filter(p => p.state === 'failed').length };
     listedAt = Date.now();
@@ -154,13 +170,15 @@ async function tick() {
   try {
     if (!data) await (listing ?? load());
     else {
-      const state = await api('state', { timeout: 15_000 });
-      heard(state);
-      Object.assign(data, { total: state.total, failed: state.failed });
-      latest = state.rev;
-      showCats(state.cats);
-      show();
-      if (!listing && listDue({ rev: state.rev, have: data.rev, waiting: state.waiting, since: Date.now() - listedAt })) await load();
+      const current = own.asked(), state = await api('state', { timeout: 15_000 });
+      if (current()) {
+        heard(state);
+        Object.assign(data, { total: state.total, failed: state.failed });
+        latest = state.rev;
+        showCats(state.cats);
+        show();
+        if (!listing && listDue({ rev: state.rev, have: data.rev, waiting: state.waiting, since: Date.now() - listedAt, empty: !data.photos.length })) await load();
+      }
     }
     lost = false;
   } catch (e) {
@@ -233,19 +251,17 @@ function renderCats() {
 $('form').onsubmit = e => { e.preventDefault(); $('save').click(); };
 $('add-cat').onclick = () => { drafts.push(blankDraft()); renderCats(); };
 
-// known: the cats this page has seen. The server refuses (409) when another device has changed which there are
-async function putCats(cats) {
-  return patiently(() => api('cats', { method: 'PUT', body: { cats, known: base.map(c => c.id) }, timeout: 120_000 }),
-    { onBusy: () => { $('cats-note').textContent = '사진을 처리하는 중이라 잠깐 기다려요…'; } });
-}
+// The server refuses (409) when another device has changed which cats there are since this list was made
+const putCats = cats => saveCatList(body => api('cats', { method: 'PUT', body, timeout: 120_000 }), cats, base,
+  { onBusy: () => { $('cats-note').textContent = '사진을 처리하는 중이라 잠깐 기다려요…'; } });
 // the stored cats as they are now, taken into the form: true when another device had changed them
 async function catchUp() {
-  const { cats } = await api('state'), before = JSON.stringify(base);
-  if (JSON.stringify(cats) === before) return false;
-  take(cats);
+  const { cats } = await api('state'), before = JSON.stringify(base), numbers = () => String(drafts.map(d => d.id)), had = numbers();
+  take(cats); // even when the cats are as we had them: the form may still hold a number that is gone
   showCats(cats);
-  renderCats();
-  return true;
+  const others = JSON.stringify(cats) !== before;
+  if (others || numbers() !== had) renderCats();
+  return others;
 }
 $('save').onclick = async () => {
   $('save').disabled = true;
@@ -299,6 +315,7 @@ function removeCat(cat) {
       if (drafts.includes(cat)) drop();
       base = r.cats;
       showCats(r.cats);
+      changed(); // in place of the note that we were waiting
       say(`${name} 정보를 뺐어요`);
       refresh();
     } catch (e) {
@@ -323,7 +340,7 @@ async function keepOn() {
 async function upload(files) {
   if (uploading || !files.length) return;
   uploading = true;
-  const reasons = new Map(); // sentence -> file names
+  const reasons = new Map(), refused = new Set(); // sentence -> file names; files no other try will get up
   let counted = `0/${files.length} 올리는 중이에요`;
   const progress = waiting => { $('up').textContent = waiting ? `${counted}. 인터넷 연결을 기다려요…` : counted; };
   $('failed').replaceChildren();
@@ -345,16 +362,18 @@ async function upload(files) {
       progress(false);
       if (error?.error === 'login') signedOut(true);
       if (error) reasons.set(why(error), [...reasons.get(why(error)) ?? [], file.name]);
+      if (error && hopeless(error)) refused.add(file);
     },
   });
   uploading = false;
   lock?.release().catch(() => {});
-  leftOver = result.failed;
+  leftOver = result.failed.filter(f => !refused.has(f));
   $('stay').hidden = $('up-bar').hidden = true;
-  $('up').textContent = uploadSummary(result);
+  $('up').textContent = uploadSummary({ ...result, failed: leftOver, refused: [...refused] });
   $('failed').replaceChildren(...[...reasons].map(([text, names]) => el('div', {}, el('p', { className: 'warn', textContent: `${text} (${names.length}장)` }),
     el('ul', {}, ...names.slice(0, 5).map(n => el('li', { textContent: n })), names.length > 5 && el('li', { textContent: `그 밖에 ${names.length - 5}장` })))));
   $('retry').hidden = !leftOver.length;
+  release = true; // our own upload is over: what it brought is shown
   show(); // the buttons come back even if the server cannot be reached to say what is new
   refresh();
 }
@@ -387,7 +406,9 @@ function card(p) {
 }
 let top = null; // the newest photo number on the page: see holdNew
 function showList() {
-  const only = $('unknown').checked, held = holdNew(data.photos, top);
+  const only = $('unknown').checked;
+  let held = holdNew(data.photos, top);
+  if (held.fresh && !held.shown.length) held = holdNew(data.photos, null); // nothing on the page to move
   if (data.photos.length || top !== null) top = held.top;
   $('news').hidden = !held.fresh;
   $('news').textContent = `새 사진 ${held.fresh}장 보기`;
@@ -398,14 +419,14 @@ function showList() {
   if (items.length !== list.children.length || items.some((li, i) => list.children[i] !== li)) list.replaceChildren(...items);
   const shown = new Set(view.items.map(p => p.id));
   for (const id of cards.keys()) if (!shown.has(id)) cards.delete(id);
-  $('empty').textContent = found.length ? '' : only ? "'모름'인 사진이 없어요" : '아직 올린 사진이 없어요';
+  $('empty').textContent = found.length ? '' : only ? "'모름'인 사진이 없어요" : uploading || data.total ? '' : '아직 올린 사진이 없어요';
   $('pager').hidden = view.pages < 2;
   $('where').textContent = `${page + 1} / ${view.pages}쪽`;
   $('first').disabled = $('prev').disabled = page === 0;
   $('next').disabled = $('last').disabled = page === view.pages - 1;
 }
 const turn = to => { page = to; showList(); $('list-title').scrollIntoView(); };
-$('unknown').onchange = () => turn(0);
+$('unknown').onchange = () => { top = null; turn(0); };
 $('first').onclick = () => turn(0);
 $('prev').onclick = () => turn(page - 1);
 $('next').onclick = () => turn(page + 1);
@@ -454,7 +475,10 @@ function renderMemo() {
 // Closing, by whatever way: asked only when something was changed
 const memoChanged = () => Boolean(open) && (JSON.stringify(open.memo) !== open.was || open.takenOn !== open.takenWas);
 const shut = () => { open = null; $('one').close(); };
-const askClose = askLeave({ title: '저장하지 않고 닫을까요?', text: '고친 내용이 사라져요.', yes: '닫기', no: '계속 고치기' }, () => shut());
+const CLOSE = '저장하지 않고 닫을까요?';
+const askClose = askLeave({ title: CLOSE, text: '고친 내용이 사라져요.', yes: '닫기', no: '계속 고치기' }, () => shut());
+// saved in the meantime: there is nothing left to ask about
+const unask = () => [...document.querySelectorAll('dialog.ask[open]')].find(d => d.querySelector('h2').textContent === CLOSE)?.close();
 const requestClose = () => (memoChanged() ? askClose() : shut());
 $('one').oncancel = e => { if (memoChanged()) { e.preventDefault(); askClose(); } };
 $('one').onclose = () => {
@@ -476,7 +500,10 @@ async function act(button, run, sent) {
       if (sent && (JSON.stringify(mine.memo) !== sent.memo || mine.takenOn !== sent.takenOn)) {
         Object.assign(mine, { was: sent.memo, takenWas: sent.takenOn });
         $('one-error').textContent = '저장하는 동안 고친 내용은 한 번 더 저장해 주세요';
-      } else shut();
+      } else {
+        unask();
+        shut();
+      }
     }
     refresh();
   } catch (e) {

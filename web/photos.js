@@ -55,6 +55,22 @@ export async function patiently(ask, { wait = sleep, onBusy = () => {} } = {}) {
   }
 }
 
+// The cat form's save. Which cats are known is taken now, with the cats sent: a poll during the wait for our turn must
+// not vouch for a cat this list does not have, or the server would take its absence for its removal
+export function saveCatList(ask, cats, base, options) {
+  const body = { cats, known: base.map(c => c.id) };
+  return patiently(() => ask(body), options);
+}
+
+// Which answers are older than the last change made here: asked() gives a check to make when the answer is in
+export function ownChanges() {
+  let made = 0;
+  return { changed: () => { made++; }, asked: () => { const then = made; return () => then === made; } };
+}
+
+// no other try will get these up
+export const hopeless = e => ['not-image', 'too-big', 'too-many-pixels', 'empty', 'unreadable'].includes(e.error);
+
 // ms, or less: at once when the device says it is on the network again
 export const pause = (ms, events = globalThis) => new Promise(done => {
   const end = () => { clearTimeout(timer); events.removeEventListener?.('online', end); done(); };
@@ -66,20 +82,20 @@ const tooBig = file => { if (file.size > MAX_UPLOAD) throw Object.assign(new Err
 // a phone may take back a file it handed over (moved, in the cloud, permission gone)
 const readable = async read => { try { return await read(); } catch { throw Object.assign(new Error('unreadable'), { error: 'unreadable' }); } };
 const lostOnTheWay = e => e instanceof TypeError || e.name === 'TimeoutError' || e.name === 'AbortError';
-const OFFLINE_MS = 120_000, RETRY_MS = 5000;
+const OFFLINE_MS = 120_000, RETRY_MS = 5000, HUNG_MS = 30_000;
 
 // send(file, sha) -> { id, isNew }. A gap in the network is waited out (onWait(true) while it lasts). reachable(): when
 // giving up, whether the server can be asked at all: if not, the other photos are not tried either
 export function createSender({ fetch = (...a) => globalThis.fetch(...a), wait = sleep, rest = pause, now = Date.now, onWait = () => {}, reachable = async () => true } = {}) {
   return async (file, sha) => {
     tooBig(file);
-    let since, sending = false, mayBeThere = false;
+    let since = false, waited = 0, sending = false, mayBeThere = false;
     // cut off by the server after 5 minutes: do not wait for an answer that was lost on the way
     const post = async body => {
       sending = Boolean(body);
-      const answer = await answerOf(await fetch(`/photos/api/upload?sha=${sha}`, { method: 'POST', body, signal: AbortSignal.timeout(6 * 60_000) }));
-      onWait(false);
-      return answer;
+      const response = await fetch(`/photos/api/upload?sha=${sha}`, { method: 'POST', body, signal: AbortSignal.timeout(6 * 60_000) });
+      onWait(false); // the server is there, whatever it says
+      return answerOf(response);
     };
     const once = async () => {
       // without the bytes first: a photo the server has, or a busy server, costs no mobile data
@@ -89,6 +105,7 @@ export function createSender({ fetch = (...a) => globalThis.fetch(...a), wait = 
       return post(file);
     };
     for (;;) {
+      const asked = now();
       try {
         const answer = await patiently(once, { wait });
         return mayBeThere && !answer.isNew ? { ...answer, isNew: true } : answer;
@@ -96,10 +113,14 @@ export function createSender({ fetch = (...a) => globalThis.fetch(...a), wait = 
         if (!lostOnTheWay(e)) throw e;
         mayBeThere ||= sending; // it was ours, should the server turn out to have it
         if (file.slice) await readable(() => file.slice(0, 1).arrayBuffer()); // fetch says the same of a file that is gone
-        since ??= now();
-        if (now() - since >= OFFLINE_MS) throw Object.assign(new Error('network'), { error: 'network', stop: !await reachable() });
+        // a try that hung is waiting too, but no more of it than HUNG_MS: the phone may have slept through it
+        if (since) waited += Math.min(now() - asked, HUNG_MS);
+        since = true;
+        if (waited >= OFFLINE_MS) throw Object.assign(new Error('network'), { error: 'network', stop: !await reachable() });
         onWait(true);
+        const from = now();
         await rest(RETRY_MS);
+        waited += Math.min(now() - from, RETRY_MS); // a phone asleep has not been waiting
       }
     }
   };
@@ -221,14 +242,18 @@ export function analysisText({ waiting, aiDown, stuck }, total, { resting = fals
   return resting ? `${count} 분석했어요. 잠시 쉬고 있어요. 통화 중에는 분석을 쉬어요` : `${count} 분석 중이에요`;
 }
 
-export function uploadSummary({ done, skipped, failed }) {
-  const counts = [`새로 올린 사진 ${done}장`, skipped && `이미 있던 사진 ${skipped}장`, failed.length && `못 올린 사진 ${failed.length}장`].filter(Boolean).join(', ');
-  const then = failed.length ? ' 이 화면을 닫지 말고 [못 올린 사진만 다시 올리기]를 눌러 주세요.' : done ? ' 분석은 PC가 해요. 이 화면을 닫아도 돼요.' : '';
+// failed: what another try may get up. refused: what none will (hopeless), listed with its reason and no more
+export function uploadSummary({ done, skipped, failed, refused = [] }) {
+  const counts = [`새로 올린 사진 ${done}장`, skipped && `이미 있던 사진 ${skipped}장`, failed.length && `못 올린 사진 ${failed.length}장`,
+    refused.length && `올릴 수 없는 파일 ${refused.length}개`].filter(Boolean).join(', ');
+  const then = failed.length ? ' 이 화면을 닫지 말고 [못 올린 사진만 다시 올리기]를 눌러 주세요.'
+    : done ? ' 분석은 PC가 해요. 이 화면을 닫아도 돼요.' : refused.length ? ' 이 화면을 닫아도 돼요.' : '';
   return `올리기를 마쳤어요. ${counts}.${then}`;
 }
 
 // The whole list is megabytes: only when it changed, and not often while the analysis keeps changing it
-export const listDue = ({ rev, have, waiting, since }) => rev !== have && (!waiting || since >= 30_000);
+// empty: nothing is on the page to move or to lose, so it is filled at once
+export const listDue = ({ rev, have, waiting, since, empty = false }) => rev !== have && (empty || !waiting || since >= 30_000);
 
 // Photos newer than what is on the page wait to be asked for: they come first, and would move what is under the finger.
 // top: the newest number on the page, null before there is one
