@@ -35,8 +35,9 @@ function ownerCheck(name, who, file) {
   };
 }
 
-// -> { handle(req, res) -> true when it was a photo request, stop: null unless running }
-export async function openPhotos({ owner, dir, url, model, who, busy, mayView, page }) {
+// -> { handle(req, res) -> true when it was a photo request, stop: null unless running, isOwner(cookie header): only then }
+// view: what calls show (view.js), which gets the photos and the model here
+export async function openPhotos({ owner, dir, url, model, who, busy, mayView, page, view }) {
   owner = owner?.trim();
   if (!owner) return { handle: answer(404), stop: null };
   const unavailable = e => console.log(`photos unavailable: ${e.code ?? e.name}`);
@@ -47,14 +48,19 @@ export async function openPhotos({ owner, dir, url, model, who, busy, mayView, p
       const [{ createStore }, { createWorker }, { createAi }, { createImaging }] = await Promise.all(
         ['./store.js', './worker.js', './ai.js', './imaging.js'].map(m => import(m)));
       const store = createStore(dir);
-      const worker = createWorker({ store, ai: createAi({ url, model }), busy });
+      const ai = createAi({ url, model });
+      const worker = createWorker({ store, ai, busy });
+      const isOwner = ownerCheck(owner, who, join(dir, 'owner'));
       const handle = createPhotoHttp({ store, worker, imaging: createImaging(), known, mayView, page,
-        isOwner: ownerCheck(owner, who, join(dir, 'owner')),
+        isOwner,
         freeBytes: () => { const s = statfsSync(dir); return s.bavail * s.bsize; } });
       worker.start();
+      view?.open({ store, ai, idle: worker.idle });
       console.log('photos on');
       // the photo being analysed is not waited for: it still wants a memo, and gets one after the next start
-      return { handle, stop: () => { worker.stop(); store.close(); } };
+      return { handle, stop: () => { worker.stop(); store.close(); },
+        // asked for every call's connection: a fault with the photos must not reach it
+        isOwner: cookie => { try { return isOwner(cookie); } catch { return false; } } };
     } catch (e) {
       unavailable(e);
       // nothing to show, so the name alone tells who may hear that

@@ -70,6 +70,12 @@ const RULES = {
   // for the log: by which of Android's volumes the other side is heard (web/app-sound.js)
   sound: [ANY, m => ['normal', 'call', 'other'].includes(m.mode) && typeof m.aec === 'boolean' && Array.isArray(m.uses) && m.uses.length <= 4 && m.uses.every(u => ['voice', 'media', 'ring', 'other'].includes(u))
     && (m.waited === undefined || (Number.isInteger(m.waited) && m.waited >= 0 && m.waited < 600_000)) && (m.repair === undefined || ['begins', 'done'].includes(m.repair))],
+  // the cat photos both look at (photos/view.js)
+  'photo-ask': [ANY, m => isStr(m.text, 200) && m.text.trim().length > 0],
+  'photo-drop': [ANY, m => isStr(m.key, 60) && m.key.length > 0],
+  'photo-more': [ANY, () => true],
+  'photo-open': [ANY, m => m.id === null || isInt(m.id, 1, Number.MAX_SAFE_INTEGER)],
+  'photo-close': [ANY, () => true],
   'geo-reply': [['customer'], m => isStr(m.id, 16) && typeof m.ok === 'boolean'
     && (!m.ok || (isNum(m.lat, -90, 90) && isNum(m.lng, -180, 180) && isNum(m.acc, 0, 1e7)))],
 };

@@ -22,12 +22,14 @@ const withoutPrivate = (m, alone) => {
 };
 let nextCallId = 1, nextFeed = 1;
 
-export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, keepMs = 30 * 60000, shareTimeoutMs = 15000, maxShares = 3, openInput = openInputPort, now = Date.now }) {
+export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, keepMs = 30 * 60000, shareTimeoutMs = 15000, maxShares = 3, openInput = openInputPort, now = Date.now, photos = null }) {
   const rooms = new Map();
   const over = new Set(); // ended by one of the two: a page that comes back late must not open them again
   const usedPorts = new Set();
   let activeShares = 0;
   const send = (conn, msg) => { if (conn) conn.send(JSON.stringify(msg)); };
+  // the cat photos (photos/view.js) are an extra: whatever is wrong with them, the call goes on
+  const withPhotos = fn => { try { return photos ? fn(photos) : undefined; } catch (e) { console.error('photos', e.code ?? 'error'); } };
   const safe = async (what, fn) => { try { await fn(); } catch (e) { console.error(what, e.message); } };
   let videoCtrl = null; // one handle for VideoRoom create/destroy, attached on first use
   const ctrl = () => (videoCtrl ??= janus.attach(VIDEOROOM).catch(e => { videoCtrl = null; throw e; }));
@@ -81,6 +83,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     if (room.media?.[other(role)]) send(conn, { type: 'peer-media', ...room.media[other(role)] });
     if (room.away[other(role)] && present(room, other(role))) send(conn, { type: 'peer-away', away: true });
     if (!resumed) send(room.conns[other(role)], { type: 'peer-joined' });
+    withPhotos(p => p.joined(room, conn, ROLES.every(r => present(room, r))));
     applyNet(room);
     // the other side may have (re)published while this one was away
     await callOp(room, () => subscribe(room, role));
@@ -108,6 +111,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
     if (room.screen[role] === on) return;
     room.screen[role] = on;
     room.drawn = false;
+    if (on) withPhotos(p => p.shared(room));
     console.log('screen', role, on ? 'shown' : 'over');
     lookStill(room, role);
     send(room.conns[other(role)], peerScreen(room, role));
@@ -131,6 +135,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
 
   async function leave(room, role, { dropped = false } = {}) {
     room.grace[role] = null;
+    withPhotos(p => p.left(room, role)); // first: the pictures are closed to them at once
     room.away[role] = false; // peer-left says it
     if (room.media) room.media[role] = null;
     if (room.sending) room.sending[role] = null;
@@ -400,6 +405,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
 
     const share = { port, handles: {}, containerId: null, agentConn: null, ready: false, stopped: false, kbps: STEPS[0].screen };
     room.share = share;
+    withPhotos(p => p.shared(room));
     usedPorts.add(port);
     activeShares++;
     share.timer = setTimeout(() => stopShare(room, share, 'timeout'), shareTimeoutMs);
@@ -485,6 +491,11 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
       await end(room, role);
     },
     isOver: id => over.has(id),
+    // may that browser have this cat photo: the customer's, in the room at this moment, for what the call shows. guest: auth.js guestOf
+    mayView(id, guest, photoId) {
+      const room = rooms.get(id), conn = room?.conns.customer;
+      return Boolean(guest && conn && conn.guest === guest && present(room, 'agent') && withPhotos(p => p.shows(room, photoId)));
+    },
     occupied: (id, role) => Boolean(rooms.get(id)?.conns[role]),
     async onClientMessage(conn, msg) {
       if (msg.type === 'join') { console.log('join', msg.room, msg.role, msg.resume ? 'resume' : ''); if (!conn.room) await join(conn, msg); return; }
@@ -533,7 +544,7 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
         case 'screen-trouble': return console.log('screen', conn.role, 'trouble', JSON.stringify(msg.detail));
         case 'screen-sends': return console.log('screen', conn.role, 'sends', JSON.stringify(msg.detail));
         case 'screen-marks': return setMarks(room, conn.role, msg.on);
-        case 'screen-publish': return callOp(room, () => publishScreen(room, conn.role, msg.jsep, msg.n));
+        case 'screen-publish': withPhotos(p => p.shared(room)); return callOp(room, () => publishScreen(room, conn.role, msg.jsep, msg.n));
         case 'share-start': return startShare(room);
         case 'share-stop': return share && stopShare(room, share);
         case 'share-answer':
@@ -546,6 +557,9 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
           if (share?.ready) send(share.agentConn, msg);
           return;
         case 'file-reply': return toBrowser(room, conn.role, msg);
+        case 'photo-ask': case 'photo-drop': case 'photo-more': case 'photo-open': case 'photo-close':
+          withPhotos(p => p.onMessage(room, conn, msg)); // not waited for: the model may take a minute
+          return;
       }
     },
 

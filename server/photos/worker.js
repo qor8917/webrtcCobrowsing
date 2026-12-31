@@ -128,6 +128,8 @@ export function createWorker({ store, ai, busy, everyMs = 3000 }) {
       clearTimeout(timer);
       return step ?? Promise.resolve();
     },
+    // resolves when the photo in progress is done: only then is the model free for a question
+    idle: () => step ?? Promise.resolve(),
     state() {
       try { waiting = store.waiting(); } catch { /* the last known; stuck says the rest */ }
       return { waiting, working, aiDown: aiDown && waiting > 0, stuck };

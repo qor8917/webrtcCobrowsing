@@ -100,3 +100,15 @@ for (const path of ['/ws', '/agent']) {
     good.close();
   });
 }
+
+test('a connection is the photo owner\'s only when the cookie says so', async () => {
+  const s = http.createServer(); attachClientSockets(s, rooms, { isAgent: () => true, guestOf: () => 'g', isOwner: cookie => cookie === 'owner=1' });
+  await new Promise(r => s.listen(0, '127.0.0.1', r)); servers.push(s);
+  for (const [headers, want] of [[{ cookie: 'owner=1' }, true], [{}, false]]) {
+    const w = await openUrl(`ws://127.0.0.1:${s.address().port}/ws`, headers), reply = new Promise(r => w.once('message', r));
+    w.send(JSON.stringify({ type: 'join', room: 'r', role: 'agent' }));
+    await reply;
+    assert.equal(conns.at(-1).isOwner, want);
+    w.close();
+  }
+});

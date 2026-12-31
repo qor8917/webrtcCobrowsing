@@ -191,3 +191,14 @@ test('why a phone could not show its screen, for the log', () => {
   assert.ok(validateClient({ type: 'screen-sends', detail: 'H264 1280x576' }, 'customer'));
   assert.ok(!validateClient({ type: 'screen-sends', detail: 5 }, 'customer'));
 });
+test('photos in a call: a question of 1 to 200 letters, a chip, a photo by its number', () => {
+  for (const role of ['agent', 'customer']) {
+    const ok = m => validateClient(m, role);
+    for (const [text, want] of [['나비 하품', true], ['가'.repeat(200), true], ['가'.repeat(201), false], ['', false], [' \n', false], [undefined, false], [['가'], false]]) assert.equal(ok({ type: 'photo-ask', text }), want);
+    for (const [key, want] of [['cats:나비', true], ['when', true], ['', false], ['x'.repeat(61), false], [1, false]]) assert.equal(ok({ type: 'photo-drop', key }), want);
+    for (const [id, want] of [[1, true], [null, true], [0, false], [1.5, false], ['1', false], [undefined, false]]) assert.equal(ok({ type: 'photo-open', id }), want);
+    for (const type of ['photo-more', 'photo-close']) assert.equal(ok({ type }), true);
+  }
+  for (const type of ['photo-more', 'photo-close']) assert.equal(validateClient({ type }, null), false);
+  assert.equal(INPUT_TYPES.has('photo-ask'), false);
+});

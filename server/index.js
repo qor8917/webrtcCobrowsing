@@ -15,6 +15,7 @@ import { createAppPush } from './fcm.js';
 import { createPhone } from './phone.js';
 import { createPhoneApi, createPush } from './phone-http.js';
 import { openPhotos } from './photos/setup.js';
+import { createPhotoView } from './photos/view.js';
 import { generateVAPIDKeys } from 'web-push';
 import { randomBytes } from 'node:crypto';
 
@@ -39,7 +40,8 @@ await docker.removeAllBrowsers().catch(e => console.error('cleanup', e.message))
 const pool = createPool({ docker, makeToken: () => randomBytes(16).toString('hex'), size: Number(process.env.POOL_SIZE ?? 2),
   startTimeoutMs: 60 * 1000, maxAgeMs: 30 * 60 * 1000 });
 // maxShares: GeForce drivers cap concurrent NVENC sessions; waiting containers don't encode, so they don't count
-const rooms = createRooms({ janus, ctrlHandle: await janus.attach(), docker, pool, shareTimeoutMs: 15000, maxShares: 3 });
+const photoView = createPhotoView(); // empty until the photos are open, below
+const rooms = createRooms({ janus, ctrlHandle: await janus.attach(), docker, pool, shareTimeoutMs: 15000, maxShares: 3, photos: photoView });
 
 // push services know this server by its key: with a new one every phone would have to turn on calls again
 const vapidFile = path.join(DATA_DIR, 'vapid.json');
@@ -59,7 +61,8 @@ const phoneApi = createPhoneApi({ phone, isAgent: auth.isAgent, publicKey: vapid
 // the family's cat photos, for the one agent named; nobody in a call: the model may use the graphics card
 const photos = await openPhotos({ owner: process.env.PHOTO_OWNER, dir: process.env.PHOTO_DIR || '/app/photos',
   url: process.env.PHOTO_AI_URL || 'http://photo-ai:11434', model: process.env.PHOTO_MODEL || 'qwen3-vl:8b-instruct-q4_K_M',
-  who: h => phone.who('agent', h), busy: () => rooms.inCall(), page: path.join(WEB_DIR, 'photos.html') });
+  who: h => phone.who('agent', h), busy: () => rooms.inCall(), view: photoView,
+  mayView: (room, cookie, id) => rooms.mayView(room, auth.guestOf(cookie), id), page: path.join(WEB_DIR, 'photos.html') });
 // without a handler Node, first in its container, ignores the stop and is killed ten seconds later
 if (photos.stop) for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { try { photos.stop(); } finally { process.exit(0); } });
 
@@ -71,7 +74,7 @@ const httpsServer = https.createServer(certs.options, (statik => async (req, res
   try { if (!await photos.handle(req, res) && !await phoneApi(req, res) && !await auth.gate(req, res)) statik(req, res); }
   catch (e) { console.error('request', e.message); res.destroy(); } // e.g. gone in the middle of a login
 })(serveStatic(WEB_DIR)));
-attachClientSockets(httpsServer, rooms, { isAgent: auth.isAgent, guestOf: auth.guestOf });
+attachClientSockets(httpsServer, rooms, { isAgent: auth.isAgent, guestOf: auth.guestOf, isOwner: photos.isOwner });
 
 httpsServer.listen(HTTPS_PORT, () => console.log(`https on ${HTTPS_PORT}`));
 

@@ -185,6 +185,7 @@ export function createStore(dir) {
     },
     idOf: sha => bySha.get(sha) ?? null,
     has: sha => bySha.get(sha) !== undefined,
+    isEmpty: () => q('SELECT 1 FROM photos LIMIT 1').get() === undefined,
     all: () => q('SELECT * FROM photos ORDER BY id').all().map(toPhoto),
     get,
     // how many want a memo, those to be analysed again among them
