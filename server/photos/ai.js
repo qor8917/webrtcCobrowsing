@@ -94,26 +94,78 @@ function readNames(question, cats) {
   return { found, rest };
 }
 
-// A time condition is kept only when the question has a word that can mean it: the model adds "this year" and
-// "today" to questions that say nothing about time.
-const WORDS_FOR = {
-  year: { this: /올\s*(?:해|봄|여름|가을|겨울|크리스마스)|금년|이번\s*(?:해|년)/, last: /(?<!재\s?)작년|(?<!지)지난\s*해|전년/, 'before-last': /재\s?작년|지지난\s*해/ },
-  season: { spring: /(?:^|[^\p{L}]|지난|작년|올|해|초|늦|이번)봄/u, summer: /여름/, autumn: /가을/, winter: /겨울/ },
+// Time words written plainly are read by code, as the names are: the model leaves them out, turns a year into
+// "this year", or calls a date an event and drops the date.
+const word = (words, tail) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})${tail ? `(?=(?:${tail})*(?![\\p{L}\\p{N}]))` : ''}`, 'gu');
+// what may follow a season or a day and leave it that word: "겨울에" is winter, "겨울잠" is not
+const AFTER = '날|철|에는|에도|에|은|는|이었\\p{L}{0,3}|였\\p{L}{0,3}|인가|이|의|도|쯤|때|부터|까지|사진|휴가|방학';
+// "3일 전", "3일 동안", "10년 된" count time, they do not name it
+const SPAN_AFTER = '\\s*(?:전|후|뒤|동안|간|째|만|마다|넘|이상|정도|내내|연속|된|차|살|생|\\d)';
+const season = name => word(`(?:(?:지난|이번|올|작년|재작년|초|늦|한)\\s?)?(?<!(?:을|를|해|쳐다|바라)\\s)${name}`, AFTER);
+const PLAIN = {
+  year: {
+    this: word('올\\s?(?:해|봄|여름|가을|겨울|크리스마스)|금년|이번\\s?(?:해|년)'),
+    last: word('(?<!재\\s)(?:작년|지난\\s?해)'),
+    'before-last': word('재\\s?작년|지지난\\s?해'),
+  },
+  season: { spring: season('봄'), summer: season('여름'), autumn: season('가을'), winter: season('겨울') },
+  event: { christmas: word('크리스마스(?!\\s*(?:트리|장식|모자|옷|양말|선물))|크리스마쓰|성탄|[Xx]-?mas|[Cc]hristmas'), 'new-year': word('새해|신정', `${AFTER}|첫날`) },
+  rel: {
+    today: word('오늘'), yesterday: word('어제|어젯|어저께'), 'this-week': word('이번\\s?주|금주'), 'last-week': word('(?:지난|저번)\\s?주'),
+    'this-month': word('이번\\s?달|이달'), 'last-month': word('(?:지난|저번)\\s?달(?!리)'),
+  },
+};
+const KOREAN_MONTHS = ['일', '이', '삼', '사', '오', '유', '칠', '팔', '구', '시', '십일', '십이'];
+const MONTH = '(1[0-2]|0?[1-9])', DAY = '(3[01]|[12]\\d|0?[1-9])';
+const FULL_DATE = new RegExp(`(?<!\\d)(19\\d\\d|20\\d\\d)\\s?([-./])\\s?${MONTH}\\s?\\2\\s?${DAY}(?!\\d)`, 'g');
+const SLASH_DATE = new RegExp(`(?<![\\d/.])${MONTH}/${DAY}(?![\\d/.])`, 'g');
+const FRACTIONS = ['1/2', '1/3', '2/3', '1/4', '3/4']; // read as parts of something, never as days of January to March
+
+// every value the question states for each field
+function readTimes(question) {
+  const read = Object.fromEntries(['year', ...Object.keys(SPAN)].map(k => [k, new Set()]));
+  const add = (key, value) => read[key].add(value);
+  const all = pattern => [...question.matchAll(pattern)];
+  for (const [key, values] of Object.entries(PLAIN)) {
+    for (const [value, pattern] of Object.entries(values)) if (question.search(pattern) >= 0) add(key, value);
+  }
+  for (const [, y, , m, d] of all(FULL_DATE)) { add('year', +y); add('month', +m); add('day', +d); }
+  for (const [date, m, d] of all(SLASH_DATE)) if (!FRACTIONS.includes(date)) { add('month', +m); add('day', +d); }
+  for (const [, y] of all(new RegExp(`(?<!\\d)(\\d{4}|\\d{2})\\s?년(?!${SPAN_AFTER})`, 'g'))) {
+    const year = y.length === 4 ? +y : +y >= 90 ? 1900 + +y : 2000 + +y;
+    if (year >= 1990 && year <= 2100) add('year', year);
+  }
+  for (const [, m] of all(new RegExp(`(?<!\\d)${MONTH}\\s?월(?!\\s?요일)`, 'g'))) add('month', +m);
+  for (const [, m] of all(word(`(${KOREAN_MONTHS.join('|')})월`, `${AFTER}|달`))) add('month', KOREAN_MONTHS.indexOf(m) + 1);
+  for (const [, d] of all(new RegExp(`(?<!\\d)${DAY}\\s?일(?!${SPAN_AFTER})(?=(?:날|에는|에도|에|은|는|이|의|도|자|쯤|경|부터|까지|사진)*(?![\\p{L}\\p{N}]))`, 'gu'))) add('day', +d);
+  return read;
+}
+
+// What the model may still say when code read nothing: a typo ("크리스마수") or a way of putting it not listed
+// above, and only with something in the question that can mean it. Months, days and seasons come from code alone.
+const GROUNDS = {
+  year: { this: /올\s*해|금년|이번\s*(?:해|년)/, last: /(?<!재\s?)작년|(?<!지)지난\s*해|전년/, 'before-last': /재\s?작년|지지난\s*해/ },
   event: { christmas: /크리스|성탄|x-?mas|christmas/i, 'new-year': /새해|신정|(?<!\d)0?1\s*월\s*0?1\s*일/ },
   rel: {
     today: /오늘/, yesterday: /어제|어젯/, 'this-week': /이번\s*주|금주/, 'last-week': /(?<!지)(?:지난|저번)\s*주/,
-    'this-month': /이번\s*달|(?<!\p{L})이달/u, 'last-month': /(?<!지)(?:지난|저번)\s*달/,
+    'this-month': /이번\s*달|(?<!\p{L})이달/u, 'last-month': /(?<!지)(?:지난|저번)\s*달(?!리)/,
   },
 };
-const MONTHS = ['일', '이', '삼', '사', '오', '유', '칠', '팔', '구', '시', '십일', '십이'];
+const grounded = (question, key, value) => key === 'year' && typeof value === 'number'
+  ? new RegExp(`(?<!\\d)${value}(?!\\d|\\s?년)`).test(question)
+  : !!GROUNDS[key]?.[value]?.test(question);
 
-function says(question, key, value) {
-  if (key === 'month') return new RegExp(`(?<!\\d)0?${value}\\s*월|(?<!십)${MONTHS[value - 1]}월`).test(question);
-  if (key === 'day') return new RegExp(`(?<!\\d)0?${value}\\s*일`).test(question);
-  if (key === 'year' && typeof value === 'number') {
-    return new RegExp(`(?<!\\d)(?:${value}(?!\\d)|${String(value % 100).padStart(2, '0')}\\s*년)`).test(question);
+// What code read wins. Two different readings of one field ("작년이랑 올해") give no condition on it.
+function toWhen(w, question) {
+  const said = isObject(w) ? w : {};
+  const inRange = Number.isInteger(said.year) && said.year >= 1990 && said.year <= 2100;
+  const model = { year: YEARS.includes(said.year) || inRange ? said.year : null };
+  for (const [k, v] of Object.entries(SPAN)) model[k] = v.includes(said[k]) ? said[k] : null;
+  const when = {};
+  for (const [k, read] of Object.entries(readTimes(question))) {
+    when[k] = read.size ? read.size > 1 ? null : [...read][0] : grounded(question, k, model[k]) ? model[k] : null;
   }
-  return WORDS_FOR[key][value].test(question);
+  return Object.values(when).some(v => v !== null) ? when : null;
 }
 
 // Both return undefined for an answer that does not fit.
@@ -128,15 +180,6 @@ function toMemo(a, cats) {
     })),
     place: text(a.place), note: text(a.note),
   };
-}
-
-function toWhen(w, question) {
-  if (!isObject(w)) return null;
-  const inRange = Number.isInteger(w.year) && w.year >= 1990 && w.year <= 2100;
-  const when = { year: YEARS.includes(w.year) || inRange ? w.year : null };
-  for (const [k, v] of Object.entries(SPAN)) when[k] = v.includes(w[k]) ? w[k] : null;
-  for (const [k, v] of Object.entries(when)) if (v !== null && !says(question, k, v)) when[k] = null;
-  return Object.values(when).some(v => v !== null) ? when : null;
 }
 
 function toQuery(a, cats, question) {

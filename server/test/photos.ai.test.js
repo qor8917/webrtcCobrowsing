@@ -87,14 +87,11 @@ const none = { year: null, month: null, day: null, season: null, event: null, re
 const whenFor = async (question, when) => (await setup({ ...query, cats: [], when }).ai.understand(question, cats)).when;
 
 test('understand: when keeps only what fits, and is null when nothing does', async () => {
-  // every word is there, so that only the values decide
-  const all = '1989년 2101년 26년 1990년 2100년 2024년 올해 12월 31일 겨울 지난주';
-  const when = w => whenFor(all, w);
-  assert.deepEqual(await when({ year: 2024, month: 12, day: 31, season: 'winter', rel: 'last-week' }), { ...none, year: 2024, month: 12, day: 31, season: 'winter', rel: 'last-week' });
+  const when = w => whenFor('사진', w);
   assert.equal(await when({ year: 'next', month: 13, day: 0, season: 'rainy', event: 'birthday', rel: 'tomorrow' }), null);
   assert.equal(await when({ ...none }), null);
-  for (const year of [1989, 2101, 26, -1, 2024.5]) assert.equal(await when({ year }), null);
-  for (const year of [1990, 2100]) assert.deepEqual(await when({ year }), { ...none, year });
+  for (const year of [1989, 2101, 26, -1, 2024.5]) assert.equal(await whenFor(`${year} 사진`, { year }), null);
+  for (const year of [1990, 2100]) assert.deepEqual(await whenFor(`${year} 사진`, { year }), { ...none, year });
   assert.equal(await when('작년'), null);
   assert.equal(await when(undefined), null);
 });
@@ -121,13 +118,61 @@ test('understand: a time condition stays only when the question has a word for i
     for (const [k, values] of Object.entries(table)) {
       for (const [v, questions] of Object.entries(values)) {
         for (const q of questions) {
-          assert.deepEqual(await whenFor(`${q} 사진`, { [k]: value(k, v) }), kept ? { ...none, [k]: value(k, v) } : null, `${q}: ${k} ${v}`);
+          const got = await whenFor(`${q} 사진`, { [k]: value(k, v) });
+          assert.equal(got?.[k] === value(k, v), kept, `${q}: ${k} ${v}`);
         }
       }
     }
   }
   assert.equal(await whenFor('나비 하품', { year: 'this', rel: 'today' }), null);
   assert.deepEqual(await whenFor('작년 크리스마스', { year: 'last', season: 'winter', event: 'christmas', month: 12 }), { ...none, year: 'last', event: 'christmas' });
+});
+
+// what code reads by itself, the model saying nothing
+const reads = async table => {
+  for (const [question, when] of table) assert.deepEqual(await whenFor(question, null), when && { ...none, ...when }, question);
+};
+
+test('understand: a year written in the question is read by code', () => reads([
+  ['올해 사진', { year: 'this' }], ['금년에 찍은 거', { year: 'this' }], ['올 해 사진', { year: 'this' }],
+  ['작년 사진', { year: 'last' }], ['지난해에', { year: 'last' }], ['지난 해 사진', { year: 'last' }],
+  ['재작년 사진', { year: 'before-last' }], ['재 작년', { year: 'before-last' }], ['지지난해', { year: 'before-last' }],
+  ['2024년 사진', { year: 2024 }], ['2024 년', { year: 2024 }], ['24년 사진', { year: 2024 }], ['05년에', { year: 2005 }], ['99년', { year: 1999 }],
+  ['3년 전 사진', null], ['10년 전', null], ['15년 된 고양이', null], ['12년 동안', null], ['1234년', null], ['24시 내내', null],
+]));
+
+test('understand: month and day written in the question are read by code', () => reads([
+  ['12월 25일 사진', { month: 12, day: 25 }], ['12월25일', { month: 12, day: 25 }], ['12/25', { month: 12, day: 25 }], ['03/05에 찍은 거', { month: 3, day: 5 }],
+  ['2024/12/25', { year: 2024, month: 12, day: 25 }], ['2024-03-05 사진', { year: 2024, month: 3, day: 5 }], ['2024.3.5', { year: 2024, month: 3, day: 5 }],
+  ['3월 사진', { month: 3 }], ['3월에', { month: 3 }], ['12월달', { month: 12 }], ['유월', { month: 6 }], ['시월에', { month: 10 }], ['십이월', { month: 12 }],
+  ['25일 사진', { day: 25 }], ['25일에 찍은', { day: 25 }], ['5 일날', { day: 5 }],
+  // not dates: how long ago or for how long, how often, a half, round the clock
+  ['2일 전', null], ['3일 동안', null], ['3일째 자', null], ['2일 만에', null], ['1일 1식', null], ['3개월 된', null], ['24시', null], ['24/7', null],
+  ['1/2 크기', null], ['1/2만 나온', null], ['3/4 보이는', null], ['13월', null], ['32일', null], ['3일본', null],
+]));
+
+test('understand: events, seasons and days near now are read from their plain words', () => reads([
+  ['크리스마스 사진', { event: 'christmas' }], ['성탄절에', { event: 'christmas' }], ['크리스마스 이브', { event: 'christmas' }], ['크리스마스이브에', { event: 'christmas' }],
+  ['새해 사진', { event: 'new-year' }], ['신정에', { event: 'new-year' }], ['설날 사진', null], ['신정동에서', null],
+  ['봄 사진', { season: 'spring' }], ['여름에', { season: 'summer' }], ['가을쯤', { season: 'autumn' }], ['겨울사진', { season: 'winter' }],
+  ['지난봄에', { season: 'spring' }], ['작년겨울에', { year: 'last', season: 'winter' }], ['올여름', { year: 'this', season: 'summer' }], ['겨울이었나', { season: 'winter' }],
+  ['해봄', null], ['쳐다봄', null], ['창밖을 봄', null], ['겨울잠 자듯', null], ['가을이네', null],
+  ['오늘 사진', { rel: 'today' }], ['어제', { rel: 'yesterday' }], ['어젯밤에', { rel: 'yesterday' }], ['이번 주', { rel: 'this-week' }], ['이번주말', { rel: 'this-week' }],
+  ['지난주에', { rel: 'last-week' }], ['저번 주', { rel: 'last-week' }], ['이번 달', { rel: 'this-month' }], ['지난달', { rel: 'last-month' }],
+  ['지지난주', null], ['지난 달리기', null],
+]));
+
+test('understand: what code reads wins over the model, and two readings of one thing are no condition', async () => {
+  assert.deepEqual(await whenFor('12월 25일 사진', { event: 'christmas' }), { ...none, month: 12, day: 25 });
+  assert.deepEqual(await whenFor('올해 새해', { event: 'new-year' }), { ...none, year: 'this', event: 'new-year' });
+  assert.deepEqual(await whenFor('작년 3월', { year: 'this', month: 4, day: 3 }), { ...none, year: 'last', month: 3 });
+  assert.equal(await whenFor('2일 전 사진', { day: 2 }), null);
+  assert.equal(await whenFor('창밖을 봄', { season: 'spring' }), null);
+  assert.equal(await whenFor('10년 전', { year: 2010 }), null);
+  // a typo code does not know: the model's word is taken if the question has something for it
+  assert.deepEqual(await whenFor('크리스마수 사진', { event: 'christmas' }), { ...none, event: 'christmas' });
+  assert.equal(await whenFor('작년이랑 올해 사진', { year: 'this' }), null);
+  assert.deepEqual(await whenFor('3월 말고 4월 25일', { month: 3 }), { ...none, day: 25 });
 });
 
 test('understand: "기타" and "모름" are never a condition', async () => {
