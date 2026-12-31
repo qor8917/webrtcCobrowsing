@@ -35,6 +35,31 @@ function parse(bytes, reference) {
   return { image: reference ? copies[0] : { ext: head.ext, takenOn: head.takenOn, large: copies[0], thumb: copies[1] } };
 }
 
+// Reads an answer piece by piece: null until it is all here. Each piece is copied into one block, or a child that sends
+// a byte at a time would have us keep millions of them. The block grows with what has come, never past what was announced.
+export function answerReader(reference) {
+  let block = Buffer.alloc(0), size = 0, need = 4;
+  const read = chunk => {
+    const end = size + chunk.length;
+    if (end > MAX_ANSWER) throw new Error('bad answer');
+    if (end > block.length) {
+      const bigger = Buffer.allocUnsafe(Math.max(end, Math.min(Math.max(2 * block.length, 4096), need)));
+      block.copy(bigger, 0, 0, size);
+      block = bigger;
+    }
+    chunk.copy(block, size);
+    size = end;
+    while (size >= need) {
+      const said = parse(block.subarray(0, size), reference);
+      if (typeof said !== 'number') return said;
+      need = said;
+    }
+    return null;
+  };
+  read.held = () => block.length;
+  return read;
+}
+
 // Errors: 'not an image' and 'too many pixels' are about the file; 'too heavy' (time, memory, it died or talked
 // nonsense) and 'busy' (it did not start) are ours.
 // maxData: all the memory the process may write to. A 50 MP HEIC needs about 1.5 GB.
@@ -57,7 +82,8 @@ export function createImaging({ script = fileURLToPath(new URL('./image-child.js
       // the pipe goes too: nothing that still holds it may keep the place taken
       const kill = () => { child.kill('SIGKILL'); child.stdio?.[3]?.destroy(); };
       const timer = setTimeout(kill, timeoutMs);
-      let answer, chunks = [], size = 0, need = 4;
+      let answer;
+      const read = answerReader(reference);
       running.add(kill);
       // prlimit, nice and setpriv say 126 or 127 when the next one cannot be run
       const gone = code => {
@@ -72,19 +98,8 @@ export function createImaging({ script = fileURLToPath(new URL('./image-child.js
       child.stdin?.end(bytes);
       child.stdio?.[3]?.on('error', () => {}).on('data', chunk => {
         if (answer) return;
-        chunks.push(chunk);
-        size += chunk.length;
-        if (size > MAX_ANSWER) return kill();
-        if (size < need) return;
-        const all = Buffer.concat(chunks);
-        chunks = [all];
-        let said;
-        try { said = parse(all, reference); } catch { return kill(); }
-        if (typeof said === 'number') need = said;
-        else {
-          answer = said;
-          kill(); // nothing left to wait for, and the native libraries need no tidy end
-        }
+        try { answer = read(chunk); } catch { return kill(); }
+        if (answer) kill(); // nothing left to wait for, and the native libraries need no tidy end
       });
     });
   }

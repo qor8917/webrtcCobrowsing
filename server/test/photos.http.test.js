@@ -11,13 +11,15 @@ import { createPhone } from '../phone.js';
 import { createStore } from '../photos/store.js';
 import { createPhotoHttp } from '../photos/http.js';
 import { createAi } from '../photos/ai.js';
-import { createImaging } from '../photos/imaging.js';
+import { answerReader, createImaging } from '../photos/imaging.js';
 import { openPhotos } from '../photos/setup.js';
 import { serveStatic } from '../static.js';
 
 const OWNER = 'who=owner', OTHER = 'who=other', SHARED = 'agent=shared', CUSTOMER = 'customer_id=x';
 const sha = b => createHash('sha256').update(b).digest('hex');
 const folder = t => { const d = mkdtempSync(join(tmpdir(), 'photos-')); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
+// for the stand-in decoders: run as root, they are nobody, and must read their script and write their notes
+const shared = t => { const d = folder(t); chmodSync(d, 0o777); return d; };
 const picture = (color = '#a40', format = 'jpeg', width = 800, height = 600) =>
   sharp({ create: { width, height, channels: 3, background: color } }).withExif({ IFD2: { DateTimeOriginal: '2025:12-25 10:00:00' } })[format]().toBuffer();
 const cat = (name, more = {}) => ({ name, nicknames: [], looks: '검은 털', ...more });
@@ -268,7 +270,7 @@ const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0]);
 `;
 const script = code => `${SPEAK}process.stdin.on('end', () => { ${code} }); process.stdin.resume();`;
 function child(t, code, options = {}) {
-  const file = join(folder(t), 'child.mjs');
+  const file = join(shared(t), 'child.mjs');
   writeFileSync(file, script(code));
   const imaging = createImaging({ script: file, ...options });
   t.after(() => imaging.close());
@@ -278,7 +280,7 @@ const alive = pid => { try { return readFileSync(`/proc/${pid}/stat`, 'utf8').sp
 const until = async check => { for (let i = 0; i < 100 && !check(); i++) await new Promise(r => setTimeout(r, 50)); return check(); };
 
 test('푸는 프로세스가 죽거나 멈추거나 스스로 끝나거나 메모리를 다 써도 그 올리기만 503이고, 바로 다음은 된다', async t => {
-  const pids = join(folder(t), 'pid');
+  const pids = join(shared(t), 'pid');
   const note = `writeFileSync(${JSON.stringify(pids)}, String(process.pid));`;
   const bad = {
     killed: child(t, `${note} process.kill(process.pid, 'SIGKILL');`),
@@ -328,16 +330,66 @@ test('푸는 프로세스가 엉뚱한 말을 해도 서버는 살고 그 올리
   const good = createImaging();
   let current;
   const { upload, store } = await setup(t, { imaging: { photo: b => current.photo(b) } });
+  const ran = join(shared(t), 'ran');
   let n = 0;
   for (const [what, code] of Object.entries(bad)) {
-    current = child(t, code, { timeoutMs: 10_000 });
+    current = child(t, `writeFileSync(${JSON.stringify(ran)}, ${JSON.stringify(what)}); ${code}`, { timeoutMs: 10_000 });
     const bytes = await picture(`#${(++n * 13).toString(16).padStart(2, '0')}0000`);
     const r = await upload(bytes);
     assert.deepEqual([r.status, r.body], [503, { error: 'too-heavy' }], what);
+    assert.equal(readFileSync(ran, 'utf8'), what);
     assert.equal(store.all().length, n - 1, what);
     current = good;
     assert.equal((await upload(bytes)).status, 200, what);
   }
+});
+
+// an answer as a child writes it
+const told = (head, ...blobs) => {
+  const json = Buffer.from(JSON.stringify(head)), length = Buffer.alloc(4);
+  length.writeUInt32BE(json.length);
+  return Buffer.concat([length, json, ...blobs]);
+};
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 7, 8, 9]);
+
+test('답은 어디서 끊겨 와도 같고, 읽는 쪽은 받은 조각을 붙들지 않는다', () => {
+  const photo = told({ ext: 'jpg', takenOn: '2025-12-25', large: 6, thumb: 4 }, JPEG, JPEG.subarray(0, 4));
+  const wanted = { image: { ext: 'jpg', takenOn: '2025-12-25', large: JPEG, thumb: JPEG.subarray(0, 4) } };
+  for (const [bytes, reference, answer] of [[photo, false, wanted], [told({ reference: 6 }, JPEG), true, { image: JPEG }], [told({ failed: 'too heavy' }), false, { failed: 'too heavy' }]]) {
+    for (let cut = 0; cut <= bytes.length; cut++) {
+      const read = answerReader(reference);
+      const first = read(Buffer.from(bytes.subarray(0, cut)));
+      assert.deepEqual(first ?? read(Buffer.from(bytes.subarray(cut))), answer, `cut at ${cut}`);
+    }
+    // one byte at a time, and the piece is the sender's again as soon as it is read
+    const read = answerReader(reference);
+    let got = null;
+    for (const byte of bytes) {
+      const piece = Buffer.from([byte]);
+      got = read(piece);
+      piece[0] = 0;
+    }
+    assert.deepEqual(got, answer);
+  }
+});
+
+test('한 바이트씩 수천 번 와도 들고 있는 것은 받은 만큼이고, 말한 크기를 미리 잡지 않는다', () => {
+  const head = told({ ext: 'jpg', takenOn: null, large: 16 * 1024 ** 2, thumb: 4 * 1024 ** 2 });
+  const read = answerReader(false);
+  assert.equal(read(head), null);
+  assert.ok(read.held() <= 4096, `${read.held()}`);
+  const one = Buffer.from([1]);
+  for (let i = 1; i <= 20_000; i++) {
+    assert.equal(read(one), null);
+    assert.ok(read.held() <= 2 * (head.length + i) + 4096, `${read.held()} after ${i}`);
+  }
+  // never more room than was announced
+  const small = answerReader(true), said = told({ reference: 5000 });
+  small(said);
+  for (let i = 0; i < 4999; i++) small(one);
+  assert.equal(small.held(), said.length + 5000);
+  // and an answer longer than any can be is none
+  assert.throws(() => answerReader(false)(Buffer.alloc(21 * 1024 ** 2)));
 });
 
 test('5천만 화소가 넘는 진짜 사진은 그렇다고 알려 준다', async t => {
@@ -354,7 +406,7 @@ test('5천만 화소가 넘는 진짜 사진은 그렇다고 알려 준다', asy
 });
 
 test('자리는 프로세스가 끝난 뒤에야 비고, 서버가 멈추면 같이 끝난다', async t => {
-  const pids = join(folder(t), 'pid');
+  const pids = join(shared(t), 'pid');
   const hang = child(t, `writeFileSync(${JSON.stringify(pids)}, String(process.pid)); for (;;) {}`);
   const { upload } = await setup(t, { imaging: hang });
   const first = upload(await picture());
@@ -367,7 +419,7 @@ test('자리는 프로세스가 끝난 뒤에야 비고, 서버가 멈추면 같
 });
 
 test('서버가 죽으면 멈춰 있던 프로세스도 남지 않는다', async t => {
-  const dir = folder(t), pids = join(dir, 'pid'), stuck = join(dir, 'child.mjs'), parent = join(dir, 'parent.mjs');
+  const dir = shared(t), pids = join(dir, 'pid'), stuck = join(dir, 'child.mjs'), parent = join(dir, 'parent.mjs');
   writeFileSync(stuck, script(`writeFileSync(${JSON.stringify(pids)}, String(process.pid)); for (;;) {}`));
   writeFileSync(parent, `import { createImaging } from ${JSON.stringify(new URL('../photos/imaging.js', import.meta.url).href)}; createImaging({ script: ${JSON.stringify(stuck)} }).photo(Buffer.from('x')).catch(() => {});`);
   const server = spawn(process.execPath, [parent], { stdio: 'ignore' });
