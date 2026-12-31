@@ -1,7 +1,7 @@
 // What the phone page needs besides its own buttons.
 
 // Our own app (app/) shows these pages and says so in the browser's name.
-export const appVersion = ua => Number(/\bCobrowseApp\/(\d+)/.exec(ua)?.[1] ?? 0); // 2: opens the phone's settings when told to, 3: says what the phone allows, 5: rings for the page and says by which volume a call is heard
+export const appVersion = ua => Number(/\bCobrowseApp\/(\d+)/.exec(ua)?.[1] ?? 0); // 2: opens the phone's settings when told to, 3: says what the phone allows, 5: rings for the page, 6: makes the sounds of dialling and hanging up and says by which volume a call is heard
 export const inApp = ua => /\bCobrowseApp\/\d/.test(ua);
 
 // In-app browsers (Naver, KakaoTalk, ...) get no notifications: the same page in Chrome, or null when this one will do.
@@ -71,6 +71,41 @@ export function createRinger(Audio = globalThis.AudioContext, bell = null) {
     unlock() { audio ??= new Audio(); audio.resume(); },
     start() { audio ??= new Audio(); if (audio.state !== 'running') return false; if (!timer) { beep(); timer = setInterval(beep, 2000); } return true; },
     stop() { clearInterval(timer); timer = null; navigator.vibrate?.(0); },
+  };
+}
+
+// What the caller hears until the other side answers, and what both hear when a call is over. Our app makes them, by the call's
+// volume. Nothing else on Android may: a sound of the page just before a call leaves a media output behind, which the other
+// side's voice would then go by (sound-gate.js).
+// The tunes, struck softly as on a marimba: [Hz, when (ms)]. The app gets them from here (since 0.8.14), so another tune needs no new app.
+const TUNES = {
+  dial: { notes: [[523.25, 0], [783.99, 210], [659.26, 420], [1046.5, 630]], every: 3000 },
+  end: { notes: [[783.99, 0], [659.26, 150], [523.25, 300]] },
+};
+export function createTones({ ua = globalThis.navigator?.userAgent ?? '', post = m => globalThis.CobrowseApp.postMessage(JSON.stringify(m)), Audio = globalThis.AudioContext } = {}) {
+  if (appVersion(ua) >= 6) { const tell = kind => () => post({ type: 'tone', kind, ...TUNES[kind] }); return { native: true, dial: tell('dial'), off: tell('off'), end: tell('end') }; }
+  if (/Android/.test(ua) || !Audio) return { native: false, dial() {}, off() {}, end() {} };
+  let audio, timer;
+  // as Tones.kt does: the note, and two octaves above it a short knock
+  const strike = (hz, at, loud, long) => {
+    const g = audio.createGain(), o = audio.createOscillator(), t = audio.currentTime + at / 1000;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(loud, t + .006); g.gain.exponentialRampToValueAtTime(.0005, t + long);
+    o.frequency.value = hz;
+    o.connect(g); g.connect(audio.destination);
+    o.start(t); o.stop(t + long);
+  };
+  const play = ({ notes }) => { for (const [hz, at] of notes) { strike(hz, at, .16, 1.2); strike(hz * 4, at, .025, .15); } };
+  const off = () => { clearInterval(timer); timer = null; audio?.close(); audio = null; };
+  return {
+    native: false, off,
+    dial() {
+      if (timer) return;
+      off();
+      audio = new Audio();
+      play(TUNES.dial);
+      timer = setInterval(play, TUNES.dial.every, TUNES.dial);
+    },
+    end() { off(); audio = new Audio(); play(TUNES.end); },
   };
 }
 

@@ -632,16 +632,40 @@ test('Android: their voice starts once the microphone is on, their face at once'
   yes(); await c.ready;
   assert.ok(added.includes('audio'));
 });
-test('Android: refused, or no answer for long: their voice all the same', async t => {
+// a microphone that says nothing, for who gave none
+function silent(t, log = []) {
+  const was = globalThis.AudioContext;
+  globalThis.AudioContext = class { constructor(o) { this.o = o; } get sinkId() { return ''; } suspend() { log.push('suspend'); } close() { log.push('close'); }
+    createMediaStreamDestination() { log.push(this.o?.sinkId?.type); return { stream: { getTracks: () => [{ kind: 'audio', id: 'silence', stop() {} }] } }; } };
+  t.after(() => { globalThis.AudioContext = was; });
+  return log;
+}
+test('Android: refused: a silent microphone goes out first, then their voice is heard', async t => {
+  const log = silent(t);
   let no;
   const { c, added } = await hearing(t, () => new Promise((_, r) => { no = () => r(Object.assign(new Error('no'), { name: 'NotAllowedError' })); }));
+  assert.deepEqual([log, added], [[], ['video']]);
   no(); await c.ready;
+  assert.deepEqual(log, ['none'], 'it plays on no output of its own');
   assert.deepEqual(added, ['video', 'audio']);
+  assert.deepEqual(c.pub.transceivers.map(x => x.kind ?? x.track?.kind), ['audio']);
+  assert.equal(c.stream.getTracks().length, 0, 'the buttons still know that there is no microphone');
+  c.close(); assert.equal(log.at(-1), 'close');
 });
-test('Android: the question is left open: their voice after a while', async t => {
-  const { added } = await hearing(t, () => new Promise(() => {}));
-  t.mock.timers.tick(59_000); assert.deepEqual(added, ['video']);
-  t.mock.timers.tick(2000); assert.deepEqual(added, ['video', 'audio']);
+test('Android: the question is left open: the silent microphone after ten seconds, and their voice', async t => {
+  const log = silent(t), { c, added } = await hearing(t, () => new Promise(() => {}));
+  t.mock.timers.tick(9900); assert.deepEqual([log, added], [[], ['video']]);
+  t.mock.timers.tick(200); await new Promise(r => setImmediate(r));
+  assert.deepEqual([log, added], [['none'], ['video', 'audio']]);
+  assert.deepEqual(c.pub.transceivers.map(x => x.kind ?? x.track?.kind), ['audio']);
+});
+test('Android: the answer comes after the silent microphone went out: the real one takes its place', async t => {
+  let yes;
+  const log = silent(t), { c } = await hearing(t, () => new Promise(r => { yes = r; }));
+  t.mock.timers.tick(10_100); await new Promise(r => setImmediate(r));
+  yes(); await c.ready;
+  assert.equal(log.at(-1), 'close');
+  assert.ok(c.pub.transceivers.length === 2 && c.stream.getTracks().length === 2);
 });
 test('Android: a connection given up meanwhile does not speak later', async t => {
   let yes;

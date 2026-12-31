@@ -23,6 +23,18 @@ void main() {
     ]);
   });
 
+  test('the page dials, and its call ends', () async {
+    const notes = [
+      [523, 0],
+      [784, 200],
+    ];
+    await sound.onMessage({'type': 'tone', 'kind': 'dial', 'notes': notes, 'every': 3000});
+    await sound.onMessage({'type': 'tone', 'kind': 'off'});
+    expect(asked.map((a) => a.$1), ['tone', 'tone']);
+    expect(asked.first.$2, {'kind': 'dial', 'notes': notes, 'every': 3000});
+    expect(asked.last.$2, {'kind': 'off', 'notes': null, 'every': null});
+  });
+
   test('the page rings and stops, and leaving it stops too', () async {
     await sound.onMessage({'type': 'bell', 'on': true});
     await sound.onMessage({'type': 'bell', 'on': false});

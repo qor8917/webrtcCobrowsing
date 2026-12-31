@@ -514,7 +514,8 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
         case 'media': setAway(room, conn.role, msg.hidden); room.sending = { ...room.sending, [conn.role]: msg }; lookStill(room, conn.role); return console.log('media', conn.role, msg.hidden ? 'page hidden,' : 'page shown,', `camera ${msg.camera},`,
           msg.sending ? 'sending,' : 'NOT sending,', msg.receiving ? 'receiving,' : 'NOT receiving,', msg.playing ? 'playing' : 'NOT playing', msg.self ? '' : '(own picture stands still)');
         case 'mend': return console.log('mend', conn.role, `opens the ${msg.how} again, the camera`, msg.source ? 'gives pictures' : 'gives none');
-        case 'sound': return console.log('sound', conn.role, `phone in ${msg.mode} mode, heard by`, msg.uses.join(' and ') || 'nothing', msg.aec ? '' : '(no echo canceller of its own)');
+        case 'sound': return console.log('sound', conn.role, `phone in ${msg.mode} mode, heard by`, msg.uses.join(' and ') || 'nothing', msg.aec ? '' : '(no echo canceller of its own)',
+          msg.waited === undefined ? '' : `(started ${msg.waited}ms after the microphone)`, msg.repair ? `(starting it again: ${msg.repair})` : '');
         case 'my-media': {
           const { asking, audio, video } = msg;
           room.media = { ...room.media, [conn.role]: { asking, audio, video } };

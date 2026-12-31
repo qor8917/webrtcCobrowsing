@@ -10,6 +10,8 @@ class Sound {
     switch (m['type']) {
       case 'bell':
         await _android.invokeMethod<void>('bell', m['on'] == true);
+      case 'tone':
+        await _android.invokeMethod<void>('tone', {'kind': m['kind'], 'notes': m['notes'], 'every': m['every']});
       case 'sound-look':
         final now = await _android.invokeMapMethod<String, Object?>('look');
         _tell({'type': 'sound', ...?now});

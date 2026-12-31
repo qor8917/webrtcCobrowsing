@@ -28,7 +28,7 @@ import { initCobrowse } from './cobrowse.js';
 import { initInput } from './input.js';
 import { createInputChannel } from './input-channel.js';
 import { initControls, initSmall, endCall, initNet, initAway, guardBack, askLeave, initMedia } from './ui.js';
-import { appVersion } from './phone.js';
+import { appVersion, createTones } from './phone.js';
 import { initTools } from './tools.js';
 import { startNet } from './net.js';
 import { startMediaWatch } from './media.js';
@@ -43,7 +43,8 @@ const $ = id => document.getElementById(id);
 let call = null;
 const phone = new URLSearchParams(location.search).has('phone'); // came from a call (phone.html)
 let joined = false;
-const leave = (by = 'me', title = '상담을 끝냈어요') => endCall({ sock, channel, call, unguard, title, ...(phone && { go: `phone.html?as=customer&over=${by}` }) });
+const tones = createTones();
+const leave = (by = 'me', title = '상담을 끝냈어요') => (joined && (tones.native || !phone) && tones.end(), endCall({ sock, channel, call, unguard, title, ...(phone && { go: `phone.html?as=customer&over=${by}` }) }));
 const withCall = initControls({ $, leave: askLeave({ title: '상담을 끝낼까요?', text: '상대 쪽도 함께 끝나요.', yes: '끝내기', no: '계속하기' }, () => leave()) });
 const small = initSmall({ $ });
 // Chromium only (Safari has none): the client hints the shared browser should send as this device
@@ -67,7 +68,9 @@ const sock = connect({ room, role: 'customer', onMessage: async m => {
   if (m.type === 'joined') { const d = device(); sendDevice(changed(d) ? d : lastDev); }
   for (const h of handlers) await h(m);
 } });
-const gate = createGate(); // everything that is heard waits here for the microphone
+let sound = null; // our app says by which volume the call is heard
+const askSound = appVersion(navigator.userAgent) >= 5 ? { ready: () => sound.ready(), gone: () => sound.gone() } : {};
+const gate = createGate(askSound); // everything that is heard waits here for the microphone
 const cb = initCobrowse({ gate, send: sock.send, role: 'customer', root: $('stage'), onSharing: on => {
   $('stage').classList.toggle('hidden', !on);
   small.set('sharing', on);
@@ -83,7 +86,7 @@ const channel = createInputChannel({ send: sock.send });
 handlers.push(channel.onMessage);
 const tools = initTools({ $, small, send: sock.send, draw: channel.send, cb, call: () => call, link: null }); // their own link lets in nobody else
 handlers.push(tools.onMessage);
-if (appVersion(navigator.userAgent) >= 5) startSound({ send: sock.send, call: () => call });
+if (appVersion(navigator.userAgent) >= 5) sound = startSound({ send: sock.send, call: () => call, onQuiet: () => cb.showToast('상대 소리가 작으면 폰의 미디어 볼륨을 키워 주세요') });
 const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'customer' });
 handlers.push(m => {
   if (m.type === 'editables') input.setEditables(m.items);

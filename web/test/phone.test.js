@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callKind, chromeLink, createRinger, days, timeOf } from '../phone.js';
+import { callKind, chromeLink, createRinger, createTones, days, timeOf } from '../phone.js';
 
 test('in-app browsers are sent to Chrome, with the whole link; Chrome itself stays', () => {
   const page = 'https://pc.ts.net:8443/phone.html?code=ab';
@@ -94,4 +94,41 @@ test('in our app the phone rings with its own ringtone, for as long as it is tol
   r.unlock();
   assert.equal(r.start(), true); assert.equal(r.start(), true); r.stop();
   assert.deepEqual(told, [true, true, false]);
+});
+
+// ---- the sounds of dialling and of the end
+function tones(t, ua) {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const told = [], beeps = [];
+  const node = { connect: x => x, gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, frequency: {}, start() {}, stop() {} };
+  class Audio { currentTime = 0; destination = {}; resume() {} close() { beeps.push('closed'); } createGain() { return node; } createOscillator() { return { ...node, frequency: { set value(f) { beeps.push(f); } } }; } }
+  return { told, beeps, tones: createTones({ ua, post: m => told.push(m), Audio }), pass: ms => t.mock.timers.tick(ms) };
+}
+const PHONE = 'Linux; Android 17; Chrome/159.0.0.0 Mobile Safari/537.36';
+
+test('our app makes the sounds itself, by the call volume: told again while it dials, and nothing of the page is heard', t => {
+  const s = tones(t, `${PHONE} CobrowseApp/6`);
+  s.tones.dial(); s.tones.dial(); s.tones.off(); s.tones.end();
+  assert.deepEqual(s.told.map(m => [m.type, m.kind]), ['dial', 'dial', 'off', 'end'].map(kind => ['tone', kind]));
+  const [dial, , off, end] = s.told;
+  assert.ok(dial.every > 1000 && !end.every && !off.notes);
+  for (const { notes } of [dial, end]) assert.ok(notes.length && notes.every(([hz, at]) => hz > 200 && hz < 2000 && at >= 0 && at < 3000));
+  assert.deepEqual(s.beeps, []);
+});
+
+test('Android without the new app: silent, or the voice after it would go by the media volume', t => {
+  for (const ua of [PHONE, `${PHONE} CobrowseApp/5`]) {
+    const s = tones(t, ua);
+    s.tones.dial(); s.tones.end(); s.pass(9000);
+    assert.deepEqual([s.told, s.beeps], [[], []]);
+    t.mock.timers.reset();
+  }
+});
+
+test('a computer: the same tune again and again until it is off, and another one at the end', t => {
+  const s = tones(t, 'Windows NT 10.0');
+  s.tones.dial(); s.tones.dial(); const once = [...s.beeps]; assert.ok(once.length);
+  s.pass(3000); assert.deepEqual(s.beeps, [...once, ...once]);
+  s.tones.off(); s.beeps.length = 0; s.pass(9000); assert.deepEqual(s.beeps, []);
+  s.tones.end(); assert.ok(s.beeps.length); assert.notDeepEqual(s.beeps, once);
 });

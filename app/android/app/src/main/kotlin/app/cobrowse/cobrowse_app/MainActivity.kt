@@ -150,6 +150,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cobrowse/sound").setMethodCallHandler { call, result ->
             when (call.method) {
                 "bell" -> { sound.bell(call.arguments == true && Ringer.pageInFront); result.success(null) }
+                "tone" -> { sound.tone(call.argument("kind"), call.argument<List<List<Number>>>("notes") ?: emptyList(), call.argument<Number>("every")?.toInt()); result.success(null) }
                 "look" -> result.success(sound.look())
                 "reset" -> { sound.reset(); result.success(null) }
                 else -> result.notImplemented()

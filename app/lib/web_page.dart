@@ -81,7 +81,7 @@ class _WebPageState extends State<WebPage> {
         : const PlatformWebViewControllerCreationParams();
     final web = WebViewController.fromPlatformCreationParams(params, onPermissionRequest: _allow);
     await web.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await web.setUserAgent('${await web.getUserAgent() ?? ''} CobrowseApp/5');
+    await web.setUserAgent('${await web.getUserAgent() ?? ''} CobrowseApp/6');
     if (Platform.isAndroid) {
       // the page offers sharing where it finds this (web/app-screen.js)
       await web.addJavaScriptChannel('CobrowseApp', onMessageReceived: (m) {
@@ -91,7 +91,7 @@ class _WebPageState extends State<WebPage> {
             _ringing.hello(message);
           case 'open-settings':
             openSettingsFor(message['what'] as String?);
-          case 'bell' || 'sound-look':
+          case 'bell' || 'tone' || 'sound-look':
             _sound.onMessage(message);
           case 'settings-look' || 'settings-change':
             _settings.onMessage(message);

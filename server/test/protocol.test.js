@@ -175,7 +175,8 @@ test('sound: by which volume the other side is heard, for the log', () => {
   const m = { type: 'sound', mode: 'call', uses: ['voice', 'media'], aec: true };
   assert.equal(validateClient(m, 'customer'), true);
   assert.equal(validateClient({ ...m, uses: [] }, 'agent'), true);
-  for (const bad of [{ mode: 'x\ny' }, { uses: ['x'] }, { uses: 'voice' }, { uses: Array(9).fill('voice') }, { aec: 1 }]) assert.equal(validateClient({ ...m, ...bad }, 'agent'), false);
+  for (const bad of [{ mode: 'x\ny' }, { uses: ['x'] }, { uses: 'voice' }, { uses: Array(9).fill('voice') }, { aec: 1 }, { waited: -1 }, { waited: 1e9 }, { waited: 'x' }, { repair: 'x' }]) assert.equal(validateClient({ ...m, ...bad }, 'agent'), false);
+  for (const more of [{ waited: 2100 }, { repair: 'begins' }, { waited: 2100, repair: 'done' }]) assert.equal(validateClient({ ...m, ...more }, 'agent'), true);
 });
 
 test('what was done about a picture that stood still, for the log', () => {

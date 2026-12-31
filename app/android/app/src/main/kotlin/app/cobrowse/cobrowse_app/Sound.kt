@@ -16,6 +16,9 @@ class Sound(private val activity: Activity) {
     private val main = Handler(Looper.getMainLooper())
     private var bell: Ringtone? = null
     private val tooLong = Runnable { bell(false) }
+    private val tones = Tones(audio)
+    private var dialling = false
+    private val noDial = Runnable { tone(null) }
 
     /** The page says so again every two seconds while it rings: one that hangs does not ring on. */
     fun bell(on: Boolean) {
@@ -27,6 +30,19 @@ class Sound(private val activity: Activity) {
             if (Build.VERSION.SDK_INT >= 28) isLooping = true
         }
         if (bell?.isPlaying == false) bell?.play()
+    }
+
+    /** "dial" is said again every second while it lasts, like the bell; "end" plays to its end, also when the page goes away. */
+    fun tone(kind: String?, notes: List<List<Number>> = emptyList(), every: Int? = null) {
+        main.removeCallbacks(noDial)
+        if (kind == "dial") {
+            main.postDelayed(noDial, 10_000) // one answer of the server may take eight
+            if (dialling) return
+        }
+        tones.stop()
+        dialling = kind == "dial"
+        activity.volumeControlStream = if (dialling) AudioManager.STREAM_VOICE_CALL else AudioManager.USE_DEFAULT_STREAM_TYPE
+        if (notes.isNotEmpty()) tones.play(notes, every)
     }
 
     fun look(): Map<String, Any> {
@@ -46,6 +62,7 @@ class Sound(private val activity: Activity) {
 
     fun reset() {
         bell(false)
+        if (dialling) tone(null)
         activity.volumeControlStream = AudioManager.USE_DEFAULT_STREAM_TYPE
     }
 }

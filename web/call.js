@@ -77,6 +77,7 @@ export function toggleTrack(stream, kind) {
 // The browser or the phone asks the person about camera and microphone, and they may take their time, allow only one, or
 // say no. The call does not wait for it: the other side is seen and heard meanwhile, and whatever is allowed goes out then.
 // onState({ asking, audio, video, trouble }): what goes out, and why something does not.
+const ANSWER_MS = 10_000; // who has not answered the question by then is let in with a silent microphone
 export async function startCall({ send, localVideo, remoteVideo, doc = globalThis.document, onState = () => {}, gate = createGate() }) {
   let stream = new MediaStream(), asking = false, joined = false, trouble = null;
   let offers = 0; // each offer has a number and its answer the same one: back from another app, two can be under way at once
@@ -90,8 +91,19 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
   const track = kind => stream.getTracks().find(t => t.kind === kind);
   const has = kind => Boolean(track(kind)) && track(kind).readyState !== 'ended';
   let voice = null; // theirs, at the gate
+  // Without a microphone of their own (refused, or no answer) a silent one goes out, and only then the other side is heard. It
+  // plays on no output: that would be one by the media volume (sound-gate.js). Not in `stream`: the buttons know there is none.
+  let standIn = null;
+  const useStandIn = () => {
+    if (standIn || closed) return;
+    const Audio = globalThis.AudioContext;
+    if (!Audio) { standIn = { close() {} }; return; }
+    const audio = new Audio({ sinkId: { type: 'none' } });
+    if (!('sinkId' in audio)) audio.suspend(); // older: it would open one
+    standIn = { track: audio.createMediaStreamDestination().stream.getTracks()[0], close: () => audio.close() };
+  };
   // a microphone that is only silent still counts: Android stays in its call mode
-  const tellGate = () => gate.mic(track('audio')?.readyState === 'live' ? 'on' : asking ? 'coming' : 'none');
+  const tellGate = () => gate.mic(track('audio')?.readyState === 'live' ? 'on' : standIn ? 'stand-in' : 'coming');
   let told; // what the page last heard
   const heard = () => JSON.stringify([has('audio'), has('video'), trouble?.name]);
   const say = () => {
@@ -105,7 +117,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
 
   async function publish() {
     pub?.close();
-    const out = [track('audio'), screen ?? track('video')].filter(Boolean);
+    const out = [track('audio') ?? standIn?.track, screen ?? track('video')].filter(Boolean);
     if (!out.length) { pub = null; return; }
     const me = pub = newPc('pub'), n = ++offers;
     me.onconnectionstatechange = () => {
@@ -137,15 +149,26 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     if (asking || closed) return;
     if (!kinds.length) { trouble = null; say(); return revive(); } // back meanwhile, or there but silent
     asking = true; trouble = null; say();
+    const late = setTimeout(async () => {
+      if (closed || has('audio')) return;
+      useStandIn();
+      if (joined && !pub) await publish();
+      tellGate();
+    }, ANSWER_MS);
     const { got, error } = await open(kinds), fresh = got.getTracks();
+    clearTimeout(late);
     asking = false; trouble = error ?? null;
     if (closed) return fresh.forEach(t => t.stop());
     if (!stream.getTracks().length && got.addTrack) stream = got;
     else for (const t of fresh) { if (track(t.kind)) stream.removeTrack(track(t.kind)); stream.addTrack(t); }
     fresh.forEach(guard);
     if (!screen) localVideo.srcObject = stream;
+    if (!has('audio')) useStandIn();
+    // the silent one goes out before the other side is heard
+    const sent = joined && (fresh.length || !pub) ? publish() : null;
     say();
-    if (joined && fresh.length) await publish();
+    await sent;
+    if (has('audio')) { standIn?.close(); standIn = null; } // the real one took its place
   }
 
   async function watch(offer) {
@@ -203,6 +226,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
       } catch (e) {
         console.warn(kind, 'back', e.message);
         failed = e;
+        if (kind === 'audio') useStandIn();
       }
     }
     switching = false;
@@ -295,11 +319,11 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     startScreen,
     stopScreen,
     get voice() { return gate.heard; },
-    restartVoice() { gate.again(); }, // see app-sound.js
+    restartVoice() { return gate.again(); }, // see app-sound.js
     get screen() { return screen; },
     get pub() { return pub; },
     get sub() { return sub; },
-    close() { closed = true; voice?.end(); sub?.close(); screen?.stop(); stream.getTracks().forEach(t => t.stop()); pub?.close(); },
+    close() { closed = true; standIn?.close(); voice?.end(); sub?.close(); screen?.stop(); stream.getTracks().forEach(t => t.stop()); pub?.close(); },
     async onMessage(m) {
       // a socket-only reconnect keeps the media flowing: the server says we're still published
       if (m.type === 'joined' && screen) send({ type: 'screen', on: true }); // a restarted server does not know

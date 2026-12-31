@@ -44,9 +44,9 @@
 import { mountLogo } from './logo.js';
 import { initZoom } from './zoom.js';
 import { askLeave, cameraTrouble, openCall as enter } from './ui.js';
-import { chromeLink, inApp, createRinger, groups, slidable, callKind, days, timeOf, history, settingRows, anyOff, appVersion, WHY } from './phone.js';
+import { chromeLink, inApp, createRinger, createTones, groups, slidable, callKind, days, timeOf, history, settingRows, anyOff, appVersion, WHY } from './phone.js';
 const $ = id => document.getElementById(id), q = new URLSearchParams(location.search), code = q.get('code');
-const as = q.get('as') === 'agent' ? 'agent' : 'customer', ringer = createRinger(undefined, appVersion(navigator.userAgent) >= 5 ? on => window.CobrowseApp.postMessage(JSON.stringify({ type: 'bell', on })) : null);
+const as = q.get('as') === 'agent' ? 'agent' : 'customer', ringer = createRinger(undefined, appVersion(navigator.userAgent) >= 5 ? on => window.CobrowseApp.postMessage(JSON.stringify({ type: 'bell', on })) : null), tones = createTones();
 document.body.classList.add(as);
 initZoom({ button: $('zoom'), agent: as === 'agent' });
 // Only the ringing, over the lock screen (app/, IncomingActivity.kt): the phone's own ringtone plays, and the app closes this page
@@ -148,7 +148,7 @@ $('invite').onsubmit = async e => {
 
 // ---- being called
 const box = (who, what, answer) => { $('who').textContent = who; $('what').textContent = what; $('accept').hidden = $('hint').hidden = !answer; $('decline').querySelector('span').textContent = answer ? '거절' : '끊기'; for (const d of document.querySelectorAll('dialog[open]')) d.close(); $('ring').hidden = false; };
-function over(text) { opening(false); call = null; mine = false; ringer.stop(); $('ring').hidden = true; if (text) say(text); }
+function over(text) { if (mine) tones.end(); opening(false); call = null; mine = false; ringer.stop(); $('ring').hidden = true; if (text) say(text); }
 function incoming(m) {
   if (mine) return;
   if (call !== m.call) { call = m.call; box(m.name, '전화가 왔어요', true); }
@@ -174,7 +174,7 @@ slidable($('decline'), tried(async () => {
 $('back').onclick = e => { e.preventDefault(); openCall(me.current.url); };
 $('end').onclick = tried(async () => {
   $('end').disabled = true;
-  try { await api('hangup', {}); await load(); say('통화를 끝냈어요'); } finally { $('end').disabled = false; }
+  try { await api('hangup', {}); tones.end(); await load(); say('통화를 끝냈어요'); } finally { $('end').disabled = false; }
 });
 
 mountLogo(document.querySelector('header .logo'));
@@ -182,12 +182,13 @@ mountLogo(document.querySelector('.waves .logo'), { ringing: true });
 mountLogo(document.querySelector('#opening .logo'), { ringing: true });
 
 // ---- calling
-function openCall(url) { $('ring').hidden = true; opening(true); enter(url); }
+function openCall(url) { tones.off(); $('ring').hidden = true; opening(true); enter(url); }
 async function dial(p) {
   const r = await api('call', { to: p.id });
   if (r.url) return openCall(r.url);
   call = r.call; mine = true; box(p.name, '전화를 거는 중…', false);
   while (call === r.call) {
+    tones.dial(); // again and again: our app stops when a page that hangs says nothing
     await new Promise(f => setTimeout(f, 1000));
     if (call !== r.call) return;
     const s = await api('status', { call: r.call }).catch(e => { if (e.why) throw e; return { state: 'ringing' }; }).catch(() => ({ state: 'missed' }));
@@ -341,6 +342,7 @@ async function goodbye() {
   const ended = { me: '상담을 끝냈어요', other: '상대가 상담을 끝냈어요' }[q.get('over') ?? sessionStorage.over];
   delete sessionStorage.over;
   if (!ended) return;
+  if (!tones.native) tones.end(); // our app did so at once, on the call page
   if (q.has('over')) { q.delete('over'); window.history.replaceState(null, '', `/phone.html?as=${as}`); }
   await api('hangup', {}).catch(() => {}); // in case the goodbye of the call page got lost on the way here
   return ended;
