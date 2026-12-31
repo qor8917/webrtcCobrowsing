@@ -4,6 +4,9 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import Database from 'better-sqlite3';
 import sharp from 'sharp';
 import exifr from 'exifr';
 import { readImage } from '../photos/images.js';
@@ -144,12 +147,152 @@ test('파일을 다 쓰지 못하면 목록에 남지 않는다', async t => {
   assert.deepEqual([store.all(), store.has(sha(bytes)), store.next()], [[], false, null]);
   chmodSync(join(dir, 'thumb'), 0o700);
   assert.deepEqual(files(dir), []);
-  // as after a crash: what was left under the number is cleared, whatever its kind
-  writeFileSync(join(dir, 'original/1.heic'), 'left');
-  writeFileSync(join(dir, 'large/1.jpg'), 'left');
-  const other = await picture().png().toBuffer();
-  assert.deepEqual(store.add(other, await readImage(other)), { id: 1, isNew: true });
-  assert.deepEqual(files(dir), ['large/1.jpg', 'original/1.png', 'thumb/1.jpg']);
+  assert.deepEqual(store.add(bytes, image), { id: 1, isNew: true });
+});
+
+test('목록이 모르는 원본은 지우지 않고 그 위 번호부터 쓴다', async t => {
+  const { dir, open, store } = setup(t);
+  const first = await put(store, '#111');
+  await put(store, '#222');
+  store.close();
+  rmSync(join(dir, 'photos.db'));
+  const again = open();
+  assert.equal((await put(again, '#333')).id, 3);
+  assert.deepEqual(files(dir).filter(f => f.startsWith('original/')), ['original/1.jpg', 'original/2.jpg', 'original/3.jpg']);
+  assert.deepEqual(readFileSync(join(dir, 'original/1.jpg')), first.bytes);
+  // one that appears under the next number while open: that upload fails, the one after goes above it
+  writeFileSync(join(dir, 'original/4.png'), 'unknown');
+  await assert.rejects(put(again, '#444'));
+  assert.equal((await put(again, '#444')).id, 5);
+  again.remove(5);
+  assert.equal(readFileSync(join(dir, 'original/4.png'), 'utf8'), 'unknown');
+});
+
+test('지운 파일이 디스크에 남기 전에는 지우는 중이라는 표시를 없애지 않는다', async t => {
+  const { dir, store } = setup(t);
+  await put(store);
+  const broken = t.mock.method(fs, 'fsyncSync', () => { throw new Error('no sync'); });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => store.remove(1));
+  } finally {
+    broken.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const db = new Database(join(dir, 'photos.db'), { readonly: true });
+  assert.deepEqual(db.prepare('SELECT id FROM removing').pluck().all(), [1]);
+  db.close();
+});
+
+test('알고 있는 파일이면 번호를 알려 준다', async t => {
+  const { store } = setup(t);
+  const { bytes } = await put(store);
+  assert.deepEqual([store.idOf(sha(bytes)), store.idOf(sha(Buffer.from('x')))], [1, null]);
+});
+
+test('한 장을 내준 동안에는 다음 것을 주지 않는다', async t => {
+  const { open, store } = setup(t);
+  store.saveCats(NEW);
+  await put(store, '#111');
+  await put(store, '#222');
+  assert.equal(store.next(), 1);
+  assert.equal(store.next(), null);
+  store.setMemo(2, memoOf('나비')); // another photo's memo does not end it
+  assert.equal(store.next(), null);
+  store.putBack(1); // the model is off: as it was
+  assert.deepEqual(store.get(1), { id: 1, takenOn: null, state: 'waiting', edited: false, memo: null });
+  assert.equal(store.next(), 1);
+  store.fail(1);
+  store.again(1);
+  assert.equal(store.next(), 1);
+  store.remove(1); // gone: nothing is left to wait for
+  assert.equal(store.next(), null); // 2 has its memo
+  store.again(2);
+  assert.equal(store.next(), 2);
+  store.close();
+  assert.equal(open().next(), 2); // a restart ends it
+});
+
+test('내준 때의 고양이를 그대로 받는다', async t => {
+  const { store } = setup(t);
+  store.saveCats(NEW);
+  await put(store);
+  assert.equal(store.next(), 1);
+  const [a, b] = store.cats();
+  store.saveCats([{ ...a, name: b.name }, { ...b, name: a.name }]);
+  assert.deepEqual(store.handedCats(1), [a, b]);
+  store.setMemo(1, memoOf(a.name));
+  assert.deepEqual(store.get(1).memo, memoOf(b.name));
+  assert.equal(store.handedCats(1), null);
+});
+
+test('다시 시켜도 새 메모가 올 때까지 찾을 수 있고, 실패해도 남는다', async t => {
+  const { store } = setup(t);
+  await put(store);
+  store.setMemo(1, memoOf('나비'));
+  const found = () => search(store.all(), asked('나비'), '2027-01-01').ids;
+  store.again(1);
+  assert.deepEqual(found(), [1]);
+  assert.equal(store.next(), 1);
+  store.fail(1);
+  assert.equal(store.get(1).state, 'done');
+  assert.deepEqual(found(), [1]);
+  assert.equal(store.next(), null); // not asked for again
+  store.again(1);
+  assert.equal(store.next(), 1);
+  store.setMemo(1, memoOf('까미'));
+  assert.equal(store.next(), null);
+});
+
+test('지운 고양이의 이름을 다른 고양이에게 주면 지운 쪽 사진은 모름이 된다', async t => {
+  for (const saves of [1, 2]) {
+    const { store } = setup(t);
+    store.saveCats(NEW);
+    await put(store, '#111');
+    await put(store, '#222');
+    store.setMemo(1, memoOf('나비'));
+    store.edit(2, { memo: memoOf('까미') });
+    const [, b] = store.cats();
+    if (saves === 2) store.saveCats([b]);
+    store.saveCats([{ ...b, name: '나비' }]);
+    assert.deepEqual([store.get(1).memo, store.get(2).memo], [memoOf('모름'), memoOf('나비')], `${saves}`);
+  }
+});
+
+test('지운 고양이를 같은 이름으로 다시 등록하면 예전 사진을 찾는다', async t => {
+  const { store } = setup(t);
+  store.saveCats(NEW);
+  await put(store);
+  store.setMemo(1, memoOf('나비'));
+  const [, b] = store.cats();
+  store.saveCats([b]);
+  store.saveCats([b, NEW[0]]);
+  assert.deepEqual(store.get(1).memo, memoOf('나비'));
+});
+
+test('분석하는 사이에 지운 고양이의 이름을 다른 고양이가 받으면 모름이 된다', async t => {
+  const { store } = setup(t);
+  store.saveCats(NEW);
+  await put(store);
+  assert.equal(store.next(), 1);
+  const [, b] = store.cats();
+  store.saveCats([{ ...b, name: '나비' }]);
+  store.setMemo(1, memoOf('나비', '까미'));
+  assert.deepEqual(store.get(1).memo, memoOf('모름', '나비'));
+});
+
+test('번호가 틀렸거나 하나도 없으면 고양이를 바꾸지 않는다', async t => {
+  const { store } = setup(t);
+  store.saveCats([{ ...NEW[0], photo: await jpeg() }, NEW[1]]);
+  const before = store.cats(), [a, b] = before;
+  for (const list of [[{ ...a, id: '1' }, b], [{ ...a, id: 9 }, b], [{ ...a, id: null }, b], NEW]) {
+    assert.throws(() => store.saveCats(list), { message: 'bad cats' });
+    assert.deepEqual(store.cats(), before);
+  }
+  store.saveCats([]);
+  assert.deepEqual(store.cats(), []);
+  store.saveCats(NEW);
+  assert.equal(store.cats().length, 2);
 });
 
 test('분석 차례: 기다리는 것을 먼저 올린 것부터, 실패는 다시 시킬 수 있다', async t => {

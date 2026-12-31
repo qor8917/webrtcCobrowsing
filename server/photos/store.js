@@ -1,7 +1,7 @@
 // The photos, their memos and the cats: files named by number under one folder, and a SQLite list beside them. Errors
 // end up in logs: they carry no name, memo or file name.
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, fsyncSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { isDay } from './images.js';
@@ -13,7 +13,8 @@ const COPIES = ['large', 'thumb'];
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS photos (
   id INTEGER PRIMARY KEY AUTOINCREMENT, sha256 TEXT NOT NULL UNIQUE, ext TEXT NOT NULL, taken_on TEXT,
-  state TEXT NOT NULL DEFAULT 'waiting', edited INTEGER NOT NULL DEFAULT 0, memo TEXT);
+  state TEXT NOT NULL DEFAULT 'waiting', edited INTEGER NOT NULL DEFAULT 0, memo TEXT,
+  redo INTEGER NOT NULL DEFAULT 0); -- a new memo is wanted, and the old one is searched until it comes
 CREATE TABLE IF NOT EXISTS cats (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, nicknames TEXT NOT NULL, looks TEXT NOT NULL, photo BLOB);
 CREATE TABLE IF NOT EXISTS removing (id INTEGER PRIMARY KEY);
@@ -29,6 +30,9 @@ function writeSafely(path, bytes) {
   try {
     writeFileSync(fd, bytes);
     fsyncSync(fd);
+  } catch (e) {
+    rmSync(path, { force: true });
+    throw e;
   } finally {
     closeSync(fd);
   }
@@ -59,29 +63,46 @@ export function createStore(dir) {
 
   const copyPath = (id, kind) => join(dir, kind, `${id}.jpg`);
   const originalPath = (id, ext) => join(dir, 'original', `${id}.${ext}`);
-  const unlink = id => [...EXTS.map(ext => originalPath(id, ext)), ...COPIES.map(k => copyPath(id, k))]
-    .forEach(path => rmSync(path, { force: true }));
+  const pathsOf = id => [...EXTS.map(ext => originalPath(id, ext)), ...COPIES.map(k => copyPath(id, k))];
+  const syncFolders = () => ['original', ...COPIES].forEach(k => syncDir(join(dir, k)));
+
+  // A file the list does not know (the list was lost, or an upload was stopped) is never deleted or written over:
+  // numbers go on above it
+  function skipPast() {
+    const top = Math.max(0, ...['original', ...COPIES].flatMap(k => readdirSync(join(dir, k)))
+      .map(f => Number(/^(\d{1,15})\./.exec(f)?.[1] ?? 0)));
+    if (!top) return;
+    db.transaction(() => {
+      q("INSERT INTO sqlite_sequence (name, seq) SELECT 'photos', 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'photos')").run();
+      q("UPDATE sqlite_sequence SET seq = ? WHERE name = 'photos' AND seq < ?").run(top, top);
+    })();
+  }
 
   // Removing takes the photo off the list first and the files second; the number is kept until both are done
   function finishRemoving(id) {
-    unlink(id);
+    pathsOf(id).forEach(path => rmSync(path, { force: true }));
+    syncFolders(); // or a power cut could bring a file back with nothing left to say it was to go
     q('DELETE FROM removing WHERE id = ?').run(id);
   }
   for (const id of q('SELECT id FROM removing').pluck().all()) {
     try { finishRemoving(id); } catch { console.error('photos: files of a removed photo could not be deleted'); }
   }
 
+  skipPast();
+
   // The files are written inside the transaction: stopped in between, there is no row, and the number comes again
   const insert = db.transaction((sha, bytes, { ext, takenOn, large, thumb }) => {
     const id = Number(q('INSERT INTO photos (sha256, ext, taken_on) VALUES (?, ?, ?)').run(sha, ext, takenOn).lastInsertRowid);
+    const written = [];
     try {
-      unlink(id); // left there by an upload that was stopped
+      if (pathsOf(id).some(existsSync)) throw Object.assign(new Error(), { code: 'EEXIST' });
       for (const [path, data] of [[originalPath(id, ext), bytes], [copyPath(id, 'large'), large], [copyPath(id, 'thumb'), thumb]]) {
         writeSafely(path, data);
+        written.push(path);
       }
-      for (const k of ['original', ...COPIES]) syncDir(join(dir, k));
+      syncFolders();
     } catch (e) {
-      try { unlink(id); } catch { /* the next upload tries again */ }
+      try { written.forEach(path => rmSync(path, { force: true })); } catch { /* skipped past */ }
       throw new Error(`photo not written: ${e.code ?? 'error'}`);
     }
     return id;
@@ -104,14 +125,16 @@ export function createStore(dir) {
     }
   }
 
-  // A cat with the id of a stored one is that cat, any other is new, and a stored one left out is removed. Without a
-  // photo field the stored picture stays; null removes it.
+  // The list is all the cats: one with a stored id is that cat, one without an id is new, a stored one left out is
+  // removed. Without a photo field the stored picture stays; null removes it.
   const saveCats = db.transaction(given => {
     const names = given.map(c => String(c.name ?? '').trim()), ids = given.map(c => c.id).filter(id => id !== undefined);
     if (names.some(n => !n || n === '모름') || new Set(names).size !== names.length || new Set(ids).size !== ids.length
       || given.some(c => c.photo != null && !Buffer.isBuffer(c.photo))) throw new Error('bad cats');
 
     const before = new Map(catRows.all().map(r => [r.id, r])), renamed = new Map();
+    // an id that is not a stored one, or all of them forgotten, would quietly make new cats and drop the pictures
+    if (!ids.every(id => before.has(id)) || (before.size && given.length && !ids.length)) throw new Error('bad cats');
     given.forEach((cat, i) => {
       const old = before.get(cat.id);
       const row = [names[i], JSON.stringify(cat.nicknames ?? []), cat.looks ?? '', cat.photo === undefined ? old?.photo ?? null : cat.photo];
@@ -121,17 +144,25 @@ export function createStore(dir) {
       q('UPDATE cats SET name = ?, nicknames = ?, looks = ?, photo = ? WHERE id = ?').run(...row, cat.id);
     });
     for (const id of before.keys()) q('DELETE FROM cats WHERE id = ?').run(id);
+    // Memos already calling a cat by the name it takes, with no cat of that name kept, are a removed cat's
+    for (const name of [...renamed.values()]) if (!renamed.has(name)) renamed.set(name, '모름');
     if (renamed.size) rename(renamed);
   });
 
-  // the cats' names when a photo was handed out for analysis: the memo comes back with those
-  const handed = new Map();
+  // The one photo out for analysis, with the cats as they were then: its memo comes back with those names. Until it
+  // is answered for, next() gives no other: a second one would replace the names the first memo is read by.
+  let out = null;
+  const release = id => { if (out?.id === id) out = null; };
   function current(id, memo) {
-    const then = handed.get(id);
-    handed.delete(id);
-    if (!then) return memo;
-    const now = new Map(cats().map(c => [c.id, c.name]));
-    return { ...memo, cats: memo.cats.map(c => ({ ...c, name: now.get(then.get(c.name)) ?? c.name })) };
+    if (out?.id !== id) return memo;
+    const then = new Map(out.cats.map(c => [c.name, c.id])), now = cats();
+    const nameOf = new Map(now.map(c => [c.id, c.name])), idOf = new Map(now.map(c => [c.name, c.id]));
+    const named = name => {
+      if (nameOf.has(then.get(name))) return nameOf.get(then.get(name));
+      // a removed cat's name that another of those cats has since taken
+      return then.has(name) && out.cats.some(c => c.id === idOf.get(name)) ? '모름' : name;
+    };
+    return { ...memo, cats: memo.cats.map(c => ({ ...c, name: named(c.name) })) };
   }
 
   return {
@@ -144,38 +175,53 @@ export function createStore(dir) {
       if (found) return { id: found, isNew: false };
       // the extension becomes part of a path
       if (!EXTS.includes(image.ext) || (image.takenOn !== null && !isDay(image.takenOn))) throw new Error('bad image');
-      return { id: insert(sha, bytes, image), isNew: true };
+      try {
+        return { id: insert(sha, bytes, image), isNew: true };
+      } catch (e) {
+        skipPast(); // the row is rolled back; if a file is in the way, the next try goes above it
+        throw e;
+      }
     },
+    idOf: sha => bySha.get(sha) ?? null,
     has: sha => bySha.get(sha) !== undefined,
     all: () => q('SELECT * FROM photos ORDER BY id').all().map(toPhoto),
     get,
 
+    // the lowest photo that wants a memo, or null when there is none or one is still out
     next() {
-      const id = q("SELECT id FROM photos WHERE state = 'waiting' ORDER BY id LIMIT 1").pluck().get() ?? null;
-      if (id !== null) handed.set(id, new Map(cats().map(c => [c.name, c.id])));
+      if (out) return null;
+      const id = q("SELECT id FROM photos WHERE state = 'waiting' OR redo = 1 ORDER BY id LIMIT 1").pluck().get() ?? null;
+      if (id !== null) out = { id, cats: cats() };
       return id;
     },
+    handedCats: id => out?.id === id ? out.cats : null,
+    putBack: release, // not analysed after all (the model is off): next() gives it again
     // what a person wrote is never written over (edited)
     setMemo(id, memo) {
       if (!isMemo(memo)) throw new Error('bad memo');
-      q("UPDATE photos SET memo = ?, state = 'done' WHERE id = ? AND edited = 0").run(JSON.stringify(current(id, memo)), id);
+      q("UPDATE photos SET memo = ?, state = 'done', redo = 0 WHERE id = ? AND edited = 0").run(JSON.stringify(current(id, memo)), id);
+      release(id);
     },
+    // a photo that has a memo keeps it and stays searchable
     fail(id) {
-      handed.delete(id);
-      q("UPDATE photos SET state = 'failed' WHERE id = ? AND edited = 0").run(id);
+      release(id);
+      q("UPDATE photos SET state = CASE WHEN memo IS NULL THEN 'failed' ELSE 'done' END, redo = 0 WHERE id = ? AND edited = 0").run(id);
     },
-    again(id) { q("UPDATE photos SET state = 'waiting' WHERE id = ? AND edited = 0").run(id); },
+    again(id) {
+      q(`UPDATE photos SET state = CASE WHEN memo IS NULL THEN 'waiting' ELSE state END, redo = memo IS NOT NULL
+        WHERE id = ? AND edited = 0`).run(id);
+    },
     // only what is given changes; takenOn null means the day is not known
     edit(id, { memo, takenOn }) {
       if (memo != null && !isMemo(memo)) throw new Error('bad memo');
       if (takenOn != null && !isDay(takenOn)) throw new Error('bad date');
       db.transaction(() => {
-        if (memo != null) q("UPDATE photos SET memo = ?, edited = 1, state = 'done' WHERE id = ?").run(JSON.stringify(memo), id);
+        if (memo != null) q("UPDATE photos SET memo = ?, edited = 1, state = 'done', redo = 0 WHERE id = ?").run(JSON.stringify(memo), id);
         if (takenOn !== undefined) q('UPDATE photos SET taken_on = ? WHERE id = ?').run(takenOn, id);
       })();
     },
     remove(id) {
-      handed.delete(id);
+      release(id);
       if (take(id)) finishRemoving(id);
     },
     file(id, kind) {
