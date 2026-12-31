@@ -100,3 +100,18 @@ test('their face, hidden while they have no camera, is seen again with it; never
   tracks = ['v']; face(true);
   assert.ok(!classes.has('live'), 'only what was hidden here');
 });
+
+test('back with something open in the call closes that, in the browser and in our app, and says nothing of leaving', () => {
+  const said = [], log = [];
+  let entries = 0, open = 2;
+  const win = { history: { pushState() { entries++; }, back() { entries--; win.pop(); } }, addEventListener: (n, f) => { win.pop = f; }, location: { replace: u => log.push(u) } };
+  mock.timers.enable({ apis: ['setTimeout'] });
+  guardBack(t => said.push(t), 'phone.html?as=agent', win, () => open > 0 && Boolean(open--));
+  win.history.back();
+  assert.deepEqual([open, entries, said.length], [1, 1, 0]);
+  assert.equal(win.cobrowseBack(), 'stay');
+  assert.deepEqual([open, entries, said.length], [0, 1, 0]);
+  win.cobrowseBack();
+  assert.deepEqual([said.length, log], [1, []]);
+  mock.timers.reset();
+});

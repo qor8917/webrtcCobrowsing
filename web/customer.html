@@ -17,6 +17,7 @@
   <button id="mic" type="button" class="round" disabled><span class="icon"></span></button>
   <button id="cam" type="button" class="round" disabled><span class="icon"></span></button>
   <button id="flip" type="button" class="round" hidden><span class="icon"></span></button>
+  <button id="photo" type="button" class="round" hidden><span class="icon"></span></button>
   <button id="draw" type="button" class="round" aria-pressed="false"><span class="icon"></span></button>
   <button id="settings" type="button" class="round" aria-expanded="false" aria-controls="panel"><span class="icon"></span></button>
 </nav>
@@ -30,6 +31,7 @@ import { createInputChannel } from './input-channel.js';
 import { initControls, initSmall, endCall, initNet, initAway, guardBack, askLeave, initMedia } from './ui.js';
 import { appVersion, createTones } from './phone.js';
 import { initTools } from './tools.js';
+import { initPhotos } from './photo-view.js';
 import { startNet } from './net.js';
 import { startMediaWatch } from './media.js';
 import { startSound } from './app-sound.js';
@@ -54,7 +56,7 @@ const device = () => deviceInfo(window, uaData, Math.max(200, Math.floor($('bar'
 const handlers = [];
 let lastDev = null;
 const sendDevice = d => { lastDev = d; sock.send({ type: 'device', ...d }); };
-const changed = d => shouldResendDevice(lastDev, d, document.activeElement?.className === 'cb-ime');
+const changed = d => shouldResendDevice(lastDev, d, ['cb-ime', 'photo-text'].includes(document.activeElement?.className));
 // Once it has settled: turning or unfolding a phone, or its address bar sliding away, goes through sizes in between.
 let settle;
 addEventListener('resize', () => { clearTimeout(settle); settle = setTimeout(() => { const d = device(); if (changed(d)) sendDevice(d); }, 250); });
@@ -75,9 +77,12 @@ const cb = initCobrowse({ gate, send: sock.send, role: 'customer', root: $('stag
   $('stage').classList.toggle('hidden', !on);
   small.set('sharing', on);
   tools.onSharing(on);
+  photos.onSharing(on);
 } });
 handlers.push(cb.onMessage);
-const unguard = guardBack(cb.showToast, phone ? 'phone.html?as=customer' : undefined);
+const photos = initPhotos({ $, small, send: sock.send, room, showToast: cb.showToast });
+handlers.push(photos.onMessage);
+const unguard = guardBack(cb.showToast, phone ? 'phone.html?as=customer' : undefined, window, () => photos.back());
 handlers.push(initNet());
 handlers.push(initAway());
 startNet({ send: sock.sendNow, pcs: () => [cb.pc, call?.sub] });

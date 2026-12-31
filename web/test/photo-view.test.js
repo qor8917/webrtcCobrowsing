@@ -1,0 +1,224 @@
+import { test, beforeEach, afterEach, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { initPhotos } from '../photo-view.js';
+
+beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }));
+afterEach(() => mock.timers.reset());
+
+// as much of a page as the view touches
+function node(tag) {
+  const classes = new Set(), props = {};
+  const n = { tag, kids: [], attrs: {}, hidden: false, textContent: '', offsetHeight: 64, scrollTop: 0, value: '',
+    append(...k) { n.kids.push(...k); }, replaceChildren(...k) { n.kids = k; },
+    setAttribute(k, v) { n.attrs[k] = String(v); }, getAttribute: k => n.attrs[k] ?? null, removeAttribute(k) { delete n.attrs[k]; if (k === 'src') n.src = ''; },
+    querySelector: s => n.kids.find(k => `.${k.className}` === s) ?? null,
+    focus() { n.focused = true; }, blur() { n.focused = false; }, select() {}, click() { n.onclick?.({}); },
+    classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c), toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c)) },
+    style: { setProperty: (k, v) => { props[k] = v; }, removeProperty: k => { delete props[k]; }, props } };
+  return n;
+}
+function setup({ coarse = false, CloseWatcher } = {}) {
+  const made = [], doc = { body: node('body'), createElement: t => { const n = node(t); made.push(n); return n; } };
+  const byId = Object.fromEntries(['photo', 'settings'].map(id => [id, node('button')]));
+  byId.photo.hidden = true; byId.photo.append(Object.assign(node('span'), { className: 'icon' }));
+  const view = { height: 800, offsetTop: 0, scale: 1, on: {}, addEventListener(k, f) { this.on[k] = f; } };
+  const win = { innerHeight: 800, visualViewport: view, matchMedia: () => ({ matches: coarse }), addEventListener() {}, CloseWatcher };
+  const sent = [], toasts = [], sizes = [];
+  const photos = initPhotos({ $: id => byId[id] ?? null, small: { set: (what, on) => sizes.push([what, on]) }, send: m => sent.push(m), room: 'r 1', showToast: t => toasts.push(t), doc, win });
+  const texts = n => [n.hidden ? '' : n.textContent, ...(n.hidden ? [] : n.kids.flatMap(k => (typeof k === 'string' ? k : texts(k))))].flat().filter(Boolean);
+  const find = f => made.find(f);
+  const s = { photos, sent, toasts, sizes, made, doc, view, win, button: byId.photo, byId,
+    input: find(n => n.tag === 'input'), form: find(n => n.tag === 'form'), section: find(n => n.id === 'photos'), line: find(n => n.id === 'photo-say'),
+    says: () => texts(s.section).join('|'), tiles: () => made.filter(n => n.className === 'photo-tile' && find(g => g.className === 'photos-grid').kids.includes(n)),
+    press: label => find(n => !n.hidden && n.onclick && (n.textContent === label || n.attrs['aria-label'] === label)).onclick({}),
+    ask: text => { s.input.value = text; s.form.onsubmit({ preventDefault() {} }); } };
+  return s;
+}
+const result = (more = {}) => ({ type: 'photo-result', exact: true, more: false, open: null, chips: [{ key: 'cats:나비', label: '나비' }], items: [{ id: 3, takenOn: '2025-12-25' }, { id: 1, takenOn: null }], ...more });
+const ready = o => { const s = setup(o); s.photos.onMessage({ type: 'photo-ready' }); return s; };
+
+test('photo-ready 전에는 [사진] 버튼이 없다', () => {
+  const s = setup(), get = m => { s.photos.onMessage(m); return s.button.hidden; };
+  assert.equal(s.button.hidden, true);
+  assert.equal(get({ type: 'joined', peerPresent: true }), true);
+  assert.equal(get({ type: 'photo-ready' }), false);
+  assert.equal(get({ type: 'joined', peerPresent: true }), false, 'the same call after a cut');
+  assert.equal(get({ type: 'peer-left' }), true);
+  get({ type: 'photo-ready' });
+  assert.equal(get({ type: 'peer-joined' }), true, 'whoever came may be another agent');
+  get({ type: 'photo-ready' });
+  assert.equal(get({ type: 'joined', peerPresent: false }), true);
+});
+
+test('버튼을 누르면 입력칸이 나오고, 빈 글은 보내지 않는다', () => {
+  const s = ready();
+  assert.equal(s.form.hidden, true);
+  s.button.onclick();
+  assert.deepEqual([s.form.hidden, s.input.focused, s.input.placeholder, s.input.maxLength], [false, true, '어떤 사진을 찾을까요?', 200]);
+  assert.ok(s.doc.body.classList.contains('photo-asking'), 'the buttons make room');
+  for (const t of ['', '  ']) s.ask(t);
+  assert.deepEqual(s.sent, []);
+  s.ask(' 나비 하품 ');
+  assert.deepEqual(s.sent, [{ type: 'photo-ask', text: '나비 하품' }]);
+  s.press('통화 버튼 보기');
+  assert.deepEqual([s.form.hidden, s.doc.body.classList.contains('photo-asking')], [true, false]);
+});
+
+test('한글 조합 중의 엔터로는 보내지 않는다', () => {
+  const s = ready();
+  s.button.onclick();
+  const enter = more => { let stopped = false; s.input.onkeydown({ key: 'Enter', preventDefault() { stopped = true; }, ...more }); return stopped; };
+  assert.equal(enter({ isComposing: true, keyCode: 229 }), true);
+  assert.equal(enter({ isComposing: false, keyCode: 229 }), true, 'Safari says so only by the number');
+  assert.equal(enter({ isComposing: true }), true);
+  assert.equal(enter({ isComposing: false, keyCode: 13 }), false);
+  assert.equal(enter({ isComposing: true, keyCode: 13 }), false, 'the search key of a phone, which has no other Enter');
+  assert.deepEqual(s.sent, []);
+});
+
+test('보낸 뒤 폰에서는 키보드를 내리고 PC에서는 그대로 둔다', () => {
+  for (const coarse of [true, false]) {
+    const s = ready({ coarse });
+    s.button.onclick(); s.ask('나비');
+    assert.equal(s.input.focused, !coarse);
+    assert.equal(s.input.value, '나비', 'a question that fails need not be written again');
+  }
+});
+
+test('결과가 오면 상대 얼굴이 작아지고 닫으면 돌아온다', () => {
+  const s = ready();
+  s.photos.onMessage({ type: 'photo-busy' });
+  assert.deepEqual([s.line.textContent, s.line.hidden, s.sizes], ['찾고 있어요', false, []]);
+  s.photos.onMessage(result());
+  assert.deepEqual([s.sizes, s.section.hidden, s.line.hidden], [[['photos', true]], false, true]);
+  s.photos.onMessage({ type: 'photo-closed' });
+  assert.deepEqual([s.sizes.at(-1), s.section.hidden], [['photos', false], true]);
+  s.photos.onMessage(result());
+  s.press('사진 닫기');
+  assert.deepEqual([s.sent, s.sizes.at(-1)], [[{ type: 'photo-close' }], ['photos', false]]);
+});
+
+test('상대가 닫거나 다시 접속해도 쓰고 있던 질문은 남는다', () => {
+  const s = ready();
+  s.button.onclick(); s.input.value = '까미 식';
+  s.photos.onMessage(result());
+  for (const m of [{ type: 'photo-closed' }, { type: 'joined', peerPresent: true }, { type: 'photo-ready' }]) s.photos.onMessage(m);
+  assert.deepEqual([s.form.hidden, s.input.value], [false, '까미 식']);
+});
+
+test('photo-open을 받으면 상대가 눌러도 크게 보인다', () => {
+  const s = ready(), big = s.made.find(n => n.className === 'photos-big');
+  s.photos.onMessage(result());
+  assert.equal(big.hidden, true);
+  s.photos.onMessage(result({ open: 3 }));
+  assert.equal(big.hidden, false);
+  assert.equal(big.kids[0].src, '/photos/media/3?room=r%201&size=large');
+  assert.match(s.says(), /2025년 12월 25일/);
+  s.press('목록으로');
+  assert.deepEqual([s.sent.at(-1), big.hidden], [{ type: 'photo-open', id: null }, true]);
+  s.tiles()[1].onclick();
+  assert.deepEqual([s.sent.at(-1), big.hidden], [{ type: 'photo-open', id: 1 }, true], 'both see it when the server says so');
+});
+
+test('조건, 비슷함, 없음, 더 보기', () => {
+  const s = ready();
+  s.photos.onMessage(result({ exact: false, more: true }));
+  assert.match(s.says(), /딱 맞는 사진은 없어요\. 비슷한 사진이에요/);
+  s.press('나비 조건 빼기');
+  s.press('더 보기');
+  assert.deepEqual(s.sent, [{ type: 'photo-drop', key: 'cats:나비' }, { type: 'photo-more' }]);
+  s.photos.onMessage(result({ exact: false, items: [] }));
+  assert.match(s.says(), /맞는 사진이 없어요/);
+  assert.doesNotMatch(s.says(), /비슷한|더 보기/);
+  s.photos.onMessage(result());
+  assert.doesNotMatch(s.says(), /없어요/);
+});
+
+test('받은 사진은 다시 받지 않고, 못 받은 것은 다음 결과에서 다시 받는다', () => {
+  const s = ready();
+  s.photos.onMessage(result());
+  const before = s.tiles(), [one, two] = before.map(t => t.kids[0]);
+  assert.equal(one.src, '/photos/media/3?room=r%201&size=thumb');
+  one.src = two.src = 'loaded'; two.onerror();
+  s.photos.onMessage(result({ items: [{ id: 3, takenOn: null }, { id: 1, takenOn: null }, { id: 9, takenOn: null }] }));
+  assert.deepEqual(s.tiles().slice(0, 2), before);
+  assert.deepEqual([one.src, two.src], ['loaded', '/photos/media/1?room=r%201&size=thumb']);
+});
+
+test('안내 문구는 잠시 뒤 사라지고, 앞 질문을 찾는 중이면 그 말로 돌아간다', () => {
+  const s = ready();
+  for (const [reason, words] of [['empty', '아직 올린 사진이 없어요'], ['down', '지금은 사진을 찾을 수 없어요'], ['sharing', '화면 공유를 끝내면 사진을 볼 수 있어요']]) {
+    s.photos.onMessage({ type: 'photo-busy' });
+    s.photos.onMessage({ type: 'photo-error', reason });
+    assert.equal(s.line.textContent, words);
+    mock.timers.tick(10_000);
+    assert.equal(s.line.hidden, true);
+  }
+  s.photos.onMessage({ type: 'photo-busy' });
+  s.photos.onMessage({ type: 'photo-error', reason: 'busy' });
+  assert.equal(s.line.textContent, '앞 질문을 아직 찾고 있어요');
+  mock.timers.tick(10_000);
+  assert.deepEqual([s.line.textContent, s.line.hidden], ['찾고 있어요', false]);
+});
+
+test('공유 중에는 버튼이 안내만 하고, 공유가 시작되면 모두 닫힌다', () => {
+  const s = ready();
+  s.doc.body.classList.add('full');
+  s.button.onclick();
+  assert.deepEqual([s.form.hidden, s.toasts], [true, ['화면 공유를 끝내면 사진을 볼 수 있어요']]);
+  s.doc.body.classList.remove('full');
+  for (const start of [() => s.photos.onSharing(true), () => s.photos.onMessage({ type: 'peer-screen', on: true })]) {
+    s.button.onclick(); s.photos.onMessage(result()); s.photos.onMessage({ type: 'photo-busy' });
+    start();
+    assert.deepEqual([s.form.hidden, s.section.hidden, s.line.hidden, s.sizes.at(-1)], [true, true, true, ['photos', false]]);
+  }
+});
+
+test('키보드가 올라오면 입력칸이 그 위로 가고, 닫으면 자리를 돌려준다', () => {
+  const s = ready();
+  s.button.onclick();
+  assert.deepEqual(s.doc.body.style.props, { '--vt': '0px', '--kb': '0px', '--foot': '64px' });
+  s.view.height = 480; s.view.offsetTop = 20; s.view.on.resize();
+  assert.deepEqual(s.doc.body.style.props, { '--vt': '20px', '--kb': '300px', '--foot': '64px' });
+  s.view.scale = 2; s.view.on.scroll();
+  assert.equal(s.doc.body.style.props['--kb'], '0px', 'zoomed in is no keyboard');
+  s.press('통화 버튼 보기');
+  assert.deepEqual(s.doc.body.style.props, {});
+});
+
+test('뒤로 가기는 큰 사진, 목록, 입력칸을 하나씩 닫고 그다음에야 통화의 것이다', () => {
+  const s = ready();
+  assert.equal(s.photos.back(), false);
+  s.button.onclick();
+  assert.deepEqual([s.photos.back(), s.form.hidden, s.photos.back()], [true, true, false]);
+  s.photos.onMessage(result({ open: 3 }));
+  assert.equal(s.photos.back(), true);
+  assert.deepEqual([s.sent.at(-1), s.section.hidden], [{ type: 'photo-open', id: null }, false]);
+  assert.equal(s.photos.back(), true);
+  assert.deepEqual([s.sent.at(-1), s.section.hidden], [{ type: 'photo-close' }, true]);
+  assert.equal(s.photos.back(), false);
+});
+
+test('브라우저가 뒤로 가기를 알려 주면 방문 기록 대신 그것으로 닫는다', () => {
+  const all = [];
+  class CloseWatcher { constructor() { all.push(this); } destroy() { this.gone = true; } }
+  const s = ready({ CloseWatcher });
+  s.photos.onMessage(result({ open: 3 }));
+  s.photos.onMessage(result({ open: 3 }));
+  assert.equal(all.length, 1);
+  all[0].onclose();
+  assert.equal(all.length, 2, 'the list is still open');
+  all[1].onclose();
+  assert.deepEqual([all.length, s.section.hidden], [2, true]);
+  s.button.onclick(); s.press('통화 버튼 보기');
+  assert.equal(all[2].gone, true);
+});
+
+test('사진 쪽이 고장 나도 통화 화면은 그대로다', t => {
+  t.mock.method(console, 'error', () => {});
+  const none = initPhotos({ $: () => null, doc: {}, win: {} });
+  none.onMessage({ type: 'photo-result' }); none.onSharing(true);
+  assert.equal(none.back(), false);
+  const s = ready();
+  assert.doesNotThrow(() => s.photos.onMessage({ type: 'photo-result' }));
+});

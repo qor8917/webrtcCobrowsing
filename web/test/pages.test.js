@@ -15,7 +15,18 @@ for (const page of ['agent', 'customer', 'phone']) {
 test('both sides of a call have the same buttons and settings', () => {
   const [agent, customer] = ['agent', 'customer'].map(p => fs.readFileSync(new URL(`../${p}.html`, import.meta.url), 'utf8').match(/<section id="stage"[^]*?(?=<script)/)[0]);
   assert.equal(customer, agent);
-  for (const id of ['share', 'screen', 'draw', 'flip', 'settings']) assert.ok(agent.includes(`id="${id}"`), id);
+  for (const id of ['share', 'screen', 'draw', 'flip', 'settings', 'photo']) assert.ok(agent.includes(`id="${id}"`), id);
+});
+
+test('두 페이지 모두 같은 버튼을 가진다: 사진은 서버가 말하기 전에는 숨어 있고, 같은 코드가 다룬다', () => {
+  for (const page of ['agent', 'customer']) {
+    const s = fs.readFileSync(new URL(`../${page}.html`, import.meta.url), 'utf8');
+    assert.match(s, /<button id="photo"[^>]* hidden>/);
+    assert.match(s, /const photos = initPhotos\(\{ \$, small, send: sock\.send, room, showToast: cb\.showToast \}\);/);
+    assert.match(s, /handlers\.push\(photos\.onMessage\)/);
+    assert.match(s, /photos\.onSharing\(on\)/);
+    assert.match(s, /guardBack\([^\n]*photos\.back\(\)/);
+  }
 });
 
 // Android's WebView (our app) puts a play button of its own over a video that has no poster until its first frame
