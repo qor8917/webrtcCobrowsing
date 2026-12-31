@@ -29,12 +29,17 @@ services:
       # the agents' login (server/auth.js)
       - AGENT_PASSWORD=${AGENT_PASSWORD:?set AGENT_PASSWORD in .env}
       - SESSION_SECRET=${SESSION_SECRET:?set SESSION_SECRET in .env}
+      # the cat photos (server/photos/setup.js): the one agent they belong to; empty = no such feature
+      - PHOTO_OWNER=${PHOTO_OWNER:-}
+      - PHOTO_MODEL=${PHOTO_MODEL:-}
+      - PHOTO_AI_URL=http://photo-ai:11434
     ports:
       - "0.0.0.0:8443:8443" # not IPv6: Docker would pass those on under its own address, as if they came by the proxy
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./certs:/app/certs:ro
       - ./data:/app/data # agents, customers and their phones (server/phone.js)
+      - ${PHOTO_DIR:-./data/photos}:/app/photos # PHOTO_DIR: the folder on this PC, e.g. to move them to a NAS
       - /dev/dri:/dev/dri:ro # only to read which group owns the render node (docker.js); this gives no access to the GPU
     networks:
       default:

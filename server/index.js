@@ -14,6 +14,7 @@ import { createCerts } from './tls.js';
 import { createAppPush } from './fcm.js';
 import { createPhone } from './phone.js';
 import { createPhoneApi, createPush } from './phone-http.js';
+import { openPhotos } from './photos/setup.js';
 import { generateVAPIDKeys } from 'web-push';
 import { randomBytes } from 'node:crypto';
 
@@ -55,12 +56,19 @@ const certs = createCerts(CERT_DIR);
 const originOf = req => originFor(req, front, certs.name() ? `https://${certs.name()}:${HTTPS_PORT}` : null);
 const phoneApi = createPhoneApi({ phone, isAgent: auth.isAgent, publicKey: vapid.publicKey, origin: originOf });
 
+// the family's cat photos, for the one agent named; nobody in a call: the model may use the graphics card
+const photos = await openPhotos({ owner: process.env.PHOTO_OWNER, dir: process.env.PHOTO_DIR || '/app/photos',
+  url: process.env.PHOTO_AI_URL || 'http://photo-ai:11434', model: process.env.PHOTO_MODEL || 'qwen3-vl:8b-instruct-q4_K_M',
+  who: h => phone.who('agent', h), busy: () => rooms.inCall(), page: path.join(WEB_DIR, 'photos.html') });
+// without a handler Node, first in its container, ignores the stop and is killed ten seconds later
+if (photos.stop) for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { try { photos.stop(); } finally { process.exit(0); } });
+
 const app = serveApp(path.join(DATA_DIR, 'cobrowse.apk'), { ipOf: req => clientIp(req, front) });
 const httpsServer = https.createServer(certs.options, (statik => async (req, res) => {
   // page loads only (not every asset): enough to see whether a phone reaches the server
   if (/\.html|\/$/.test(req.url.split('?')[0])) console.log('page', req.url.replace(/code=\w+/, 'code=…'), originOf(req) === front.publicUrl ? 'public' : 'tailnet/LAN', req.headers['user-agent']?.slice(0, 300));
   if (app(req, res)) return console.log('app asked for by', req.headers['user-agent']?.slice(0, 120));
-  try { if (!await phoneApi(req, res) && !await auth.gate(req, res)) statik(req, res); }
+  try { if (!await photos.handle(req, res) && !await phoneApi(req, res) && !await auth.gate(req, res)) statik(req, res); }
   catch (e) { console.error('request', e.message); res.destroy(); } // e.g. gone in the middle of a login
 })(serveStatic(WEB_DIR)));
 attachClientSockets(httpsServer, rooms, { isAgent: auth.isAgent, guestOf: auth.guestOf });

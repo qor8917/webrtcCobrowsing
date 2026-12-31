@@ -12,8 +12,12 @@ const TYPES = {
   '.json': 'application/json',
 };
 
+// pages for one person, sent by their own handler after it has seen who asks (photos/http.js)
+const HELD_BACK = ['photos.html'];
+
 export function serveStatic(rootDir) {
   const root = path.resolve(rootDir);
+  const held = new Set(HELD_BACK.map(f => path.join(root, f)));
   return (req, res) => {
     const notFound = () => { res.writeHead(404); res.end('not found'); };
     if (req.method !== 'GET') return notFound();
@@ -21,7 +25,7 @@ export function serveStatic(rootDir) {
     try { rel = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { return notFound(); }
     // URL() already collapses "/../", but encoded separators survive it, so re-check after resolving
     const file = path.resolve(root, '.' + (rel === '/' ? '/index.html' : rel));
-    if (!file.startsWith(root + path.sep)) return notFound();
+    if (!file.startsWith(root + path.sep) || held.has(file)) return notFound();
     fs.readFile(file, (err, data) => {
       if (err) return notFound();
       res.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' });

@@ -9,7 +9,7 @@ const MAX_BODY = 4096;
 const AGENT_PAGES = new Set(['/', '/index.html', '/agent.html']);
 
 // where to after the login: our own agent pages only, never another site
-export const safeNext = next => (/^\/(index\.html|agent\.html(\?room=[A-Za-z0-9-]{1,64}(&phone=1)?)?|phone\.html\?as=agent)?$/.test(next ?? '') && !/[\r\n]/.test(next) ? next : '/');
+export const safeNext = next => (/^\/(index\.html|agent\.html(\?room=[A-Za-z0-9-]{1,64}(&phone=1)?)?|phone\.html\?as=agent|photos\.html)?$/.test(next ?? '') && !/[\r\n]/.test(next) ? next : '/');
 
 const same = (a, b) => { const h = v => createHash('sha256').update(v).digest(); return timingSafeEqual(h(a), h(b)); };
 

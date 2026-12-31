@@ -53,6 +53,11 @@ test('after the login only our own agent pages can be next', () => {
   for (const bad of ['//evil.com', 'https://evil.com', '/\\evil.com', '/agent.html?room=<x>', '/agent.html\r\nX: y', null, undefined, '/other']) assert.equal(safeNext(bad), '/', String(bad));
 });
 
+test('safeNext: /photos.html을 허용하고 //evil.example/photos.html은 막는다', () => {
+  assert.equal(safeNext('/photos.html'), '/photos.html');
+  for (const bad of ['//evil.example/photos.html', 'https://evil.example/photos.html', '/photos.html?x=1', '/x/photos.html']) assert.equal(safeNext(bad), '/', bad);
+});
+
 test('over HTTP: agent pages need the login, everything else does not', async t => {
   let now = Date.now();
   const auth = make({ now: () => now });
