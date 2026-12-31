@@ -26,6 +26,7 @@ const RULES = {
   // the call: each side publishes to the Janus VideoRoom (offer) and answers the server's offer for the other side's feed
   'call-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string' && (m.n === undefined || isInt(m.n, 0, 1e9))],
   'call-answer': [ANY, m => isObj(m.jsep) && m.jsep.type === 'answer' && typeof m.jsep.sdp === 'string'],
+  'call-again': [ANY, () => true], // the other side's picture and voice did not get through
   'call-ice': [ANY, m => ['pub', 'sub', 'input', 'screen'].includes(m.target) && (m.candidate === null || isObj(m.candidate))],
   // the data channel for what they do on the shared screen (web/input-channel.js)
   'input-publish': [ANY, m => isObj(m.jsep) && m.jsep.type === 'offer' && typeof m.jsep.sdp === 'string' && (m.n === undefined || isInt(m.n, 0, 1e9))],

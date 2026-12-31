@@ -514,6 +514,14 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
           if (h) await janus.message(h, { request: 'start' }, msg.jsep);
           return;
         }
+        case 'call-again': return callOp(room, async () => {
+          const call = room.call, old = call?.sub[conn.role];
+          if (!old || room.conns[conn.role] !== conn) return;
+          console.log('call', conn.role, 'did not get the other side: another try');
+          call.sub[conn.role] = null;
+          await safe('detach', () => janus.detach(old.h));
+          await subscribe(room, conn.role);
+        });
         case 'call-ice': {
           const h = { pub: room.call?.pub[conn.role], sub: room.call?.sub[conn.role]?.h, input: room.input[conn.role]?.h, screen: room.call?.screen[conn.role]?.h }[msg.target];
           if (h) await janus.trickle(h, msg.candidate);

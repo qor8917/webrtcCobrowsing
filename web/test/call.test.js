@@ -448,6 +448,24 @@ test('the connection that sends our camera fails: a new one a second later, not 
   assert.equal(publishes(), 2);
 });
 
+test('the other side does not get through: asked for again, sooner than the browser gives up, and not after the call', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const p = await phone(); t.after(p.undo);
+  const asked = () => p.sent.filter(m => m.type === 'call-again').length, state = s => { const pc = FakePC.all.at(-1); pc.connectionState = s; pc.onconnectionstatechange(); };
+  const offer = async s => { await p.c.onMessage({ type: 'call-offer', jsep: { type: 'offer', sdp: 'o' } }); state(s); };
+  await offer('connecting');
+  t.mock.timers.tick(6900); assert.equal(asked(), 0);
+  t.mock.timers.tick(100); assert.equal(asked(), 1);
+  state('failed'); t.mock.timers.tick(1000);
+  assert.equal(asked(), 1, 'once for each');
+  await offer('connecting'); t.mock.timers.tick(12_000); assert.equal(asked(), 2);
+  await offer('connecting'); t.mock.timers.tick(60_000); assert.equal(asked(), 2, 'a slow line gets the time it needs');
+  state('failed'); t.mock.timers.tick(1000); assert.equal(asked(), 3);
+  await offer('connected'); t.mock.timers.tick(60_000); assert.equal(asked(), 3);
+  state('failed'); p.c.close(); t.mock.timers.tick(1000);
+  assert.equal(asked(), 3);
+});
+
 // back from another app: an offer that waited for the connection goes out right before the one made on joining again
 test('two offers under way: the answer to the first is not for the second connection', async () => {
   const { c, sent } = await call();

@@ -74,7 +74,7 @@ Docker 네트워크는 셋이에요. Node WAS 서버와 janus는 `cobrowse-net`(
 
 **클라이언트 → Node WAS 서버**
 - 방: `join`, `device` (고객만, 화면 크기·배율·UA·플랫폼·언어·시간대, 크롬 계열이면 클라이언트 힌트)
-- 통화: `call-publish` (내 카메라 offer), `call-answer` (상대 피드 offer에 대한 answer), `call-ice` (`target: pub|sub|input`)
+- 통화: `call-publish` (내 카메라 offer), `call-answer` (상대 피드 offer에 대한 answer), `call-again` (상대 피드가 연결되지 않았으니 새 offer를 달라는 말), `call-ice` (`target: pub|sub|input`)
 - 나가기: `leave` (30초 재접속 대기 없이 상대에게 바로 알리고, 공유 중이면 공유도 끝냄)
 - 통신 상태: `net` (1초마다 손실률과 늘어난 지연. 화면이 백그라운드로 가면 `off`)
 - 영상 상태: `media` (카메라와 두 영상이 멈추거나 다시 움직일 때만. 서버 로그에 `media customer ...`로 남겨 영상이 멈춘 이유를 찾는 데 써요)

@@ -75,6 +75,7 @@ test('share signaling shapes', () => {
   assert.equal(validateClient({ type: 'call-publish', jsep: { type: 'answer', sdp: 'x' } }, 'customer'), false);
   assert.equal(validateClient({ type: 'call-answer', jsep: { type: 'answer', sdp: 'x' } }, 'agent'), true);
   assert.equal(validateClient({ type: 'call-answer', jsep: { type: 'offer', sdp: 'x' } }, 'agent'), false);
+  assert.equal(validateClient({ type: 'call-again' }, 'customer'), true);
   assert.equal(validateClient({ type: 'call-ice', target: 'pub', candidate: null }, 'agent'), true);
   assert.equal(validateClient({ type: 'call-ice', target: 'sub', candidate: { candidate: 'c' } }, 'agent'), true);
   assert.equal(validateClient({ type: 'call-ice', target: 'other', candidate: null }, 'agent'), false);

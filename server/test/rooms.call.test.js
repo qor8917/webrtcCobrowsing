@@ -98,6 +98,18 @@ test('call-answer starts the viewer\'s subscription; call-ice reaches the right 
   assert.deepEqual(janus.calls.at(-1), ['trickle', pubHandle(1), null]);
 });
 
+test('call-again: whoever did not get the other side is offered it anew; the other one keeps theirs', async () => {
+  await rooms.onClientMessage(c, { type: 'call-again' }); // nothing to see yet
+  assert.equal(of(c, 'call-offer').length, 0);
+  await publishBoth();
+  const feedA = janus.calls.filter(x => x[2]?.ptype === 'publisher')[0][2].id, old = subHandleOf(feedA);
+  await rooms.onClientMessage(c, { type: 'call-again' });
+  assert.deepEqual([of(c, 'call-offer').length, of(a, 'call-offer').length], [2, 1]);
+  assert.deepEqual(janus.calls.filter(x => x[0] === 'detach').at(-1), ['detach', old]);
+  await rooms.onClientMessage(c, { type: 'call-ice', target: 'sub', candidate: null });
+  assert.notEqual(janus.calls.at(-1)[1], old);
+});
+
 test('socket-only reconnect keeps the media: published stays true, nothing renegotiated', async () => {
   await publishBoth();
   await rooms.onClientClose(c);
