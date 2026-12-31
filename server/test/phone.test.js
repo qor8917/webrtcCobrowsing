@@ -276,3 +276,21 @@ test('the history goes back a hundred calls, latest first', () => {
   assert.equal(calls.length, 100);
   assert.ok(calls[0].at > calls[99].at);
 });
+
+test('a name that is the same after NFC is taken, and accounts from before still log in as they did', async () => {
+  const nfc = '한글'.normalize('NFC'), nfd = nfc.normalize('NFD');
+  assert.equal((await phone.register(nfd, 'first password')).status, 200);
+  assert.equal((await phone.register(nfc, 'second password')).status, 409);
+  assert.ok(await phone.login(nfd, 'first password'));
+  assert.ok(await phone.login(nfc, 'first password'));
+  // two such accounts made before this rule: each name as written still gets its own
+  const file = path.join(dir, 'phone.json'), data = JSON.parse(fs.readFileSync(file));
+  assert.equal((await phone.register('other', 'second password')).status, 200);
+  const made = JSON.parse(fs.readFileSync(file));
+  made.agents.find(a => a.name === 'other').name = nfc;
+  fs.writeFileSync(file, JSON.stringify(made));
+  const again = make();
+  assert.ok(await again.login(nfc, 'second password'));
+  assert.ok(await again.login(nfd, 'first password'));
+  assert.equal(await again.login(nfd, 'second password'), null);
+});
