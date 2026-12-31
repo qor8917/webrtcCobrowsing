@@ -6,19 +6,24 @@ beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }));
 afterEach(() => mock.timers.reset());
 
 // as much of a page as the view touches
+let active = null;
 function node(tag) {
   const classes = new Set(), props = {};
   const n = { tag, kids: [], attrs: {}, hidden: false, textContent: '', offsetHeight: 64, scrollTop: 0, value: '',
-    append(...k) { n.kids.push(...k); }, replaceChildren(...k) { n.kids = k; },
+    append(...k) { n.kids.push(...k); }, replaceChildren(...k) { for (const x of n.kids) if (x.contains?.(active)) active = null; n.kids = k; }, get children() { return n.kids; },
+    insertBefore(k, ref) { if (n.kids.includes(k)) { n.kids.splice(n.kids.indexOf(k), 1); if (k.contains(active)) active = null; } n.kids.splice(ref ? n.kids.indexOf(ref) : n.kids.length, 0, k); k.parent = n; },
+    remove() { if (n.contains(active)) active = null; n.parent?.kids.splice(n.parent.kids.indexOf(n), 1); }, contains: x => x !== null && (x === n || n.kids.some(k => k.contains?.(x))),
+    getContext: () => ({ drawImage(img) { n.drawn = img; } }),
     setAttribute(k, v) { n.attrs[k] = String(v); }, getAttribute: k => n.attrs[k] ?? null, removeAttribute(k) { delete n.attrs[k]; if (k === 'src') n.src = ''; },
     querySelector: s => n.kids.find(k => `.${k.className}` === s) ?? null,
-    focus() { n.focused = true; }, blur() { n.focused = false; }, select() {}, click() { n.onclick?.({}); },
+    focus() { active = n; n.onfocus?.({}); }, blur() { if (active === n) active = null; }, get focused() { return active === n; }, selected: 0, select() { n.selected++; }, click() { n.onclick?.({}); },
     classList: { add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c), toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c)) },
     style: { setProperty: (k, v) => { props[k] = v; }, removeProperty: k => { delete props[k]; }, props } };
   return n;
 }
 function setup({ coarse = false, CloseWatcher } = {}) {
-  const made = [], doc = { body: node('body'), createElement: t => { const n = node(t); made.push(n); return n; } };
+  active = null;
+  const made = [], doc = { body: node('body'), get activeElement() { return active ?? doc.body; }, createElement: t => { const n = node(t); made.push(n); return n; } };
   const byId = Object.fromEntries(['photo', 'settings'].map(id => [id, node('button')]));
   byId.photo.hidden = true; byId.photo.append(Object.assign(node('span'), { className: 'icon' }));
   const view = { height: 800, offsetTop: 0, scale: 1, on: {}, addEventListener(k, f) { this.on[k] = f; } };
@@ -88,9 +93,9 @@ test('보낸 뒤 폰에서는 키보드를 내리고 PC에서는 그대로 둔�
 test('결과가 오면 상대 얼굴이 작아지고 닫으면 돌아온다', () => {
   const s = ready();
   s.photos.onMessage({ type: 'photo-busy' });
-  assert.deepEqual([s.line.textContent, s.line.hidden, s.sizes], ['찾고 있어요', false, []]);
+  assert.deepEqual([s.line.textContent, s.sizes], ['찾고 있어요', []]);
   s.photos.onMessage(result());
-  assert.deepEqual([s.sizes, s.section.hidden, s.line.hidden], [[['photos', true]], false, true]);
+  assert.deepEqual([s.sizes, s.section.hidden, s.line.textContent], [[['photos', true]], false, '']);
   s.photos.onMessage({ type: 'photo-closed' });
   assert.deepEqual([s.sizes.at(-1), s.section.hidden], [['photos', false], true]);
   s.photos.onMessage(result());
@@ -152,13 +157,13 @@ test('안내 문구는 잠시 뒤 사라지고, 앞 질문을 찾는 중이면 �
     s.photos.onMessage({ type: 'photo-error', reason });
     assert.equal(s.line.textContent, words);
     mock.timers.tick(10_000);
-    assert.equal(s.line.hidden, true);
+    assert.equal(s.line.textContent, '');
   }
   s.photos.onMessage({ type: 'photo-busy' });
   s.photos.onMessage({ type: 'photo-error', reason: 'busy' });
   assert.equal(s.line.textContent, '앞 질문을 아직 찾고 있어요');
   mock.timers.tick(10_000);
-  assert.deepEqual([s.line.textContent, s.line.hidden], ['찾고 있어요', false]);
+  assert.equal(s.line.textContent, '찾고 있어요');
 });
 
 test('공유 중에는 버튼이 안내만 하고, 공유가 시작되면 모두 닫힌다', () => {
@@ -170,7 +175,8 @@ test('공유 중에는 버튼이 안내만 하고, 공유가 시작되면 모두
   for (const start of [() => s.photos.onSharing(true), () => s.photos.onMessage({ type: 'peer-screen', on: true })]) {
     s.button.onclick(); s.photos.onMessage(result()); s.photos.onMessage({ type: 'photo-busy' });
     start();
-    assert.deepEqual([s.form.hidden, s.section.hidden, s.line.hidden, s.sizes.at(-1)], [true, true, true, ['photos', false]]);
+    assert.deepEqual([s.form.hidden, s.section.hidden, s.line.textContent, s.sizes.at(-1)], [true, true, '', ['photos', false]]);
+    s.photos.onSharing(false);
   }
 });
 
@@ -217,8 +223,88 @@ test('브라우저가 뒤로 가기를 알려 주면 방문 기록 대신 그것
 test('사진 쪽이 고장 나도 통화 화면은 그대로다', t => {
   t.mock.method(console, 'error', () => {});
   const none = initPhotos({ $: () => null, doc: {}, win: {} });
-  none.onMessage({ type: 'photo-result' }); none.onSharing(true);
+  none.onMessage({ type: 'photo-result' }); none.onSharing(true); none.end();
   assert.equal(none.back(), false);
   const s = ready();
   assert.doesNotThrow(() => s.photos.onMessage({ type: 'photo-result' }));
+});
+
+test('보낸 뒤 다시 쓰면 앞 질문을 바꾸고, 쓰던 글은 고칠 수 있다', () => {
+  const s = ready({ coarse: true }), { input } = s;
+  // a tap: the browser puts the cursor where it was, after the focus
+  const tap = () => { input.onpointerdown({}); if (active !== input) input.focus(); const n = input.selected; input.onclick({}); mock.timers.tick(1); return input.selected > n; };
+  s.button.onclick();
+  input.value = '나비 하'; input.oninput({});
+  assert.equal(tap(), false, 'still being written');
+  input.blur();
+  assert.equal(tap(), false, 'nothing sent yet');
+  s.ask('나비 하품');
+  assert.equal(tap(), true, 'the next letter replaces it');
+  assert.equal(tap(), false, 'a second tap puts the cursor');
+  input.value = '나비 하푸'; input.oninput({}); input.blur();
+  assert.equal(tap(), false, 'being written again');
+  const pc = ready(), before = pc.input.selected;
+  pc.button.onclick(); pc.ask('나비');
+  assert.equal(pc.input.selected, before + 1, 'the focus stays: at once');
+  assert.equal(pc.input.value, '나비');
+  const click = () => { const n = pc.input.selected; pc.input.onpointerdown({}); pc.input.onclick({}); mock.timers.tick(1); return pc.input.selected > n; };
+  assert.deepEqual([click(), click()], [true, false], 'a click in the field that kept the focus');
+});
+
+test('통화가 끝나면 모두 닫혀 뒤로 가기가 통화의 것이 된다', () => {
+  let gone = 0;
+  class CloseWatcher { destroy() { gone++; } }
+  const s = ready({ CloseWatcher });
+  s.button.onclick(); s.photos.onMessage(result({ open: 3 }));
+  s.photos.end();
+  assert.deepEqual([s.section.hidden, s.form.hidden, gone, s.photos.back(), s.sent], [true, true, 1, false, []]);
+});
+
+test('내 화면을 보여 주는 동안에도 공유 중이다', () => {
+  const s = ready();
+  s.photos.onSharing(true);
+  s.button.onclick();
+  assert.deepEqual([s.form.hidden, s.toasts.length], [true, 1]);
+  s.photos.onSharing(false);
+  s.button.onclick();
+  assert.equal(s.form.hidden, false);
+});
+
+test('큰 사진이 올 때까지 작은 사진을 보여 주고, 못 받으면 말만 남긴다', () => {
+  const s = ready(), [picture, small, lost] = s.made.find(n => n.className === 'photos-big').kids;
+  s.photos.onMessage(result());
+  Object.assign(s.tiles()[0].kids[0], { naturalWidth: 40, naturalHeight: 30 });
+  s.photos.onMessage(result({ open: 3 }));
+  assert.deepEqual([small.hidden, small.width, small.drawn, lost.textContent], [false, 40, s.tiles()[0].kids[0], '']);
+  picture.onload();
+  assert.deepEqual([small.hidden, picture.hidden], [true, false]);
+  s.photos.onMessage(result({ open: 1 }));
+  assert.equal(small.hidden, true, 'its small one has not come either');
+  picture.onerror();
+  assert.deepEqual([picture.hidden, small.hidden, lost.textContent], [true, true, '사진을 불러오지 못했어요']);
+  s.photos.onMessage(result({ open: 1 }));
+  assert.deepEqual([picture.hidden, lost.textContent], [false, ''], 'asked for again');
+});
+
+test('초점: 큰 사진은 목록으로, 닫으면 그 사진으로, 쓰는 중이면 그대로', () => {
+  const s = ready(), back = s.made.find(n => n.className === 'photos-back'), more = s.made.find(n => n.className === 'photos-more');
+  s.photos.onMessage(result({ more: true }));
+  const [one, two] = s.tiles();
+  one.focus(); one.onclick();
+  s.photos.onMessage(result({ open: 3, more: true }));
+  assert.equal(active, back);
+  s.photos.onMessage(result({ more: true }));
+  assert.equal(active, one);
+  two.focus();
+  s.photos.onMessage(result({ items: [...result().items, { id: 9, takenOn: null }, { id: 10, takenOn: null }] }));
+  assert.equal(active, two, 'the other one asked for more');
+  s.photos.onMessage(result({ more: true }));
+  more.focus();
+  s.photos.onMessage(result({ items: [...result().items, { id: 9, takenOn: null }] }));
+  assert.equal(active, s.tiles()[2], 'the button is gone: the first new one');
+  s.button.onclick();
+  s.photos.onMessage(result({ open: 1 }));
+  assert.equal(active, s.input);
+  s.photos.onMessage(result());
+  assert.equal(active, s.input);
 });

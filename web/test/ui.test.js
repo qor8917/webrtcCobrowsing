@@ -115,3 +115,26 @@ test('back with something open in the call closes that, in the browser and in ou
   assert.deepEqual([said.length, log], [1, []]);
   mock.timers.reset();
 });
+
+test('while the photos show, the small picture stands in its own place and cannot be dragged; then it is back where it was', async t => {
+  const { initSmall } = await import('../ui.js');
+  const props = {}, classes = () => { const c = new Set(); return { contains: x => c.has(x), toggle: (x, on = !c.has(x)) => (on ? c.add(x) : c.delete(x)), add: x => c.add(x), remove: x => c.delete(x) }; };
+  const body = { classList: classes(), style: { setProperty: (k, v) => { props[k] = v; } } };
+  const at = () => (body.classList.contains('photos') ? [0, 0] : ['--dx', '--dy'].map(k => parseFloat(props[k] ?? 0)));
+  const make = rect => ({ on: {}, classList: classes(), attrs: {}, addEventListener(k, f) { this.on[k] = f; }, setPointerCapture() {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute: () => 'false', querySelector: () => ({}), getBoundingClientRect: rect });
+  const picture = () => { const [x, y] = at(); return { left: 12 + x, top: 12 + y, width: 96, height: 72 }; };
+  const nodes = { local: make(picture), remote: make(picture), bar: make(() => ({ top: 560 })), more: make(picture), settings: make(picture) };
+  nodes.remote.classList.add('live');
+  const saved = {}, window_ = { document: { body }, addEventListener() {}, innerWidth: 360, innerHeight: 640 };
+  for (const [k, v] of Object.entries(window_)) { saved[k] = Object.getOwnPropertyDescriptor(globalThis, k); Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true }); }
+  t.after(() => { for (const k of Object.keys(window_)) if (saved[k]) Object.defineProperty(globalThis, k, saved[k]); else delete globalThis[k]; });
+  const small = initSmall({ $: id => nodes[id] });
+  const drag = (el, x, y) => { el.on.pointerdown({ clientX: 50, clientY: 50, pointerId: 1, preventDefault() {} }); el.on.pointermove({ clientX: 50 + x, clientY: 50 + y }); el.on.pointerup({}); };
+  drag(nodes.local, 230, 5);
+  assert.deepEqual(at(), [230, 5]);
+  small.set('photos', true);
+  drag(nodes.remote, 200, 100); drag(nodes.local, 200, 100);
+  nodes.remote.on.resize();
+  small.set('photos', false);
+  assert.deepEqual(at(), [230, 5]);
+});

@@ -192,7 +192,9 @@ export function initSmall({ $ }) {
   for (const t of ['pointerdown', 'pointermove', 'click', 'keydown']) $('bar').addEventListener(t, () => { if (classList.contains('full')) showBar(true); });
   const shown = () => $(classList.contains('my-screen') || (['sharing', 'photos'].some(c => classList.contains(c)) && $('remote')?.classList.contains('live')) ? 'remote' : 'local');
   let off = { x: 0, y: 0 }, drag = null;
+  const fixed = () => classList.contains('photos'); // it has a place of its own there (style.css), and this one again afterwards
   const move = to => {
+    if (fixed()) return;
     const r = shown()?.getBoundingClientRect(); // none once the call has ended
     if (!r?.width) return;
     off = keepInside(to, { left: r.left - off.x, top: r.top - off.y, width: r.width, height: r.height },
@@ -203,7 +205,7 @@ export function initSmall({ $ }) {
   const fit = () => move(off);
   for (const el of both) {
     el.addEventListener('pointerdown', e => {
-      if (el !== shown()) return;
+      if (el !== shown() || fixed()) return;
       drag = { x: e.clientX - off.x, y: e.clientY - off.y, from: e, moved: false };
       el.setPointerCapture(e.pointerId);
       e.preventDefault();

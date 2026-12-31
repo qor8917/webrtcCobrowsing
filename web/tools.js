@@ -4,8 +4,8 @@ import { createAppScreen, WHY_NOT } from './app-screen.js';
 import { appVersion, inApp } from './phone.js';
 import { createMarks, initDrawing } from './marks.js';
 
-// link: to invite the other side with; none when they were called. call(): the running call, once there is one.
-export function initTools({ $, small, send, draw, cb, call, link }) {
+// onScreen(on): our own screen is shown, or no longer. link: to invite the other side with; none when they were called. call(): the running call, once there is one.
+export function initTools({ $, small, send, draw, cb, call, link, onScreen: tellScreen = () => {} }) {
   let joined = false, sharing = false, starting = false, screen = false, asking = false; // one of the two at a time: both want the whole screen
 
   const showPanel = on => {
@@ -67,7 +67,7 @@ export function initTools({ $, small, send, draw, cb, call, link }) {
     update();
   };
   const fits = () => !sharing && !starting && !theirs();
-  const screenChanged = (on, why) => { screen = on; setAsking(false, !on); if (!app) setScreen('my-screen', on); update(); cb.showToast(on ? '상대에게 내 화면이 보여요' : WHY_NOT[why] ?? '화면 공유를 끝냈어요'); };
+  const screenChanged = (on, why) => { screen = on; tellScreen(on); setAsking(false, !on); if (!app) setScreen('my-screen', on); update(); cb.showToast(on ? '상대에게 내 화면이 보여요' : WHY_NOT[why] ?? '화면 공유를 끝냈어요'); };
   const app = window.CobrowseApp ? createAppScreen({ send, changed: screenChanged, fits, asks: appVersion(navigator.userAgent) >= 3,
     onShown: look => document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); }) }) : null;
   $('screen').onclick = async () => {

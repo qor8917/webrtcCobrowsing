@@ -46,7 +46,7 @@ let call = null;
 const phone = new URLSearchParams(location.search).has('phone'); // came from a call (phone.html)
 let joined = false;
 const tones = createTones();
-const leave = (by = 'me', title = '상담을 끝냈어요') => (joined && (tones.native || !phone) && tones.end(), endCall({ sock, channel, call, unguard, title, ...(phone && { go: `phone.html?as=customer&over=${by}` }) }));
+const leave = (by = 'me', title = '상담을 끝냈어요') => (photos.end(), joined && (tones.native || !phone) && tones.end(), endCall({ sock, channel, call, unguard, title, ...(phone && { go: `phone.html?as=customer&over=${by}` }) }));
 const withCall = initControls({ $, leave: askLeave({ title: '상담을 끝낼까요?', text: '상대 쪽도 함께 끝나요.', yes: '끝내기', no: '계속하기' }, () => leave()) });
 const small = initSmall({ $ });
 // Chromium only (Safari has none): the client hints the shared browser should send as this device
@@ -89,7 +89,7 @@ startNet({ send: sock.sendNow, pcs: () => [cb.pc, call?.sub] });
 startMediaWatch({ send: sock.sendNow, call: () => call, sharing: () => tools.showsScreen() });
 const channel = createInputChannel({ send: sock.send });
 handlers.push(channel.onMessage);
-const tools = initTools({ $, small, send: sock.send, draw: channel.send, cb, call: () => call, link: null }); // their own link lets in nobody else
+const tools = initTools({ $, small, send: sock.send, draw: channel.send, cb, call: () => call, onScreen: on => photos.onSharing(on), link: null }); // their own link lets in nobody else
 handlers.push(tools.onMessage);
 if (appVersion(navigator.userAgent) >= 5) sound = startSound({ send: sock.send, call: () => call, onQuiet: () => cb.showToast('상대 소리가 작으면 폰의 미디어 볼륨을 키워 주세요') });
 const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'customer' });

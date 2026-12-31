@@ -144,16 +144,17 @@ button:disabled { background: #555; cursor: default; }
 /* the cat photos (web/photo-view.js): over the big face, which becomes the small picture as during a share, but of a fixed
    size, so that the words beside it know their place. --vt, --kb, --foot: what a phone's keyboard leaves of the screen */
 .call { --face: clamp(84px, 17vh, 170px); }
-.photos #remote.live, .photos #local { width: calc(var(--face) * .8); height: var(--face); max-height: none; }
-.photos #remote.live { position: fixed; inset: calc(12px + var(--safe-top)) auto auto 12px; object-fit: cover; border-radius: 12px; background: #000; z-index: 20; box-shadow: 0 2px 10px rgba(0,0,0,.4);
-  translate: var(--dx, 0) var(--dy, 0); touch-action: none; cursor: grab; }
+/* always in that place, wherever it was dragged: it would lie over the ✕ (initSmall in web/ui.js lets nobody drag it here) */
+.photos #remote.live, .photos #local { width: calc(var(--face) * .8); height: var(--face); max-height: none; translate: none; cursor: default; }
+.photos #remote.live { position: fixed; inset: calc(12px + var(--safe-top)) auto auto 12px; object-fit: cover; border-radius: 12px; background: #000; z-index: 20; box-shadow: 0 2px 10px rgba(0,0,0,.4); }
 .photos:has(#remote.live) #local { display: none; }
 #photos { position: fixed; inset: var(--vt, 0px) 0 calc(var(--kb, 0px) + var(--foot, var(--bar))); z-index: 12; display: flex; flex-direction: column; background: #111; font-size: 15px; line-height: 1.45; word-break: keep-all; overflow-wrap: anywhere; }
-#photos [hidden], #photos[hidden], #photo-form[hidden], #photo-say[hidden] { display: none; }
+#photos [hidden], #photos[hidden], #photo-form[hidden] { display: none; }
 .photos-top { flex: none; display: flex; align-items: flex-start; gap: 8px; min-height: calc(var(--face) + 24px + var(--safe-top)); max-height: 50%; padding: calc(12px + var(--safe-top)) calc(12px + var(--safe-right)) 12px calc(var(--face) * .8 + 24px); }
 .photos-said { flex: 1; min-width: 0; max-height: 100%; overflow: auto; }
 .photos-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .photos-note { margin: 8px 0 0; color: #FFDD94; }
+.photos-note:empty, #photos .photos-none:empty, #photo-say:empty { margin: 0; padding: 0; background: none; box-shadow: none; }
 #photos .photos-chip, .photos-back, .photos-x { min-height: 44px; border-radius: 22px; background: #2B3650; color: #fff; }
 #photos .photos-x { flex: none; width: 44px; padding: 0; font-size: 18px; }
 .photos-body { flex: 1; min-height: 0; position: relative; }
@@ -166,7 +167,7 @@ button:disabled { background: #555; cursor: default; }
 .photos-none { margin: 0; padding: 32px 12px; text-align: center; color: #C9D2E6; font-size: 17px; }
 .photos-more { display: block; margin: 12px auto 0; min-height: 48px; padding: 8px 28px; border-radius: 24px; }
 .photos-big { position: absolute; inset: 0; background: #111; display: grid; place-items: center; }
-.photos-big img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.photos-big img, .photos-big canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 #photo-form { position: fixed; inset: auto 0 var(--kb, 0px); z-index: 31; display: flex; align-items: center; gap: 8px; background: #16213E; padding: 10px max(12px, (100vw - 760px) / 2) max(10px, var(--safe-bottom) - var(--kb, 0px)); }
 #photo-form .round { flex: none; width: 44px; height: 44px; } #photo-form .round svg { fill: currentColor; stroke: none; }
 .photo-text { flex: 1; min-width: 0; min-height: 48px; padding: 8px 16px; border: 0; border-radius: 24px; background: #fff; color: #16213E; font: 17px/1.3 system-ui, sans-serif; } /* under 16px an iPhone zooms in */
@@ -176,7 +177,12 @@ button:disabled { background: #555; cursor: default; }
   background: rgba(22, 33, 62, .94); color: #fff; box-shadow: 0 2px 12px rgba(0,0,0,.3); font-size: 15px; line-height: 1.45; text-align: center; word-break: keep-all; overflow-wrap: anywhere; pointer-events: none; }
 /* what else has something to say makes room: no keyboard, and not the button that closes the photos */
 .photo-asking .cb-toast { bottom: auto; top: calc(12px + var(--safe-top)); }
-.photos .net { top: calc(var(--face) + 20px + var(--safe-top)); }
+/* its sign fits under the ✕; its words, for the first seconds, go to the bottom */
+.photos .net { top: calc(64px + var(--vt, 0px) + var(--safe-top)); max-width: calc(100% - 24px); }
+.photos .net:not(.brief) { top: auto; bottom: calc(var(--kb, 0px) + var(--foot, var(--bar)) + 12px); }
+.photos:has(.net:not(.brief, [hidden])) #photo-say { margin-bottom: 48px; }
 .photos .away { top: auto; bottom: calc(var(--bar) + 60px); translate: -50% 0; font-size: 14px; padding: 10px 16px; }
-/* during a share there is one button more */
-.full #bar:has(#photo:not([hidden])) .round { --size: min(56px, (100vw - 24px - 6 * var(--gap)) / 7); }
+/* during a share there is one button more: seven of 44px on a phone 360px wide, closer together */
+.full #bar:has(#photo:not([hidden])) { --gap: clamp(4px, 1.6vw, 16px); }
+.full #bar:has(#photo:not([hidden])) .round { --size: min(var(--most, 56px), (100vw - 16px - 6 * var(--gap)) / 7); }
+@media (max-height: 500px) { .full #bar { --most: 46px; } }

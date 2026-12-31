@@ -42,7 +42,7 @@ if (phone) $('status').textContent = '상대가 들어오는 중이에요';
 let call = null;
 let joined = false;
 const tones = createTones();
-const leave = (by = 'me', title = '상담을 끝냈어요') => (joined && (tones.native || !phone) && tones.end(), endCall({ sock, channel, call, unguard, title, ...(phone ? { go: `phone.html?as=agent&over=${by}` } : { home: './' }) }));
+const leave = (by = 'me', title = '상담을 끝냈어요') => (photos.end(), joined && (tones.native || !phone) && tones.end(), endCall({ sock, channel, call, unguard, title, ...(phone ? { go: `phone.html?as=agent&over=${by}` } : { home: './' }) }));
 const withCall = initControls({ $, leave: askLeave({ title: '상담을 끝낼까요?', text: '상대 쪽도 함께 끝나요.', yes: '끝내기', no: '계속하기' }, () => leave()) });
 const small = initSmall({ $ });
 
@@ -73,7 +73,7 @@ startNet({ send: sock.sendNow, pcs: () => [cb.pc, call?.sub] });
 startMediaWatch({ send: sock.sendNow, call: () => call, sharing: () => tools.showsScreen() });
 const channel = createInputChannel({ send: sock.send });
 handlers.push(channel.onMessage);
-const tools = initTools({ $, small, send: sock.send, draw: channel.send, cb, call: () => call, link: phone ? null : `${location.origin}/customer.html?room=${room}` });
+const tools = initTools({ $, small, send: sock.send, draw: channel.send, cb, call: () => call, onScreen: on => photos.onSharing(on), link: phone ? null : `${location.origin}/customer.html?room=${room}` });
 handlers.push(tools.onMessage);
 if (appVersion(navigator.userAgent) >= 5) sound = startSound({ send: sock.send, call: () => call, onQuiet: () => cb.showToast('상대 소리가 작으면 폰의 미디어 볼륨을 키워 주세요') });
 const input = initInput({ send: channel.send, overlay: cb.overlay, role: 'agent', showToast: cb.showToast });

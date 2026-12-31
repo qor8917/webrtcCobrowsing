@@ -25,8 +25,16 @@ test('두 페이지 모두 같은 버튼을 가진다: 사진은 서버가 말�
     assert.match(s, /const photos = initPhotos\(\{ \$, small, send: sock\.send, room, showToast: cb\.showToast \}\);/);
     assert.match(s, /handlers\.push\(photos\.onMessage\)/);
     assert.match(s, /photos\.onSharing\(on\)/);
+    assert.match(s, /onScreen: on => photos\.onSharing\(on\)/); // our own screen too
+    assert.match(s, /const leave = [^\n]*=> \(photos\.end\(\), /);
     assert.match(s, /guardBack\([^\n]*photos\.back\(\)/);
   }
+});
+
+// The place kept for the face beside the words is worth nothing if the face stands elsewhere
+test('photos: the small picture is not where it was dragged to', () => {
+  const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
+  assert.match(css.match(/\.photos #remote\.live, \.photos #local \{[^}]*\}/)[0], /translate: none/);
 });
 
 // Android's WebView (our app) puts a play button of its own over a video that has no poster until its first frame

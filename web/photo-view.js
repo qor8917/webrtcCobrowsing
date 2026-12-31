@@ -15,7 +15,7 @@ const dayOf = takenOn => {
 export function initPhotos(parts) {
   try { return createPhotos(parts); } catch (e) {
     console.error('photos', e);
-    return { onMessage() {}, onSharing() {}, back: () => false };
+    return { onMessage() {}, onSharing() {}, end() {}, back: () => false };
   }
 }
 
@@ -26,36 +26,37 @@ function createPhotos({ $, small, send, room, showToast, doc = document, win = w
   const { body } = doc, button = $('photo');
 
   const chips = el('div', { className: 'photos-chips' });
-  const note = el('p', { className: 'photos-note' });
+  // what is read out has to be there, empty, before its words come
+  const spoken = (className, id) => { const n = el('p', { className, ...id && { id } }); n.setAttribute('role', 'status'); return n; };
+  const note = spoken('photos-note');
+  const toList = press('photos-back', '목록으로', () => openBig(null));
   const day = el('span', { className: 'photos-day' });
-  const bigHead = el('div', { className: 'photos-chips', hidden: true }, press('photos-back', '목록으로', () => openBig(null)), day);
+  const bigHead = el('div', { className: 'photos-chips', hidden: true }, toList, day);
   const grid = el('div', { className: 'photos-grid' });
-  const none = el('p', { className: 'photos-none', textContent: NONE });
+  const none = spoken('photos-none');
   const more = press('photos-more', '더 보기', () => send({ type: 'photo-more' }));
   const list = el('div', { className: 'photos-list' }, grid, none, more);
   const picture = el('img', { alt: '', draggable: false });
-  const lost = el('p', { className: 'photos-none', textContent: '사진을 불러오지 못했어요', hidden: true });
-  const big = el('div', { className: 'photos-big', hidden: true }, picture, lost);
+  const early = el('canvas', { hidden: true }); // the small picture, until the large one has come
+  const lost = spoken('photos-none');
+  const big = el('div', { className: 'photos-big', hidden: true }, picture, early, lost);
   const section = named(el('section', { id: 'photos', hidden: true },
     el('div', { className: 'photos-top' }, el('div', { className: 'photos-said' }, chips, note, bigHead), named(press('photos-x', '✕', () => close()), '사진 닫기')),
     el('div', { className: 'photos-body' }, list, big)), '고양이 사진');
-  note.setAttribute('role', 'status');
 
   const toButtons = el('button', { type: 'button', className: 'round', onclick: () => closeForm() }, el('span', { className: 'icon' }));
   setIcon(toButtons, 'more', '통화 버튼 보기');
   const input = named(el('input', { type: 'text', className: 'photo-text', placeholder: '어떤 사진을 찾을까요?', maxLength: 200, autocomplete: 'off', enterKeyHint: 'search' }), '어떤 사진을 찾을까요?');
   const form = el('form', { id: 'photo-form', hidden: true }, toButtons, input, el('button', { type: 'submit', textContent: '찾기' }));
-  const line = el('p', { id: 'photo-say', hidden: true });
-  line.setAttribute('role', 'status');
+  const line = spoken('', 'photo-say');
   body.append(section, form, line);
 
-  let asking = false, shown = null, looking = false, timer = null, watcher = null;
+  let asking = false, shown = null, looking = false, sharing = false, timer = null, watcher = null;
   const tiles = new Map(); // by photo: a picture that is there is not fetched again
 
   function say(words, passing) {
     clearTimeout(timer);
     line.textContent = words;
-    line.hidden = !words;
     if (passing) timer = setTimeout(() => say(looking ? LOOKING : ''), readingTime(words));
   }
 
@@ -71,13 +72,12 @@ function createPhotos({ $, small, send, room, showToast, doc = document, win = w
   for (const type of ['resize', 'scroll']) vv?.addEventListener(type, fit);
   win.addEventListener('resize', fit);
   function openForm() {
-    if (body.classList.contains('full')) return showToast(SHARING);
+    if (sharing || body.classList.contains('full')) return showToast(SHARING);
     if ($('settings')?.getAttribute('aria-expanded') === 'true') $('settings').click();
     asking = true;
     form.hidden = false;
     body.classList.add('photo-asking');
     input.focus(); // still in the tap: a phone opens its keyboard for nothing else
-    input.select(); // the question before: writing replaces it
     fit();
     holdBack();
   }
@@ -94,12 +94,21 @@ function createPhotos({ $, small, send, room, showToast, doc = document, win = w
   // The Enter that ends a Hangul syllable belongs to the keyboard (229): sent then, the question would go out twice or
   // unfinished. 13 while composing is the search key of a phone, which has no second Enter: the text is complete by then.
   input.onkeydown = e => { if (e.key === 'Enter' && (e.keyCode === 229 || (e.isComposing && e.keyCode !== 13))) e.preventDefault(); };
+  // A question that was sent is replaced by the next one, not added to. One still being written is left as it is.
+  let sent = false, untouched = false, tapped = false; // untouched: no tap in the field since it was sent
+  input.oninput = () => { sent = false; };
+  input.onfocus = () => { if (sent) input.select(); };
+  input.onpointerdown = () => { tapped = sent && (untouched || doc.activeElement !== input); untouched = false; };
+  // The tap itself puts the cursor somewhere: after the focus, and on selected text only after the click
+  input.onclick = () => { if (tapped) setTimeout(() => input.select()); tapped = false; };
   form.onsubmit = e => {
     e.preventDefault();
     const text = input.value.trim();
     if (!text) return;
     send({ type: 'photo-ask', text });
+    sent = untouched = true;
     if (win.matchMedia('(pointer: coarse)').matches) input.blur(); // the keyboard would cover what is found
+    else input.select();
   };
 
   // ---- what was found ----
@@ -120,16 +129,34 @@ function createPhotos({ $, small, send, room, showToast, doc = document, win = w
     named(tile.button, `${dayOf(takenOn)} 사진 크게 보기`);
     return tile.button;
   }
-  let bigOf = null; // the photo whose large picture is there
-  picture.onerror = () => { bigOf = null; lost.hidden = false; };
+  let bigOf = null, bigShown = null; // the photo whose large picture is there; the one that is looked at
+  picture.onload = () => { early.hidden = true; };
+  picture.onerror = () => {
+    if (bigOf === null) return;
+    bigOf = null;
+    picture.hidden = early.hidden = true; // or the browser's own broken picture stands there
+    lost.textContent = '사진을 불러오지 못했어요';
+  };
   function showBig(id) {
+    const from = doc.activeElement, was = big.hidden ? null : bigShown;
     big.hidden = bigHead.hidden = id === null;
-    chips.hidden = id !== null;
-    note.hidden = id !== null || !note.textContent;
+    chips.hidden = note.hidden = id !== null;
+    note.textContent = id === null && shown && !shown.exact && shown.items.length ? NEAR : '';
     list.inert = id !== null;
+    // whoever is on the tile, or on the way back to it, goes along; a question being written is not interrupted
+    if (id !== null && list.contains(from)) toList.focus();
+    if (id === null && from === toList) tiles.get(was)?.button.focus();
+    bigShown = id;
     if (id === null || id === bigOf) return;
-    lost.hidden = true;
+    lost.textContent = '';
     picture.removeAttribute('src'); // not the one before while this one comes
+    picture.hidden = false;
+    const img = tiles.get(id)?.img;
+    early.hidden = !img?.naturalWidth;
+    if (!early.hidden) {
+      Object.assign(early, { width: img.naturalWidth, height: img.naturalHeight });
+      early.getContext('2d').drawImage(img, 0, 0);
+    }
     picture.src = address(id, 'large');
     picture.alt = '고양이 사진';
     bigOf = id;
@@ -141,27 +168,31 @@ function createPhotos({ $, small, send, room, showToast, doc = document, win = w
     showBig(null);
   }
   function show(m) {
-    const first = shown?.items[0]?.id;
+    const before = shown, onMore = doc.activeElement === more;
     shown = m;
-    chips.replaceChildren(...m.chips.map(({ key, label }) => named(press('photos-chip', `${label} ✕`, () => send({ type: 'photo-drop', key })), `${label} 조건 빼기`)));
-    note.textContent = !m.exact && m.items.length ? NEAR : '';
-    none.hidden = m.items.length > 0;
+    section.hidden = false;
+    // what is there already stays in place, and with it the focus
+    if (JSON.stringify(m.chips) !== JSON.stringify(before?.chips)) chips.replaceChildren(...m.chips.map(({ key, label }) => named(press('photos-chip', `${label} ✕`, () => send({ type: 'photo-drop', key })), `${label} 조건 빼기`)));
+    none.textContent = m.items.length ? '' : NONE;
     more.hidden = !m.more;
-    for (const id of tiles.keys()) if (!m.items.some(i => i.id === id)) tiles.delete(id);
-    const buttons = m.items.map(tileOf);
-    if (buttons.length !== grid.children?.length || buttons.some((b, i) => b !== grid.children[i])) grid.replaceChildren(...buttons);
-    if (m.items[0]?.id !== first) list.scrollTop = 0;
+    const kept = new Set(m.items.map(i => i.id));
+    for (const [id, tile] of tiles) if (!kept.has(id)) { tile.button.remove(); tiles.delete(id); }
+    const fresh = m.items.find(i => !tiles.has(i.id));
+    m.items.map(tileOf).forEach((b, i) => { if (grid.children[i] !== b) grid.insertBefore(b, grid.children[i] ?? null); });
+    if (onMore && !m.more && fresh) tiles.get(fresh.id).button.focus(); // the button is gone
+    if (m.items[0]?.id !== before?.items[0]?.id) list.scrollTop = 0;
     day.textContent = dayOf(m.items.find(i => i.id === m.open)?.takenOn);
     showBig(m.open);
-    section.hidden = false;
     small.set('photos', true);
     holdBack();
   }
   function hide() {
     if (!shown) return;
     shown = null;
-    section.hidden = true;
     showBig(null);
+    section.hidden = true;
+    chips.replaceChildren();
+    none.textContent = '';
     picture.removeAttribute('src');
     bigOf = null;
     grid.replaceChildren();
@@ -220,7 +251,10 @@ function createPhotos({ $, small, send, room, showToast, doc = document, win = w
   }
   return {
     onMessage(m) { try { onMessage(m); } catch (e) { console.error('photos', e); } }, // the call's own handlers come after
-    onSharing(on) { if (on) shut(); },
+    // the shared browser, or our own screen
+    onSharing(on) { sharing = on; if (on) shut(); },
+    // the call is over: nothing here may use up the back button on its last page, or keep anyone from leaving
+    end() { try { shut(); } catch (e) { console.error('photos', e); } },
     back,
   };
 }
