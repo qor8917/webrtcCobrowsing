@@ -1,5 +1,5 @@
 {
-  "URLBlocklist": ["file://*", "javascript://*", "view-source:*", "devtools://*"],
+  "URLBlocklist": ["file://*", "javascript://*", "view-source:*", "devtools://*", "*:9333"],
   "AllowFileSelectionDialogs": false,
   "DownloadRestrictions": 3,
   "PrintingEnabled": false,

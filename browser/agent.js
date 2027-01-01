@@ -5,7 +5,6 @@ import { streamAudio } from './audio.js';
 import { startCompositor, screenSize } from './compositor.js';
 import { handleInput } from './input.js';
 import { attachNatives } from './natives.js';
-import { phoneIdentity } from './phone.js';
 import { reaches } from './isolated.js';
 
 // A warm-pool container: boot Chrome on a blank page, report in, answer health checks, and wait for a share to
@@ -34,7 +33,8 @@ async function reopen() {
 }
 const identity = ({ ua, platform, langs, tz, uaData }) => ({ ua, platform, langs, tz, uaData });
 async function share() {
-  if (!claim.ua) Object.assign(claim, phoneIdentity(await browser.version())); // no customer yet
+  // no customer yet: Chrome says what it is, only in Korean and on Korean time
+  if (!claim.ua) Object.assign(claim, { langs: ['ko-KR', 'ko'], tz: 'Asia/Seoul' });
   tabs = await Tabs.create(browser, { ...screenSize(claim.w, claim.h), ...identity(claim), startUrl: env.START_URL, emit });
   natives = attachNatives(tabs, emit);
 }

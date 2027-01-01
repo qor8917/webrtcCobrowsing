@@ -15,6 +15,7 @@ export class Tabs {
     t.helper = await helper.createCDPSession();
     await t.helper.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await t.#setZoom();
+    await t.#holdPopups();
     browser.on('targetcreated', async target => {
       if (target.type() !== 'page') return;
       const page = await target.page().catch(() => null);
@@ -142,22 +143,41 @@ export class Tabs {
       screenWidth: this.width, screenHeight: this.height, positionX: 0, positionY: e.top }).catch(err => console.error('metrics', err.message));
   }
 
+  // A site's popup (a login, a payment) sends its first request before #adopt gets to it, so Chrome holds every new page
+  // until the customer's identity is on it. This session lets go once the tab's own (#setup) has taken over.
+  async #holdPopups() {
+    this.cdp.on('sessionattached', async cdp => {
+      await this.#sendUA(cdp); // only this: Chrome takes a time zone and a language from one session at a time
+      await cdp.send('Runtime.runIfWaitingForDebugger').catch(() => {});
+      const { targetInfo } = await cdp.send('Target.getTargetInfo').catch(() => ({}));
+      const end = Date.now() + 10000;
+      while (targetInfo && cdp.connection() && Date.now() < end && ![...this.entries.values()].some(e => e.page.target()._targetId === targetInfo.targetId)) await new Promise(r => setTimeout(r, 50));
+      await cdp.detach().catch(() => {});
+    });
+    await this.cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true, filter: [{ type: 'page' }] });
+  }
+
   // Chrome was launched before the customer was known (warm pool), so their identity goes on every tab here.
-  // Without uaData (Safari) Chrome sends no Sec-CH-UA headers, as Safari doesn't.
   async #identify(e) {
-    const { cdp } = e;
     // a Safari customer has no navigator.userAgentData; an overridden UA leaves an empty one behind, so drop it
     const noHints = Boolean(this.ua && !this.uaData);
     if (noHints && !e.noHints) e.noHints = (await e.page.evaluateOnNewDocument('delete Navigator.prototype.userAgentData')).identifier;
     else if (!noHints && e.noHints) { await e.page.removeScriptToEvaluateOnNewDocument(e.noHints); e.noHints = null; }
+    const { cdp } = e;
     await Promise.all([
-      this.ua && cdp.send('Emulation.setUserAgentOverride', { userAgent: this.ua,
-        ...(this.platform && { platform: this.platform }),
-        ...(this.langs?.length && { acceptLanguage: this.langs.join(',') }),
-        ...(this.uaData && { userAgentMetadata: this.uaData }) }).catch(e => console.error('ua override', e.message)),
+      this.#sendUA(cdp),
       this.tz && cdp.send('Emulation.setTimezoneOverride', { timezoneId: this.tz }).catch(e => console.error('tz', e.message)),
       this.langs?.length && cdp.send('Emulation.setLocaleOverride', { locale: this.langs[0] }).catch(e => console.error('locale', e.message)),
     ]);
+  }
+
+  // No ua: no customer yet, Chrome says what it is. Without uaData (Safari) it sends no Sec-CH-UA headers, as Safari doesn't.
+  async #sendUA(cdp) {
+    if (!this.ua) return;
+    await cdp.send('Emulation.setUserAgentOverride', { userAgent: this.ua,
+      ...(this.platform && { platform: this.platform }),
+      ...(this.langs?.length && { acceptLanguage: this.langs.join(',') }),
+      ...(this.uaData && { userAgentMetadata: this.uaData }) }).catch(e => console.error('ua override', e.message));
   }
 
   // Another customer's device. Pages already open are not reloaded (someone may be typing): it counts from the next one.

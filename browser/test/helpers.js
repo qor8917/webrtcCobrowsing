@@ -36,7 +36,7 @@ function fixtureServer() {
 export async function setup({ width = 500, height = 860, zoom = 500 / 390, ...opts } = {}) {
   const { server, base } = await fixtureServer();
   const screen = await startCompositor({ width, height });
-  const browser = await launchChrome({ ua: MOBILE_UA, wayland: screen.display });
+  const browser = await launchChrome({ wayland: screen.display });
   const emitted = [];
   const startUrl = `${base}/page.html`;
   const tabs = await Tabs.create(browser, { width, height, zoom, ...opts, startUrl, emit: m => emitted.push(m) });

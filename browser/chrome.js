@@ -15,13 +15,14 @@ export async function startAudio() {
   }
 }
 
-// Launch-time UA: what a site's popup sees on its very first request, before Tabs puts the customer's UA on it.
-const FALLBACK_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+// Where puppeteer drives Chrome. A port of our own, not puppeteer's 0: with 0 Chrome tells every site that a robot is at the
+// wheel (navigator.webdriver), and here it is people. It is on this container's loopback; policy.json keeps the address bar off it.
+const CDP_PORT = 9333;
 
 // wayland: the compositor socket to draw on (compositor.js). An ordinary window with Chrome's own tabs and address bar;
 // what people may do with those is limited by policy.json, not here. No --start-maximized: Chrome then asks before
 // the compositor's first size arrives and keeps its default size.
-export function launchChrome({ ua = FALLBACK_UA, wayland }) {
+export function launchChrome({ wayland }) {
   const env = { ...process.env, WAYLAND_DISPLAY: wayland, LANGUAGE: 'ko' }; // LANGUAGE: Chrome's own menus and messages
   delete env.DISPLAY;
   return puppeteer.launch({
@@ -31,7 +32,7 @@ export function launchChrome({ ua = FALLBACK_UA, wayland }) {
     ignoreDefaultArgs: ['--enable-automation'],
     env,
     args: [
-      '--force-device-scale-factor=1', `--user-agent=${ua}`,
+      `--remote-debugging-port=${CDP_PORT}`, '--force-device-scale-factor=1',
       '--deny-permission-prompts', '--no-first-run', '--no-default-browser-check', '--password-store=basic',
       '--disable-dev-shm-usage', '--noerrdialogs', '--disable-session-crashed-bubble',
       '--lang=ko-KR', '--disable-features=Translate,MediaRouter',
