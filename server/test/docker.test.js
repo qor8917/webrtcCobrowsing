@@ -14,7 +14,7 @@ test('containerSpec: limits, network, NVIDIA runtime with NVENC, only the NVIDIA
   assert.equal(s.Image, 'cobrowse-browser-gpu');
   assert.deepEqual(s.Labels, { cobrowse: '1' });
   assert.deepEqual([...s.Env].sort(), ['AGENT_WS=ws://server:3001/agent', 'JANUS_HOST=janus', 'MUST_NOT_REACH=172.30.77.1:8443',
-    'NVIDIA_DRIVER_CAPABILITIES=all', 'START_URL=https://www.naver.com', 'TOKEN=t']);
+    'NVIDIA_DRIVER_CAPABILITIES=all', 'START_URL=https://m.naver.com', 'TOKEN=t']);
   const { SecurityOpt, ...host } = s.HostConfig; // see the next test
   assert.deepEqual(host, { NetworkMode: 'cobrowse-browsers', Memory: 2 * 1073741824, NanoCpus: 4e9, AutoRemove: true,
     ShmSize: 1073741824, CapDrop: ['ALL'], GroupAdd: ['990'],

@@ -45,7 +45,7 @@ export function containerSpec({ token, gid }) {
     Image: 'cobrowse-browser-gpu',
     Labels: { cobrowse: '1' },
     // NVIDIA Container Toolkit brings the driver (all = also EGL and NVENC); the render node is for the compositor
-    Env: [`TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus', 'MUST_NOT_REACH=172.30.77.1:8443', 'START_URL=https://www.naver.com', 'NVIDIA_DRIVER_CAPABILITIES=all'],
+    Env: [`TOKEN=${token}`, `AGENT_WS=${AGENT_WS}`, 'JANUS_HOST=janus', 'MUST_NOT_REACH=172.30.77.1:8443', 'START_URL=https://m.naver.com', 'NVIDIA_DRIVER_CAPABILITIES=all'],
     // MUST_NOT_REACH: our own page by this PC's address on that network (docker-compose.yml), see browser/isolated.js
     HostConfig: {
       NetworkMode: 'cobrowse-browsers', Memory: 2 * GiB, NanoCpus: 4e9, ShmSize: GiB, AutoRemove: true,

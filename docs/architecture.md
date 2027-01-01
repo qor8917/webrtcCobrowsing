@@ -229,7 +229,7 @@ sequenceDiagram
 | 위치 권한 | 사이트가 위치를 물으면 고객 화면에 허용/차단 창(사이트별·공유별 한 번). 허용하면 고객 기기 위치를 `setGeolocationOverride`로 넣고 그 사이트만 권한 허용, 차단·60초 무응답이면 거부 | browser/natives.js, inject.js, web/cobrowse.js |
 | 상담사 혼자 공유 | 고객이 없어도 시작할 수 있음. 412×780 화면의 일반 안드로이드 폰(한국어)으로 뜨고, 고객이 들어오면 그 폰의 크기로 바로 바뀜. 브라우저 정보는 다음 페이지부터 고객 것(열린 페이지는 새로 고치지 않음). 고객이 없을 때 온 위치 요청은 바로 거부. 고객이 나가면 공유는 끝남 | server/rooms.js `ALONE`, `syncDevice`, [browser/phone.js](../browser/phone.js) | |
 | 고객 브라우저 정보 | 크롬은 고객을 모를 때 떠서, `claim` 때 탭마다 CDP로 적용: UA·플랫폼·Accept-Language (`setUserAgentOverride`), 시간대 (`setTimezoneOverride`), 언어 (`setLocaleOverride`). 크롬 계열 고객은 클라이언트 힌트도 고객 것, Safari 고객은 Safari처럼 힌트 없음(`navigator.userAgentData`도 없음). 실행 옵션 UA는 일반 안드로이드 크롬 | [browser/tabs.js](../browser/tabs.js), chrome.js |
-| 시작 페이지 | `https://www.naver.com` (`claim` 받은 뒤 열기) | docker.js `START_URL` |
+| 시작 페이지 | `https://m.naver.com` (`claim` 받은 뒤 열기). 고객이 없을 때도 폰 화면이 나오게 모바일 주소 | docker.js `START_URL` |
 
 ### 입력
 
