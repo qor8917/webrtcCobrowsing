@@ -83,3 +83,24 @@ export function keepInside({ x, y }, { left, top, width, height }, area, margin 
 
 // How a phone learns its own address on the internet: that is what lets it and the server's PC reach each other directly
 export const RTC = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+
+// From some networks a first try does not get through and a later one does. What does get through mostly takes 1 or 2 seconds,
+// but the browser gives up only after 15: the first tries are not waited for that long, each a little longer than the one before.
+// For one connection after another; isNow: still the one in use; again: makes the next. The function that comes back is to be
+// called once both sides know of each other.
+const TRY_MS = [4000, 5000, 5000, 7000, 10_000];
+export function createRetry() {
+  let early = 0;
+  return (pc, isNow, again) => {
+    let retried = false;
+    const retry = () => { if (!retried && isNow()) { retried = true; again(); } };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') early = 0;
+      if (pc.connectionState === 'failed') setTimeout(retry, 1000);
+    };
+    return () => {
+      const wait = TRY_MS[early];
+      if (wait) setTimeout(() => { if (pc.connectionState === 'connecting' && isNow()) { early++; retry(); } }, wait);
+    };
+  };
+}

@@ -1,6 +1,6 @@
 // Shared-browser viewer: Janus stream (its own RTCPeerConnection, never the call's). Tabs, address bar, alerts and
 // lists are Chrome's own, in the video.
-import { RTC } from './lib.js';
+import { RTC, createRetry } from './lib.js';
 import { readingTime } from './ui.js';
 import { playRemote, askTapToUnmute } from './call.js';
 import { createMarks } from './marks.js';
@@ -15,6 +15,7 @@ const h = (tag, props = {}, ...kids) => {
 export function initCobrowse({ send, role, root, onSharing = () => {}, gate = createGate({ ua: '' }) }) {
   let sounds = []; // of the shared browser, at the gate
   let pc = null;
+  const tryShare = createRetry();
 
   const video = h('video', { poster: 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==', autoplay: true, playsInline: true }); // not muted: the shared Chrome's sound plays here
   // in the overlay: what the layer does not take for itself (the wheel) goes on to the shared page
@@ -107,7 +108,8 @@ export function initCobrowse({ send, role, root, onSharing = () => {}, gate = cr
   async function onOffer(jsep) {
     pc?.close();
     quiet();
-    pc = new RTCPeerConnection(RTC);
+    const me = pc = new RTCPeerConnection(RTC);
+    const under = tryShare(me, () => pc === me, () => send({ type: 'share-again' })); // the server makes the next one
     pc.onicecandidate = e => send({ type: 'share-ice', candidate: e.candidate });
     const remote = new MediaStream(); // video + audio tracks, however Janus groups them
     pc.ontrack = e => {
@@ -126,6 +128,7 @@ export function initCobrowse({ send, role, root, onSharing = () => {}, gate = cr
     await pc.setRemoteDescription(jsep);
     await pc.setLocalDescription(await pc.createAnswer());
     send({ type: 'share-answer', jsep: { type: 'answer', sdp: pc.localDescription.sdp } });
+    under();
     onSharing(true);
   }
 

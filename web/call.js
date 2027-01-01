@@ -1,9 +1,9 @@
 // Signaling socket + the 1:1 call through the Janus VideoRoom (kept separate from the screen-share connection).
-import { RTC } from './lib.js';
+import { RTC, createRetry } from './lib.js';
 import { inApp, appVersion } from './phone.js';
 import { createGate } from './sound-gate.js';
 export function connect({ room, role, onMessage }) {
-  let ws, resume = false, chain = Promise.resolve();
+  let ws, resume = false, asked = 0, chain = Promise.resolve();
   const queue = [];
   function open() {
     ws = new WebSocket(`wss://${location.host}/ws`);
@@ -16,8 +16,8 @@ export function connect({ room, role, onMessage }) {
     ws.onmessage = e => {
       const m = JSON.parse(e.data);
       if (m.type === 'joined') resume = true; // not before: the first try may find no room yet
-      // not open yet, finished, or the server restarted and the agent isn't back: keep asking
-      if (m.type === 'no-room') { resume = false; setTimeout(() => { if (mine === ws && ws.readyState === 1) join(); }, 3000); }
+      // not open yet (both come in at the same moment: soon), finished, or the server restarted and the agent isn't back: keep asking
+      if (m.type === 'no-room') { resume = false; setTimeout(() => { if (mine === ws && ws.readyState === 1) join(); }, asked++ < 6 ? 500 : 3000); }
       chain = chain.then(() => onMessage(m)).catch(console.error);
     };
     ws.onclose = e => { if (e.code !== 4000) setTimeout(open, 1000); };
@@ -88,22 +88,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     return pc;
   };
 
-  // From some networks the first try does not get through and the next one does. The browser takes 15 seconds to give up:
-  // the first two times we do not wait for that. isNow: still the connection in use
-  const early = { pub: 0, sub: 0 };
-  function keepTrying(pc, target, isNow, again) {
-    let retried = false;
-    const retry = () => { if (!retried && isNow() && !closed) { retried = true; again(); } };
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') early[target] = 0;
-      if (pc.connectionState === 'failed') setTimeout(retry, 1000);
-    };
-    return () => { // both sides know of each other now
-      const wait = [7000, 12_000][early[target]];
-      if (wait) setTimeout(() => { if (pc.connectionState === 'connecting' && isNow()) { early[target]++; retry(); } }, wait);
-    };
-  }
-
+  const tryPub = createRetry(), trySub = createRetry();
   const track = kind => stream.getTracks().find(t => t.kind === kind);
   const has = kind => Boolean(track(kind)) && track(kind).readyState !== 'ended';
   let voice = null; // theirs, at the gate
@@ -137,7 +122,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     const out = [track('audio') ?? standIn?.track, screen ?? track('video')].filter(Boolean);
     if (!out.length) { pub = null; return; }
     const me = pub = newPc('pub'), n = ++offers;
-    answered = keepTrying(me, 'pub', () => pub === me, () => publish().catch(console.error));
+    answered = tryPub(me, () => pub === me && !closed, () => publish().catch(console.error));
     out.forEach(t => pub.addTransceiver(t, { direction: 'sendonly', streams: [stream] }));
     await me.setLocalDescription(await me.createOffer());
     await capVideoBitrate(me, screen ? MAX_SCREEN_BPS : undefined); // encodings exist only after setLocalDescription
@@ -193,7 +178,7 @@ export async function startCall({ send, localVideo, remoteVideo, doc = globalThi
     let face = false; // without a camera there is a voice only
     const me = sub;
     // the server makes this one: it has to be asked for another
-    const under = keepTrying(me, 'sub', () => sub === me, () => send({ type: 'call-again' }));
+    const under = trySub(me, () => sub === me && !closed, () => send({ type: 'call-again' }));
     voice?.end(); // that of the connection before
     voice = null;
     const play = t => {

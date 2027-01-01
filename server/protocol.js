@@ -40,6 +40,7 @@ const RULES = {
   'share-start': [ANY, () => true],
   'share-stop': [ANY, () => true],
   'share-answer': [ANY, m => isObj(m.jsep) && m.jsep.type === 'answer' && typeof m.jsep.sdp === 'string'],
+  'share-again': [ANY, () => true], // the shared browser did not get through
   'share-ice': [ANY, m => m.candidate === null || isObj(m.candidate)],
   touch: [ANY, m => ['start', 'move', 'end', 'cancel'].includes(m.phase) && Array.isArray(m.points) && m.points.length <= 5
     && m.points.every(p => isObj(p) && isUnit(p.x) && isUnit(p.y) && isInt(p.id, 0, 9))

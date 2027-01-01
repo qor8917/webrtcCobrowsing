@@ -555,6 +555,10 @@ export function createRooms({ janus, ctrlHandle, docker, pool, graceMs = 30000, 
         case 'screen-publish': withPhotos(p => p.shared(room)); return callOp(room, () => publishScreen(room, conn.role, msg.jsep, msg.n));
         case 'share-start': return startShare(room);
         case 'share-stop': return share && stopShare(room, share);
+        case 'share-again':
+          if (!room.share?.handles[conn.role] || room.conns[conn.role] !== conn) return;
+          console.log('share', conn.role, 'did not get it: another try');
+          return watch(room, conn.role);
         case 'share-answer':
           if (share?.handles[conn.role]) await janus.message(share.handles[conn.role], { request: 'start' }, msg.jsep);
           return;

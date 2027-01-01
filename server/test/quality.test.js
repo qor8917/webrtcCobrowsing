@@ -56,3 +56,34 @@ test('a step up that fails is tried again later and later, at most a minute; one
   while (q.level === 0) feed(BAD, 1);
   assert.equal(upAfter(), 10);
 });
+
+const GONE = { loss: 100 };
+test('the line was gone for a while and is good again: the picture is as before within seconds', () => {
+  const { q, feed } = line();
+  feed(GONE, 10);
+  assert.equal(q.level, 4);
+  assert.deepEqual(feed({ loss: 60, delay: 600 }, 2), [4, 4], 'what was lost shows in the first seconds');
+  assert.deepEqual(feed(GOOD, 4), [4, 4, 0, 0]);
+});
+
+test('a line that was narrow before it was gone stays at its step', () => {
+  const { q, feed } = line();
+  feed(BAD, 2);
+  feed(GONE, 5);
+  feed(GOOD, 3);
+  assert.equal(q.level, 1);
+});
+
+test('gone again right after the picture came back: slowly this time', () => {
+  const { q, feed } = line();
+  feed(GONE, 5); feed(GOOD, 3);
+  assert.equal(q.level, 0);
+  feed(GONE, 5); feed(GOOD, 8);
+  assert.equal(q.level, 4);
+});
+
+test('bad for long after it was gone: slow up as ever', () => {
+  const { q, feed } = line();
+  feed(GONE, 3); feed(BAD, 20); feed(GOOD, 5);
+  assert.equal(q.level, 4);
+});

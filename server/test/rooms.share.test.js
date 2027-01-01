@@ -209,6 +209,16 @@ test('share-answer starts the handle, share-ice trickles', async () => {
   assert.equal(janus.calls.at(-1)[2], null);
 });
 
+test('share-again: whoever did not get the screen is offered it anew, the other one keeps theirs; not without a share', async () => {
+  const offers = conn => conn.sent.filter(m => m.type === 'share-offer').length;
+  await rooms.onClientMessage(c, { type: 'share-again' });
+  assert.equal(offers(c), 0);
+  await startReady();
+  await rooms.onClientMessage(c, { type: 'share-again' });
+  assert.deepEqual([offers(c), offers(a)], [2, 1]);
+  assert.equal(janus.calls.filter(x => x[0] === 'detach').length, 1);
+});
+
 test('no ready within 15s -> cleanup and share-error timeout', async () => {
   await rooms.onClientMessage(a, { type: 'share-start' });
   mock.timers.tick(15_000); await flush(); await flush();

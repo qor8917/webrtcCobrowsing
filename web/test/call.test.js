@@ -36,23 +36,26 @@ test('join is sent on open, with resume on reconnect', async () => {
   assert.deepEqual(ws.sent[0], { type: 'join', room: 'r', role: 'agent' });
 });
 
-test('a room not open yet (or finished): the page is told, and asks again every 3 seconds on the same connection', async t => {
+test('a room not open yet (or finished): the page is told, and asks again on the same connection: soon at first, then every 3 seconds', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const got = [];
   connect({ room: 'r', role: 'customer', onMessage: m => { got.push(m.type); } });
   const ws = FakeWS.last;
   ws.open();
+  for (let i = 0; i < 6; i++) {
+    ws.deliver({ type: 'no-room' });
+    t.mock.timers.tick(499); assert.equal(ws.sent.length, i + 1);
+    t.mock.timers.tick(1); assert.deepEqual(ws.sent[i + 1], { type: 'join', room: 'r', role: 'customer' });
+  }
   ws.deliver({ type: 'no-room' });
-  t.mock.timers.tick(2900);
-  assert.equal(ws.sent.length, 1);
-  t.mock.timers.tick(200);
-  assert.deepEqual(ws.sent[1], { type: 'join', room: 'r', role: 'customer' });
+  t.mock.timers.tick(2900); assert.equal(ws.sent.length, 7);
+  t.mock.timers.tick(100); assert.equal(ws.sent.length, 8);
   ws.deliver({ type: 'no-room' });
   ws.readyState = 3; // the connection went away meanwhile: reopening joins by itself
   t.mock.timers.tick(3100);
-  assert.equal(ws.sent.length, 2);
-  for (let i = 0; i < 5; i++) await Promise.resolve();
-  assert.deepEqual(got, ['no-room', 'no-room']);
+  assert.equal(ws.sent.length, 8);
+  for (let i = 0; i < 60; i++) await Promise.resolve();
+  assert.deepEqual(got, Array(8).fill('no-room'));
 });
 
 // the customer's page may be there a moment before the agent's: in all the same, and a line lost later is only a line lost
@@ -454,16 +457,17 @@ test('the other side does not get through: asked for again, sooner than the brow
   const asked = () => p.sent.filter(m => m.type === 'call-again').length, state = s => { const pc = FakePC.all.at(-1); pc.connectionState = s; pc.onconnectionstatechange(); };
   const offer = async s => { await p.c.onMessage({ type: 'call-offer', jsep: { type: 'offer', sdp: 'o' } }); state(s); };
   await offer('connecting');
-  t.mock.timers.tick(6900); assert.equal(asked(), 0);
+  t.mock.timers.tick(3900); assert.equal(asked(), 0);
   t.mock.timers.tick(100); assert.equal(asked(), 1);
   state('failed'); t.mock.timers.tick(1000);
   assert.equal(asked(), 1, 'once for each');
-  await offer('connecting'); t.mock.timers.tick(12_000); assert.equal(asked(), 2);
-  await offer('connecting'); t.mock.timers.tick(60_000); assert.equal(asked(), 2, 'a slow line gets the time it needs');
-  state('failed'); t.mock.timers.tick(1000); assert.equal(asked(), 3);
-  await offer('connected'); t.mock.timers.tick(60_000); assert.equal(asked(), 3);
-  state('failed'); p.c.close(); t.mock.timers.tick(1000);
-  assert.equal(asked(), 3);
+  for (const [i, wait] of [5000, 5000, 7000, 10_000].entries()) { await offer('connecting'); t.mock.timers.tick(wait); assert.equal(asked(), i + 2); }
+  await offer('connecting'); t.mock.timers.tick(60_000); assert.equal(asked(), 5, 'a slow line gets the time it needs');
+  state('failed'); t.mock.timers.tick(1000); assert.equal(asked(), 6);
+  await offer('connected'); t.mock.timers.tick(60_000); assert.equal(asked(), 6);
+  await offer('connecting'); t.mock.timers.tick(4000); assert.equal(asked(), 7, 'from the start again');
+  await offer('connecting'); state('failed'); p.c.close(); t.mock.timers.tick(1000);
+  assert.equal(asked(), 7);
 });
 
 // back from another app: an offer that waited for the connection goes out right before the one made on joining again
