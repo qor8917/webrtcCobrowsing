@@ -1,6 +1,6 @@
 import { ACTIONS, POSTURES } from './vocab.js';
 
-// Hands photos and questions to the model (Ollama on this PC). A JSON schema goes with each request, but the answer
+// Hands photos and questions to the model (Ollama, on this PC or another one of ours). A JSON schema goes with each request, but the answer
 // is checked here all the same. Errors end up in logs: they never carry the question, the memo or the answer.
 const DESCRIBE_MS = 120_000, WARM_MS = 120_000;
 // the same in every request: Ollama loads the model again when the context size changes

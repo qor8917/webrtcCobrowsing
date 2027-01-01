@@ -28,7 +28,7 @@ NVIDIA 드라이버 560 이상(`nvidia-drm.modeset=1`), Docker Engine, NVIDIA Co
 
 Janus 미디어 포트는 UDP 20000–20100.
 
-4번의 `docker compose up -d --build`는 고양이 사진용 AI 이미지(`photo-ai`, 8.65GB)도 받는다. 사진 기능을 쓰지 않으면 `docker compose up -d --build server`로 켠다. 필요한 janus와 firewall은 같이 켜진다.
+고양이 사진용 AI(`photo-ai`, 이미지 8.65GB)는 4번의 `docker compose up -d --build`로 켜지지 않는다. 필요할 때만 아래 "고양이 사진"대로 따로 켠다.
 
 ## 고양이 사진 찾기 (선택)
 
@@ -40,6 +40,7 @@ Janus 미디어 포트는 UDP 20000–20100.
 2. `.env`에 적는다.
    - `PHOTO_OWNER`: 주인의 계정 이름. 비어 있으면 기능 전체가 꺼진다.
    - `PHOTO_MODEL`: 비우면 `qwen3-vl:8b-instruct-q4_K_M`.
+   - `PHOTO_AI_URL`: 비우면 이 PC의 `photo-ai`. 맥북 같은 다른 컴퓨터의 Ollama를 쓰면 `http://<Tailscale IP>:11434`. 그 컴퓨터에서 모델을 받고 `tailscale serve --bg --tcp 11434 tcp://localhost:11434`로 연다. 이때 아래 3번과 4번의 `photo-ai`는 필요 없다. 그 컴퓨터가 꺼져 있으면 사진 찾기만 안 된다.
    - `PHOTO_DIR`: 사진을 둘 폴더의 전체 경로. 비우면 `./data/photos`.
 3. **모델을 받는다.** `photo-ai`는 인터넷에 나가지 못해서 스스로 받을 수 없다. 모델이 없으면 켜져 있어도 사진이 분석되지 않는다. 인터넷이 되는 임시 컨테이너로 볼륨에 받아 둔다.
    ```bash

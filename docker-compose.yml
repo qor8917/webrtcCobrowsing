@@ -32,7 +32,7 @@ services:
       # the cat photos (server/photos/setup.js): the one agent they belong to; empty = no such feature
       - PHOTO_OWNER=${PHOTO_OWNER:-}
       - PHOTO_MODEL=${PHOTO_MODEL:-}
-      - PHOTO_AI_URL=http://photo-ai:11434
+      - PHOTO_AI_URL=${PHOTO_AI_URL:-} # empty: photo-ai below; or Ollama on another computer of ours, over Tailscale
     ports:
       - "0.0.0.0:8443:8443" # not IPv6: Docker would pass those on under its own address, as if they came by the proxy
     volumes:
@@ -54,7 +54,9 @@ services:
     restart: unless-stopped
   # the model that looks at the cat photos (server/photos/ai.js). Only the server reaches it, and it reaches nothing:
   # the model is put into the volume beforehand. The server does not wait for it: calls work without it
+  # Only on request (the profile): with PHOTO_AI_URL set, another computer does this
   photo-ai:
+    profiles: ["pc-ai"]
     image: ollama/ollama:0.40.26
     environment:
       - OLLAMA_NUM_PARALLEL=1 # one model, one request at a time: the GPU is shared with the screen shares

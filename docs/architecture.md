@@ -51,7 +51,7 @@ Docker 네트워크는 셋이에요. Node WAS 서버와 janus는 `cobrowse-net`(
 | janus | Docker (`cobrowse-janus`) | 통화 중계 (VideoRoom 플러그인), 인스턴스가 보낸 RTP를 받아 시청자마다 WebRTC로 전달 (Streaming 플러그인) | `janus/janus.jcfg.tmpl`, `janus/entrypoint.sh` |
 | firewall | Docker (`cobrowse-firewall`, 호스트 네트워크) | 공유 크롬이 이 PC와 내부망에 닿지 못하게 iptables 규칙을 넣고 30초마다 다시 확인 | `firewall/rules.sh` |
 | 고양이 사진 (선택, 12절) | Node WAS 서버 안 | 사진 저장과 분석 순서, 관리 화면의 요청, 통화 중 찾기. `PHOTO_OWNER`가 비어 있으면 꺼짐 | `server/photos/`, `web/photos.html`, `web/photos.js`, `web/photo-view.js` |
-| photo-ai | Docker (`ollama/ollama`, 볼륨 `cobrowse-photo-models`) | 사진을 메모로, 질문을 조건으로 바꾸는 모델. 서버는 이것이 없어도 켜져요 | `docker-compose.yml`, `server/photos/ai.js` |
+| photo-ai | Docker (`ollama/ollama`, 볼륨 `cobrowse-photo-models`) | 사진을 메모로, 질문을 조건으로 바꾸는 모델. 서버는 이것이 없어도 켜져요. `.env`의 `PHOTO_AI_URL`이 있으면 이것 대신 다른 컴퓨터(맥북)의 Ollama를 Tailscale로 불러요 | `docker-compose.yml`, `server/photos/ai.js` |
 | 코브라우징 인스턴스 | Docker 컨테이너 (`cobrowse-browser-gpu` 이미지, 대기 풀에서 꺼내 공유 1건에 1개) | Google Chrome (안정판) + 컴포지터·인코더(GStreamer) + 소리용 ffmpeg + 에이전트 | `browser/agent.js`, `browser/chrome.js`, `browser/compositor.js`, `browser/gpu/`, `browser/audio.js`, `browser/input.js`, `browser/inject.js`, `browser/tabs.js`, `browser/natives.js`, `browser/policy.json` |
 
 ## 4. 연결과 포트
