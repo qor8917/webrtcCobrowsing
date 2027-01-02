@@ -12,6 +12,7 @@ import { createGuard, originFor, gatewayIn, clientIp } from './guard.js';
 import { createPool } from './pool.js';
 import { createCerts } from './tls.js';
 import { createAppPush } from './fcm.js';
+import { appleAccount, createApplePush, pushToApps } from './apns.js';
 import { createPhone } from './phone.js';
 import { createPhoneApi, createPush } from './phone-http.js';
 import { openPhotos } from './photos/setup.js';
@@ -49,8 +50,10 @@ if (!fs.existsSync(vapidFile)) fs.writeFileSync(vapidFile, JSON.stringify(genera
 const vapid = JSON.parse(fs.readFileSync(vapidFile));
 // the key file from Firebase, under whatever name it came; without it our app only rings while it is open
 const account = fs.readdirSync(DATA_DIR).filter(f => f.endsWith('.json')).map(f => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, f))); } catch { return null; } }).find(a => a?.type === 'service_account');
-console.log('firebase', account ? 'on' : 'off');
-const phone = createPhone({ file: path.join(DATA_DIR, 'phone.json'), secret: process.env.SESSION_SECRET, push: createPush(vapid), pushApp: account && createAppPush(account), occupied: rooms.occupied, isOpen: rooms.isOpen, isOngoing: rooms.isOngoing, isOver: rooms.isOver, hangUp: rooms.hangUp });
+const apple = appleAccount(fs.readdirSync(DATA_DIR), f => fs.readFileSync(path.join(DATA_DIR, f), 'utf8'), process.env.APNS_TEAM_ID);
+const toApps = pushToApps(account && createAppPush(account), apple && createApplePush(apple));
+console.log('firebase', account ? 'on' : 'off', 'apple', apple ? 'on' : 'off');
+const phone = createPhone({ file: path.join(DATA_DIR, 'phone.json'), secret: process.env.SESSION_SECRET, push: createPush(vapid), pushApp: toApps.push, reaches: toApps.reaches, occupied: rooms.occupied, isOpen: rooms.isOpen, isOngoing: rooms.isOngoing, isOver: rooms.isOver, hangUp: rooms.hangUp });
 const front = { gateway: gatewayIn(fs.readFileSync('/proc/net/route', 'utf8')), publicUrl: process.env.PUBLIC_URL && new URL(process.env.PUBLIC_URL).origin };
 const auth = createAuth({ password: process.env.AGENT_PASSWORD, secret: process.env.SESSION_SECRET, known: h => Boolean(phone.who('agent', h)), personal: phone.login,
   guard: createGuard({ file: path.join(DATA_DIR, 'logins.json') }), front });

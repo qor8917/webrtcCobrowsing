@@ -94,6 +94,12 @@ test('settings: what cannot be known is left out (an older app, a browser that d
   assert.deepEqual(states(settingRows({ app: true, alarm: true, full: true, seen: {} })), { alarm: 'on', full: 'on' });
 });
 
+test("settings in our iPhone app: no switch that an iPhone does not have", () => {
+  const seen = { camera: true, microphone: false, overlay: false, location: true };
+  assert.deepEqual(states(settingRows({ app: true, iPhone: true, alarm: false, full: true, seen })), { camera: 'on', microphone: 'off', location: 'on' });
+  assert.deepEqual(states(settingRows({ app: true, iPhone: true, alarm: true, full: true, seen })), { alarm: 'on', full: 'on', camera: 'on', microphone: 'off', location: 'on' });
+});
+
 test('in our app the phone rings with its own ringtone, for as long as it is told to', t => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const told = [], r = createRinger(class { constructor() { assert.fail('no sound of the page: that goes by the media volume'); } }, on => told.push(on));

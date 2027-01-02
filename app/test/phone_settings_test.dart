@@ -29,6 +29,15 @@ void main() {
       {'type': 'settings', 'camera': false, 'overlay': true},
     ]);
   });
+  test('what an iPhone never has is told as off, and cannot be changed', () async {
+    final told = <Map<String, Object?>>[];
+    final it = PhoneSettings<String>({'camera': 'cam'}, never: ['overlay'], look: (_) async => true, ask: (_) => throw StateError('asked'), openSettings: (_) => throw StateError('opened'), tell: told.add);
+    await it.onMessage({'type': 'settings-look'});
+    await it.onMessage({'type': 'settings-change', 'what': 'overlay'});
+    expect(told, [
+      {'type': 'settings', 'overlay': false, 'camera': true},
+    ]);
+  });
   test('off: the phone asks, and the page hears how it went', () async {
     await make().onMessage({'type': 'settings-change', 'what': 'camera'});
     expect(log, ['ask cam']);

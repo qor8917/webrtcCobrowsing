@@ -1,5 +1,11 @@
 import { createCipheriv, createSign, randomBytes } from 'node:crypto';
 
+// Only the phone and this server have the key
+export function seal(key, message) {
+  const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', Buffer.from(key, 'base64'), iv);
+  return Buffer.concat([iv, c.update(JSON.stringify(message)), c.final(), c.getAuthTag()]).toString('base64');
+}
+
 // Wakes our app on a phone where it is closed (Firebase Cloud Messaging). account: the service account's key file.
 // Google carries the message, so what it says is encrypted with a key that only the phone and this server have.
 export function createAppPush(account, { fetch = globalThis.fetch, now = Date.now } = {}) {
@@ -14,10 +20,6 @@ export function createAppPush(account, { fetch = globalThis.fetch, now = Date.no
     const { access_token: token, expires_in: seconds } = await r.json();
     login = { token, until: now() + (seconds - 300) * 1000 };
     return token;
-  }
-  function seal(key, message) {
-    const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', Buffer.from(key, 'base64'), iv);
-    return Buffer.concat([iv, c.update(JSON.stringify(message)), c.final(), c.getAuthTag()]).toString('base64');
   }
 
   // 'gone' when the app is no longer on that phone. ttlMs: how long it still matters; only the latest waits for a phone that is offline

@@ -31,13 +31,19 @@ class WebPage extends StatefulWidget {
 class _WebPageState extends State<WebPage> {
   WebViewController? _web;
   bool _failed = false;
-  late final _share = ScreenShare(Platform.isAndroid ? AndroidScreen(explainMarks: _explainMarks, note: (detail) => _tell({'type': 'trouble', 'detail': detail}), sends: (detail) => _tell({'type': 'sends', 'detail': detail})) : IosScreen(), _tell);
+  late final _share = ScreenShare(
+    Platform.isAndroid
+        ? AndroidScreen(explainMarks: _explainMarks, note: (detail) => _tell({'type': 'trouble', 'detail': detail}), sends: (detail) => _tell({'type': 'sends', 'detail': detail}))
+        : IosScreen(note: (detail) => _tell({'type': 'trouble', 'detail': detail}), sends: (detail) => _tell({'type': 'sends', 'detail': detail})),
+    _tell,
+  );
 
-  late final _ringing = Ringing(_tell);
+  late final _ringing = Ringing(_tell, iPhone: Platform.isIOS);
   late final _sound = Sound(_tell);
 
   late final _settings = PhoneSettings<Permission>(
-    const {'camera': Permission.camera, 'microphone': Permission.microphone, 'overlay': Permission.systemAlertWindow, 'location': Permission.locationWhenInUse},
+    {'camera': Permission.camera, 'microphone': Permission.microphone, if (Platform.isAndroid) 'overlay': Permission.systemAlertWindow, 'location': Permission.locationWhenInUse},
+    never: [if (Platform.isIOS) 'overlay'],
     look: (kind) => kind.isGranted,
     ask: (kind) async {
       final since = Stopwatch()..start();
@@ -76,15 +82,14 @@ class _WebPageState extends State<WebPage> {
   }
 
   Future<void> _open() async {
-    final params = WebViewPlatform.instance is WebKitWebViewPlatform
-        ? WebKitWebViewControllerCreationParams(allowsInlineMediaPlayback: true, mediaTypesRequiringUserAction: const {})
-        : const PlatformWebViewControllerCreationParams();
+    final params = WebViewPlatform.instance is WebKitWebViewPlatform ? WebKitWebViewControllerCreationParams(allowsInlineMediaPlayback: true, mediaTypesRequiringUserAction: const {}) : const PlatformWebViewControllerCreationParams();
     final web = WebViewController.fromPlatformCreationParams(params, onPermissionRequest: _allow);
     await web.setJavaScriptMode(JavaScriptMode.unrestricted);
     await web.setUserAgent('${await web.getUserAgent() ?? ''} CobrowseApp/6');
-    if (Platform.isAndroid) {
-      // the page offers sharing where it finds this (web/app-screen.js)
-      await web.addJavaScriptChannel('CobrowseApp', onMessageReceived: (m) {
+    // the page offers sharing where it finds this (web/app-screen.js)
+    await web.addJavaScriptChannel(
+      'CobrowseApp',
+      onMessageReceived: (m) {
         final message = jsonDecode(m.message) as Map<String, Object?>;
         switch (message['type']) {
           case 'ring-hello':
@@ -98,16 +103,14 @@ class _WebPageState extends State<WebPage> {
           default:
             _share.onMessage(message);
         }
-      });
-    }
+      },
+    );
     final platform = web.platform;
     if (platform is AndroidWebViewController) {
       // a customer's page has three sizes of its own (web/zoom.js), whatever the phone is set to
       if (widget.start.queryParameters['as'] != 'agent') await platform.setTextZoom(100);
       await platform.setMediaPlaybackRequiresUserGesture(false); // the other side's voice, without a tap first
-      await platform.setGeolocationPermissionsPromptCallbacks(
-        onShowPrompt: (_) async => GeolocationPermissionsResponse(allow: (await askPhone([Permission.locationWhenInUse]))[Permission.locationWhenInUse]!.granted, retain: false),
-      );
+      await platform.setGeolocationPermissionsPromptCallbacks(onShowPrompt: (_) async => GeolocationPermissionsResponse(allow: (await askPhone([Permission.locationWhenInUse]))[Permission.locationWhenInUse]!.granted, retain: false));
     }
     await web.setNavigationDelegate(
       NavigationDelegate(
@@ -119,7 +122,7 @@ class _WebPageState extends State<WebPage> {
         },
         onPageStarted: (_) {
           _share.pageLeft();
-          if (Platform.isAndroid) _sound.pageLeft();
+          _sound.pageLeft();
         },
         onPageFinished: (url) {
           final home = homeOf(Uri.parse(url));
@@ -130,15 +133,11 @@ class _WebPageState extends State<WebPage> {
         },
       ),
     );
-    Uri? answered;
-    if (Platform.isAndroid) {
-      final call = await _ringing.start((call) {
-        final page = callPage(widget.start, call);
-        if (page != null) web.loadRequest(page);
-      });
-      if (call != null) answered = callPage(widget.start, call);
-    }
-    await web.loadRequest(answered ?? widget.start);
+    final call = await _ringing.start((call) {
+      final page = callPage(widget.start, call);
+      if (page != null) web.loadRequest(page);
+    });
+    await web.loadRequest((call == null ? null : callPage(widget.start, call)) ?? widget.start);
     if (mounted) setState(() => _web = web);
   }
 
@@ -165,10 +164,7 @@ class _WebPageState extends State<WebPage> {
     await _share.callOn().catchError((Object e) => debugPrint('call goes on: $e'));
   }
 
-  final _media = MediaAnswers<Permission>(
-    ask: (kinds) async => (await askPhone(kinds)).map((k, a) => MapEntry(k, a.granted)),
-    look: (kind) => kind.isGranted,
-  );
+  final _media = MediaAnswers<Permission>(ask: (kinds) async => (await askPhone(kinds)).map((k, a) => MapEntry(k, a.granted)), look: (kind) => kind.isGranted);
 
   // the phone's back button: the page knows what is open in it. Pages seen before are not gone back to: a login, a call that is over
   Future<void> _back() async {

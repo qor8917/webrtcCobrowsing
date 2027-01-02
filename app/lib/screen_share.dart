@@ -177,8 +177,9 @@ class SendingLog {
   }
 }
 
-class AndroidScreen implements PhoneScreen {
-  AndroidScreen({required this.explainMarks, required this.note, required this.sends});
+/// What is captured goes to Janus the same way from either kind of phone.
+abstract class CapturedScreen implements PhoneScreen {
+  CapturedScreen({required this.note, required this.sends});
 
   /// For the server's log too, but nothing is wrong.
   final void Function(String detail) sends;
@@ -186,48 +187,13 @@ class AndroidScreen implements PhoneScreen {
   /// For the server's log: what this phone did with the screen.
   final void Function(String detail) note;
 
-  /// Android's settings page says nothing of why: true when the person wants to go there.
-  final Future<bool> Function() explainMarks;
-  bool _asked = false;
-  static const _android = MethodChannel('cobrowse/share');
   MediaStream? _stream;
   RTCPeerConnection? _pc;
   Timer? _patience;
   Timer? _looking;
 
-  @override
-  Future<bool> capture({required void Function() onEnded}) async {
-    await askPhone([Permission.notification]); // for the button that ends it from anywhere; it works without
-    // drawing over other apps is allowed only in the settings; sharing works without. Asked once per start of the app
-    if (!_asked && !await Permission.systemAlertWindow.isGranted) {
-      _asked = true;
-      if (await explainMarks()) await questions.ask(Permission.systemAlertWindow.request);
-    }
-    // Whoever picks a single app has it in front of ours at once. From back there Android starts nothing that uses the microphone,
-    // and stops ours with the call in it: so the call's notification has to be there before the question.
-    try {
-      await callOn().timeout(const Duration(seconds: 3));
-    } catch (e) {
-      debugPrint('call: $e'); // the whole screen can be shared without
-    }
-    // every time: Android takes one answer for one share
-    if (!await Helper.requestCapturePermission()) return false;
-    _android.setMethodCallHandler((call) async {
-      if (call.method == 'ended') onEnded();
-    });
-    await _android.invokeMethod<void>('start');
-    final stream = _stream = await navigator.mediaDevices.getDisplayMedia({'video': true, 'audio': false});
-    await _android.invokeMethod<void>('watch', stream.getVideoTracks().first.id);
-    // Captured in the size it is sent in. Made smaller only on its way out (scaleResolutionDownBy), a side can become odd.
-    try {
-      final from = (await _android.invokeListMethod<int>('size'))!;
-      final (width, height) = ScreenQuality.size(from[0], from[1]);
-      await _android.invokeMethod<void>('resize', [width, height]);
-    } catch (e) {
-      note('full size: $e'); // goes out all the same
-    }
-    return true;
-  }
+  /// What the phone says about the capturing, when no picture comes.
+  Future<String?> state();
 
   @override
   Future<String> connect({required void Function() onUp, required void Function() onLost}) async {
@@ -282,9 +248,6 @@ class AndroidScreen implements PhoneScreen {
   @override
   Future<void> answer(String sdp) async => _pc?.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
 
-  @override
-  Future<void> mark(Map<String, Object?> mark) => _android.invokeMethod<void>('mark', mark);
-
   // For the server's log: what goes out, and what the phone says when nothing does
   void _lookAfter(RTCPeerConnection pc) {
     _looking?.cancel();
@@ -295,8 +258,7 @@ class AndroidScreen implements PhoneScreen {
       if (busy || _pc != pc) return;
       busy = true;
       try {
-        int count(List<StatsReport> all, String type, String key) =>
-            all.where((s) => s.type == type && s.values['kind'] == 'video').fold(0, (n, s) => n + ((s.values[key] as num?)?.toInt() ?? 0));
+        int count(List<StatsReport> all, String type, String key) => all.where((s) => s.type == type && s.values['kind'] == 'video').fold(0, (n, s) => n + ((s.values[key] as num?)?.toInt() ?? 0));
         final all = await pc.getStats();
         if (looks++ % 10 == 0 && looks <= 300) {
           final out = all.where((s) => s.type == 'outbound-rtp' && s.values['kind'] == 'video').firstOrNull;
@@ -306,7 +268,7 @@ class AndroidScreen implements PhoneScreen {
         }
         final sent = count(all, 'outbound-rtp', 'framesSent');
         if (_pc != pc || !watch.look(sent)) return;
-        final did = await _android.invokeMethod<String>('state');
+        final did = await state();
         if (++notes <= 3) note('no picture: sent $sent, taken ${count(all, 'media-source', 'frames')}, $did');
       } catch (e) {
         if (++notes <= 3) note('no picture, and $e');
@@ -325,8 +287,7 @@ class AndroidScreen implements PhoneScreen {
     await pc?.dispose();
   }
 
-  @override
-  Future<void> release() async {
+  Future<void> _letGo() async {
     await _close();
     final stream = _stream;
     _stream = null;
@@ -334,6 +295,60 @@ class AndroidScreen implements PhoneScreen {
       await t.stop();
     }
     await stream?.dispose();
+  }
+}
+
+class AndroidScreen extends CapturedScreen {
+  AndroidScreen({required this.explainMarks, required super.note, required super.sends});
+
+  /// Android's settings page says nothing of why: true when the person wants to go there.
+  final Future<bool> Function() explainMarks;
+  bool _asked = false;
+  static const _android = MethodChannel('cobrowse/share');
+
+  @override
+  Future<bool> capture({required void Function() onEnded}) async {
+    await askPhone([Permission.notification]); // for the button that ends it from anywhere; it works without
+    // drawing over other apps is allowed only in the settings; sharing works without. Asked once per start of the app
+    if (!_asked && !await Permission.systemAlertWindow.isGranted) {
+      _asked = true;
+      if (await explainMarks()) await questions.ask(Permission.systemAlertWindow.request);
+    }
+    // Whoever picks a single app has it in front of ours at once. From back there Android starts nothing that uses the microphone,
+    // and stops ours with the call in it: so the call's notification has to be there before the question.
+    try {
+      await callOn().timeout(const Duration(seconds: 3));
+    } catch (e) {
+      debugPrint('call: $e'); // the whole screen can be shared without
+    }
+    // every time: Android takes one answer for one share
+    if (!await Helper.requestCapturePermission()) return false;
+    _android.setMethodCallHandler((call) async {
+      if (call.method == 'ended') onEnded();
+    });
+    await _android.invokeMethod<void>('start');
+    final stream = _stream = await navigator.mediaDevices.getDisplayMedia({'video': true, 'audio': false});
+    await _android.invokeMethod<void>('watch', stream.getVideoTracks().first.id);
+    // Captured in the size it is sent in. Made smaller only on its way out (scaleResolutionDownBy), a side can become odd.
+    try {
+      final from = (await _android.invokeListMethod<int>('size'))!;
+      final (width, height) = ScreenQuality.size(from[0], from[1]);
+      await _android.invokeMethod<void>('resize', [width, height]);
+    } catch (e) {
+      note('full size: $e'); // goes out all the same
+    }
+    return true;
+  }
+
+  @override
+  Future<String?> state() => _android.invokeMethod<String>('state');
+
+  @override
+  Future<void> mark(Map<String, Object?> mark) => _android.invokeMethod<void>('mark', mark);
+
+  @override
+  Future<void> release() async {
+    await _letGo();
     await _android.invokeMethod<void>('stop');
   }
 
@@ -344,18 +359,51 @@ class AndroidScreen implements PhoneScreen {
   Future<void> callOver() => _android.invokeMethod<void>('over');
 }
 
-/// iPhone: its whole screen can only be captured by an extension of the app, which is not made yet.
-class IosScreen implements PhoneScreen {
+/// iPhone: an extension of the app captures the whole screen (ios/ScreenBroadcast), started by the person on a sheet of iOS. It
+/// hands the pictures to flutter_webrtc in here, which has to be waiting for them by then.
+class IosScreen extends CapturedScreen {
+  IosScreen({required super.note, required super.sends, this.patience = const Duration(seconds: 60), Future<MediaStream> Function()? listen})
+    : _listen =
+          listen ??
+          (() => navigator.mediaDevices.getDisplayMedia({
+            'video': {'deviceId': 'broadcast-manual'},
+            'audio': false,
+          }));
+  static const _ios = MethodChannel('cobrowse/share');
+  final Future<MediaStream> Function() _listen;
+
+  /// iOS does not say when the sheet is put away again.
+  final Duration patience;
+  Completer<bool>? _sheet;
+
   @override
-  Future<bool> capture({required void Function() onEnded}) => throw UnsupportedError('broadcast extension');
+  Future<bool> capture({required void Function() onEnded}) async {
+    final sheet = _sheet = Completer<bool>();
+    _ios.setMethodCallHandler((call) async {
+      if (call.method == 'began' && !sheet.isCompleted) sheet.complete(true);
+      if (call.method == 'ended') sheet.isCompleted ? onEnded() : sheet.complete(false);
+    });
+    _stream = await _listen();
+    if (await _ios.invokeMethod<bool>('ask') != true) throw StateError('no sheet for sharing the screen');
+    return sheet.future.timeout(patience, onTimeout: () => false);
+  }
+
   @override
-  Future<String> connect({required void Function() onUp, required void Function() onLost}) => throw UnsupportedError('broadcast extension');
+  Future<void> release() async {
+    final sheet = _sheet;
+    if (sheet != null && !sheet.isCompleted) sheet.complete(false);
+    await _letGo();
+    await _ios.invokeMethod<void>('stop');
+  }
+
   @override
-  Future<void> answer(String sdp) async {}
+  Future<String?> state() => _ios.invokeMethod<String>('state');
+
+  /// No app may draw over another one there; the other side is told so (web_page.dart) and not offered to.
   @override
   Future<void> mark(Map<String, Object?> mark) async {}
-  @override
-  Future<void> release() async {}
+
+  // the call goes on in another app by itself: UIBackgroundModes in Info.plist
   @override
   Future<void> callOn() async {}
   @override

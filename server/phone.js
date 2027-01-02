@@ -11,11 +11,11 @@ const other = role => (role === 'agent' ? 'customer' : 'agent');
 const sha = s => createHash('sha256').update(s).digest('hex');
 const nameOf = n => (typeof n === 'string' && !/[\p{C}]/u.test(n) && n.trim().length <= 30 ? n.trim() : '');
 const pushable = e => { try { const u = new URL(e); return typeof e === 'string' && e.length < 1000 && u.protocol === 'https:' && !u.port && PUSH_HOSTS.test(u.hostname); } catch { return false; } };
-const appOk = a => typeof a?.token === 'string' && /^[\w:-]{20,400}$/.test(a.token) && typeof a.key === 'string' && a.key.length === 44 && Buffer.from(a.key, 'base64').length === 32;
+const appOk = a => typeof a?.token === 'string' && /^[\w:-]{20,400}$/.test(a.token) && typeof a.key === 'string' && a.key.length === 44 && Buffer.from(a.key, 'base64').length === 32 && [undefined, 'sandbox', 'production'].includes(a.ios);
 const no = (status, error) => ({ status, body: { error } }), ok = (body = {}, cookie) => ({ status: 200, body, cookie });
 
 // push(sub, message), pushApp(app, message, ttlMs) -> 'gone' when that device is no longer there; occupied(room, role): is that side in the room now; isOpen(room): can one still go in; isOngoing(room): and nobody has left it; isOver(room): the customer ended it; hangUp(room, role): leave it for them
-export function createPhone({ file, secret, push, pushApp = null, occupied, isOpen, isOngoing, isOver = () => false, hangUp, now = Date.now, ringMs = 5 * 60_000, everyMs = 10_000, appEvery = 2, lostMs = 20_000 }) {
+export function createPhone({ file, secret, push, pushApp = null, reaches = () => true, occupied, isOpen, isOngoing, isOver = () => false, hangUp, now = Date.now, ringMs = 5 * 60_000, everyMs = 10_000, appEvery = 2, lostMs = 20_000 }) {
   const data = { agents: [], customers: [], links: [], invites: [], devices: [], calls: [], ...(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : {}) };
   const save = () => { fs.writeFileSync(file + '.new', JSON.stringify(data, null, 1), { mode: 0o600 }); fs.renameSync(file + '.new', file); };
   const people = { agent: data.agents, customer: data.customers };
@@ -136,7 +136,7 @@ export function createPhone({ file, secret, push, pushApp = null, occupied, isOp
       if (app) {
         if (!appOk(app)) return no(400, 'bad');
         const same = d => d.app?.token === app.token && d.role === role, mine = devicesOf(role, person.id).filter(d => !same(d)).slice(-9);
-        const next = [...data.devices.filter(d => !same(d) && !(d.role === role && d.id === person.id)), ...mine, ...(off === true ? [] : [{ role, id: person.id, app: { token: app.token, key: app.key } }])];
+        const next = [...data.devices.filter(d => !same(d) && !(d.role === role && d.id === person.id)), ...mine, ...(off === true || !reaches(app) ? [] : [{ role, id: person.id, app: { token: app.token, key: app.key, ...(app.ios && { ios: app.ios }) } }])];
         if (JSON.stringify(next) !== JSON.stringify(data.devices)) { data.devices = next; save(); }
         return ok();
       }

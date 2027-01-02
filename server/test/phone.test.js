@@ -10,6 +10,7 @@ const sub = n => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/' + n, keys: 
 const make = () => createPhone({ file: path.join(dir, 'phone.json'), secret: 's', now: () => clock,
   push: async (s, m) => { pushed.push([s.endpoint.split('/').at(-1), m.type, m.reason ?? m.name]); return s.endpoint.endsWith('dead') ? 'gone' : 'ok'; },
   pushApp: async (app, m, ttl) => { apps.push([app.token[0], m.type, m.reason ?? m.name, ttl]); return app.token[0] === 'd' ? 'gone' : 'ok'; },
+  reaches: a => a.ios !== 'production',
   occupied: (room, role) => inRoom.has(role), isOpen: () => openRooms, isOngoing: () => ongoing, isOver: () => isOver, hangUp: async (room, role) => { hung.push(role); ongoing = false; } });
 const pass = ms => { for (let t = 0; t < ms; t += 1000) { clock += 1000; mock.timers.tick(1000); } };
 // the caller's page asks every second how it goes
@@ -289,6 +290,15 @@ test('an app is one device however often it says so; without notifications, or r
   await new Promise(r => setImmediate(r));
   assert.equal(ready(), false, 'uninstalled');
   for (const bad of [{ token: 'x', key: app('p').key }, { token: app('p').token, key: 'short' }, { token: 'a b'.repeat(20), key: app('p').key }, {}, 5]) assert.equal(device(bad).status, 400, JSON.stringify(bad));
+});
+
+test('an iPhone with our app is kept with the way to it, and is no device where this server has none', async () => {
+  const { who: park } = await enrol(lee, '박고객');
+  const device = ios => phone.act('customer', park, 'device', { app: { ...app('p'), ios } }).status;
+  const kept = () => JSON.parse(fs.readFileSync(path.join(dir, 'phone.json'))).devices.filter(d => d.id === park.id).map(d => d.app.ios);
+  assert.equal(device('sandbox'), 200); assert.deepEqual(kept(), ['sandbox']);
+  assert.equal(device('production'), 200); assert.deepEqual(kept(), [], 'it would never ring');
+  assert.equal(device('http://elsewhere'), 400);
 });
 
 test('a phone that lost its cookie (the app was closed right after signing up) is known by its ringing key', async () => {

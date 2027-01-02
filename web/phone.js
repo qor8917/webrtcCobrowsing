@@ -176,7 +176,9 @@ export const anyOff = rows => rows.some(r => r.state === 'off');
 // The settings page: what this phone allows us, and what is lost without it. seen: camera, microphone, overlay, location as the
 // app (true, false) or the browser ('granted', 'prompt', 'denied') tells; what neither tells is left out.
 const STATE = { on: '켜짐', off: '꺼짐', ask: '쓸 때 물어봄' };
-export function settingRows({ app, alarm, full, seen }) {
+// iPhone: our app there. It never draws over others, and without Apple's way to wake it there is no switch that would help
+export function settingRows({ app, alarm, full, seen, iPhone = false }) {
+  if (iPhone) { seen = { ...seen, overlay: undefined }; if (!alarm) alarm = full = undefined; }
   const of = v => ({ true: 'on', granted: 'on', false: 'off', denied: 'off', prompt: 'ask' })[v];
   return [
     ['alarm', '전화 알림', alarm, '꺼져 있으면 전화가 와도 이 기기가 울리지 않아요'],

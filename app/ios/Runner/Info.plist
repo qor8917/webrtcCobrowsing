@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Cobrowse App</string>
+	<string>상담 전화</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -72,5 +72,14 @@
 	<string>통화에서 상대에게 내 목소리를 전합니다.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>함께 보는 사이트가 위치를 물을 때 사용합니다.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>상대와 같은 와이파이에 있을 때 바로 연결합니다.</string>
+	<key>RTCAppGroupIdentifier</key>
+	<string>$(APP_GROUP)</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+		<string>voip</string>
+	</array>
 </dict>
 </plist>

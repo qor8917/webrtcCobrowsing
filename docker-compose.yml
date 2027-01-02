@@ -22,6 +22,7 @@ services:
       - TAILSCALE_IP=${TAILSCALE_IP:-}
       # the address on the internet, when a proxy stands in front (server/guard.js)
       - PUBLIC_URL=${PUBLIC_URL:-}
+      - APNS_TEAM_ID=${APNS_TEAM_ID:-}
       - JANUS_SECRET=${JANUS_SECRET:?set JANUS_SECRET in .env}
       - AGENT_WS=ws://server:3001/agent
       # empty = found by itself; set it only to pick another one (/dev/dri/renderD...)

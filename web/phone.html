@@ -217,7 +217,7 @@ function alarm() {
   const on = Boolean(app ? app.allowed && app.token : sub);
   $('alarm-title').textContent = on ? '전화 받기가 켜져 있어요' : '전화 받기가 꺼져 있어요';
   const small = on && app && !app.full; // Android 14 on: a permission of its own
-  $('alarm-note').textContent = app?.allowed && !app.token ? '구글 알림 서비스에 연결하지 못했어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.' : small ? '벨은 울려요. 잠금 화면에도 크게 나오게 하려면 한 번 더 허용해 주세요.' : on ? HELLO[as] : app ? '켜야 전화가 왔을 때 이 기기가 울려요.' : `지금은 ${ONLY_HERE}. 켜면 다른 화면을 볼 때도 울려요.`;
+  $('alarm-note').textContent = iPhone && app && !app.token ? '앱을 켜 두었을 때만 벨이 울려요.' : app?.allowed && !app.token ? '구글 알림 서비스에 연결하지 못했어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.' : small ? '벨은 울려요. 잠금 화면에도 크게 나오게 하려면 한 번 더 허용해 주세요.' : on ? HELLO[as] : app ? '켜야 전화가 왔을 때 이 기기가 울려요.' : `지금은 ${ONLY_HERE}. 켜면 다른 화면을 볼 때도 울려요.`;
   $('on').textContent = small ? '잠금 화면에도 보이기' : '전화 받기 켜기';
   $('on').hidden = on && !small;
   if ($('gear').hidden) { $('gear').hidden = false; look().catch(() => {}); } // for the dot, before anyone goes in
@@ -226,7 +226,7 @@ function alarm() {
 
 // ---- settings: the menu, and in it what this device allows. The phone's back button leads back out of them (history).
 let allowed = {}; // camera and so on, as the app or the browser tells
-const inOurApp = inApp(navigator.userAgent);
+const inOurApp = inApp(navigator.userAgent), iPhone = /iPhone/.test(navigator.userAgent);
 function prefs() {
   const at = window.history.state?.prefs, was = $('prefs').hidden;
   $('prefs').hidden = !at;
@@ -234,7 +234,7 @@ function prefs() {
   $('prefs-title').textContent = at === 'menu' ? '설정' : '일반';
   $('menu').hidden = at !== 'menu'; $('states').hidden = at === 'menu';
   $('older').hidden = !inOurApp || appVersion(navigator.userAgent) >= 3;
-  const every = settingRows({ app: inOurApp, alarm: Boolean(app ? app.allowed && app.token : sub), full: app?.full, seen: allowed });
+  const every = settingRows({ app: inOurApp, alarm: Boolean(app ? app.allowed && app.token : sub), full: app?.full, seen: allowed, iPhone: inOurApp && iPhone });
   const rows = every.filter(r => r.id !== 'location'), place = every.find(r => r.id === 'location'), off = anyOff(rows); // the place is only for sites that ask
   const item = r => { const b = el('button', { onclick: tried(() => change(r)) }, el('b', { textContent: r.name }), el('span', { className: `is-${r.state}`, textContent: r.label }), el('small', { textContent: r.note })); b.dataset.id = r.id; return b; };
   $('gear').classList.toggle('off', off);
@@ -309,7 +309,8 @@ function appHello() {
     if (m.type === 'settings') { allowed = m; return prefs(); }
     if (m.type !== 'ring-device') return;
     app = m;
-    if (m.token) await api('device', { app: { token: m.token, key: m.key }, off: !m.allowed });
+    if (iPhone && !m.token) tell('이 앱을 켜 두면 전화를 받을 수 있어요. 다른 앱으로 가거나 화면을 끄면 벨이 울리지 않아요.');
+    if (m.token) await api('device', { app: { token: m.token, key: m.key, ios: m.ios }, off: !m.allowed });
     alarm();
     if (m.allowed) pressed = false;
     if ($('alarm').open && m.allowed && m.full) { $('alarm').close(); say('이제 앱을 닫아도 전화가 울려요'); }
@@ -339,7 +340,7 @@ async function ready() {
     $('register').hidden = as !== 'agent';
     return tell(as === 'agent' ? '처음이면 이름과 내 비밀번호를 정해 주세요. 다음부터 이걸로 로그인해요.' : '아직 등록하지 않았어요. 상담사가 보낸 등록 링크를 열어 주세요.');
   }
-  if (inApp(navigator.userAgent)) { appHello(); return void watch(); } // no web push in there
+  if (inApp(navigator.userAgent)) { appHello(); return void watch(iPhone); } // no web push in there
   if (!('serviceWorker' in navigator && 'PushManager' in window)) {
     // every browser on an iPhone, Chrome too: no push, but the page itself rings while it is open in front
     tell('이 화면을 켜 두면 전화를 받을 수 있어요. 벨이 울리도록 화면을 한 번 눌러 주세요. 다른 앱으로 가거나 화면을 끄면 전화가 오지 않아요.');
