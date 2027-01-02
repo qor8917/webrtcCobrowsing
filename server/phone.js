@@ -15,7 +15,7 @@ const appOk = a => typeof a?.token === 'string' && /^[\w:-]{20,400}$/.test(a.tok
 const no = (status, error) => ({ status, body: { error } }), ok = (body = {}, cookie) => ({ status: 200, body, cookie });
 
 // push(sub, message), pushApp(app, message, ttlMs) -> 'gone' when that device is no longer there; occupied(room, role): is that side in the room now; isOpen(room): can one still go in; isOngoing(room): and nobody has left it; isOver(room): the customer ended it; hangUp(room, role): leave it for them
-export function createPhone({ file, secret, push, pushApp = null, occupied, isOpen, isOngoing, isOver = () => false, hangUp, now = Date.now, ringMs = 5 * 60_000, everyMs = 4000, appEvery = 5, lostMs = 20_000 }) {
+export function createPhone({ file, secret, push, pushApp = null, occupied, isOpen, isOngoing, isOver = () => false, hangUp, now = Date.now, ringMs = 5 * 60_000, everyMs = 10_000, appEvery = 2, lostMs = 20_000 }) {
   const data = { agents: [], customers: [], links: [], invites: [], devices: [], calls: [], ...(fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : {}) };
   const save = () => { fs.writeFileSync(file + '.new', JSON.stringify(data, null, 1), { mode: 0o600 }); fs.renameSync(file + '.new', file); };
   const people = { agent: data.agents, customer: data.customers };
@@ -190,6 +190,13 @@ export function createPhone({ file, secret, push, pushApp = null, occupied, isOp
       if (call.state !== 'ringing') return no(410, 'over');
       finish(call, accept === true ? 'accepted' : 'declined', endpoint);
       return ok(accept === true ? { url: urlFor(role, call) } : {});
+    },
+    // what became of a push, as the browser tells (web/sw.js, phone.html): without it nobody knows whether it ever got there
+    rang(role, person, { call: id, by, pages, shown, permission, logo }) {
+      const call = live.get(id);
+      if (!call || !is(call.to, role, person)) return no(404, 'nobody');
+      console.log(`push ${call.id.slice(0, 8)} ${role} arrived: ${by === 'worker' ? by : 'page'}, pages in front ${Number.isInteger(pages) ? pages : '?'}, notification ${shown === true ? '' : 'NOT '}shown, permission ${['granted', 'denied', 'default'].includes(permission) ? permission : '?'}${['drawn', 'picture', 'reduced motion'].includes(logo) ? `, logo ${logo}` : ''}`);
+      return ok();
     },
     hangup(role, person) {
       for (const c of live.values()) {

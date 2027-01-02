@@ -69,7 +69,7 @@ test('the customer calls: only their agent rings, again and again, and after the
   phone.act('agent', choi, 'device', { sub: sub('choi') });
   phone.act('agent', lee, 'device', { sub: sub('lee2') });
   const { call } = phone.act('customer', kim, 'call', { to: lee.id }).body;
-  pass(9000);
+  pass(20_000);
   assert.deepEqual([...new Set(pushed.map(p => p[0]))], ['lee', 'lee2']);
   assert.equal(pushed.filter(p => p[0] === 'lee').length, 3);
   assert.deepEqual(pushed[0], ['lee', 'ring', '김고객']);
@@ -81,7 +81,7 @@ test('the customer calls: only their agent rings, again and again, and after the
   assert.equal(c.state, 'accepted');
   assert.match(a.url, /^\/agent\.html\?room=[0-9a-f-]{36}&phone=1$/);
   assert.equal(c.url.replace('customer', 'agent'), a.url);
-  pass(9000);
+  pass(11_000);
   assert.equal(pushed.length, 1, 'no more ringing');
 });
 
@@ -103,7 +103,7 @@ test('the caller hangs up: the ringing stops and it was a missed call', () => {
   const { call } = phone.act('agent', lee, 'call', { to: kim.id }).body;
   phone.act('agent', lee, 'cancel', { call });
   assert.deepEqual(pushed.at(-1), ['kim', 'end', 'missed']);
-  pushed.length = 0; pass(9000);
+  pushed.length = 0; pass(11_000);
   assert.deepEqual(pushed, []);
 });
 
@@ -155,8 +155,21 @@ test('only push services are ever contacted, and a device that is gone is forgot
   phone.act('customer', kim, 'device', { sub: sub('dead') });
   phone.act('agent', lee, 'call', { to: kim.id });
   await new Promise(r => setImmediate(r));
-  pushed.length = 0; pass(4000);
+  pushed.length = 0; pass(9000); assert.equal(pushed.length, 0); pass(1000); // every ten seconds
   assert.deepEqual(pushed.map(p => p[0]), ['kim']);
+});
+
+test('a browser tells what became of a push: in the log, in our own words only, and only of a call to that person', t => {
+  const lines = []; t.mock.method(console, 'log', (...x) => lines.push(x.join(' ')));
+  const { call } = phone.act('agent', lee, 'call', { to: kim.id }).body, id = call.slice(0, 8);
+  assert.equal(phone.act('customer', kim, 'rang', { call, by: 'worker', pages: 0, shown: true, permission: 'granted' }).status, 200);
+  phone.act('customer', kim, 'rang', { call, by: 'evil\nline', pages: 'x', shown: 'no', permission: 'evil' });
+  assert.deepEqual(lines, [`push ${id} customer arrived: worker, pages in front 0, notification shown, permission granted`, `push ${id} customer arrived: page, pages in front ?, notification NOT shown, permission ?`]);
+  lines.length = 0;
+  for (const logo of ['drawn', 'picture', 'reduced motion', 'evil']) phone.act('customer', kim, 'rang', { call, by: 'page', pages: 1, shown: true, permission: 'granted', logo });
+  assert.deepEqual(lines.map(l => l.split('granted')[1]), [', logo drawn', ', logo picture', ', logo reduced motion', '']);
+  assert.equal(phone.act('agent', lee, 'rang', { call, by: 'worker' }).status, 404);
+  assert.equal(phone.act('customer', kim, 'rang', { call: 'nothing' }).status, 404);
 });
 
 test('hung up within seconds and back at the list: free at once', () => {
@@ -176,7 +189,7 @@ test('the caller is gone (phone off, no network): the ringing stops within half 
   for (let i = 0; i < 25; i++) { pass(1000); phone.act('customer', kim, 'status', { call }); } // the called one asking is no sign of the caller
   assert.deepEqual(pushed.at(-1), ['kim', 'end', 'missed']);
   assert.deepEqual(phone.act('agent', lee, 'status', { call }).body, { state: 'missed', lost: true });
-  pushed.length = 0; pass(9000);
+  pushed.length = 0; pass(11_000);
   assert.deepEqual(pushed, []);
 });
 

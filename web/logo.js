@@ -68,9 +68,9 @@ export function painter(canvas, { aa = 2, keep = false } = {}) {
   gl.enableVertexAttribArray(0); gl.bindAttribLocation(prog, 0, 'p');
   gl.vertexAttribPointer(gl.getAttribLocation(prog, 'p'), 2, gl.FLOAT, false, 0, 0);
   const at = n => gl.getUniformLocation(prog, n), [size, turn, apart, aaAt] = ['size', 'turn', 'apart', 'aa'].map(at);
-  return ({ turn: a, apart: gap }) => {
+  return ({ turn: a, apart: gap }, fine = aa) => {
     gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.uniform2f(size, canvas.width, canvas.height); gl.uniform3f(turn, ...a); gl.uniform1f(apart, gap); gl.uniform1f(aaAt, aa);
+    gl.uniform2f(size, canvas.width, canvas.height); gl.uniform3f(turn, ...a); gl.uniform1f(apart, gap); gl.uniform1f(aaAt, fine);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
 }
@@ -93,21 +93,28 @@ export function mountLogo(box, { ringing = false } = {}) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const canvas = document.createElement('canvas');
   canvas.setAttribute('aria-hidden', 'true');
-  let draw = null, start = null, last = 0, slow = 0;
-  const stay = () => { canvas.remove(); img.style.visibility = ''; }; // the picture will do
+  let draw = null, start = null, last = 0, slow = 0, fine = 2, over = false;
+  const stay = () => { over = true; canvas.remove(); img.style.visibility = ''; }; // the picture will do
   canvas.addEventListener('webglcontextlost', stay);
   function frame(now) {
+    if (over) return;
     if (!box.offsetParent) { start = null; return setTimeout(requestAnimationFrame, 300, frame); } // hidden, like the ringing screen
     if (!draw) {
       canvas.width = canvas.height = Math.min(320, Math.round(box.clientWidth * Math.min(devicePixelRatio, 3)));
       if (!(draw = painter(canvas))) return;
     }
     start ??= last = now;
-    slow = now - last > 70 ? slow + 1 : 0;
-    if (slow > 8) return stay(); // too much for this device
+    const took = now - last;
+    if (took > 1000) start += took; // the page was out of sight
+    else slow = took > 70 ? slow + 1 : 0;
+    if (slow > 8) { // too much for this device: coarser first, then not at all
+      if (fine === 1) return stay();
+      fine = 1; slow = 0;
+      canvas.width = canvas.height = Math.round(canvas.width / 2);
+    }
     last = now;
     const p = pose(now - start, ringing);
-    draw(p);
+    draw(p, fine);
     if (!canvas.isConnected) { box.append(canvas); img.style.visibility = 'hidden'; }
     if (p.rest) return setTimeout(() => { last = performance.now(); requestAnimationFrame(frame); }, p.left);
     requestAnimationFrame(frame);

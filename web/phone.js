@@ -80,6 +80,26 @@ export function createRinger(Audio = globalThis.AudioContext, bell = null) {
   };
 }
 
+// Who rings. alone: this page is only the ringing over the lock screen (app/, IncomingActivity.kt), where the app rings by itself:
+// nothing here may open a sound output, not even the tap that answers. It would be one by the media volume, and the call, which
+// follows within a second, would be heard by it (sound-gate.js).
+// Another notification each time, and the one before it is closed: one under the same tag only changes what a Mac already has in its
+// list, and is seen once. sw.js does the same, but cannot import this.
+export async function notify(reg, m) {
+  const before = await ringings(reg, m.call);
+  await reg.showNotification(`📞 ${m.name} 전화`, { tag: `call-${Date.now()}`, icon: '/icon-192.png?v=2', body: '받으려면 누르세요', data: m });
+  for (const n of before) n.close();
+}
+export const ringings = async (reg, call) => (await reg?.getNotifications() ?? []).filter(n => n.data?.call && (!call || n.data.call === call));
+
+// A browser rings by ordinary notifications only, again with every push (sw.js). One without any (an iPhone's, unless the page is
+// on its home screen) would be silent: there the page rings. Never on Android, for the reason above.
+export const notified = (ua, push = 'PushManager' in globalThis) => !appVersion(ua) && (push || /Android/.test(ua));
+export function ringerFor({ ua, alone = false, push, post, Audio = globalThis.AudioContext }) {
+  if (alone || notified(ua, push)) return { unlock() {}, start: () => false, stop() {} };
+  return createRinger(Audio, appVersion(ua) >= 5 ? on => post({ type: 'bell', on }) : null);
+}
+
 // What the caller hears until the other side answers, and what both hear when a call is over. Our app makes them, by the call's
 // volume. Nothing else on Android may: a sound of the page just before a call leaves a media output behind, which the other
 // side's voice would then go by (sound-gate.js).

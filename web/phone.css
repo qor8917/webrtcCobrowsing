@@ -114,6 +114,9 @@ html:has(.phone, .landing) { background: #EDF1F7; }
 .caller b { font-size: min(34px, calc(9vw / var(--z)), calc(6vh / var(--z))); line-height: 1.25; font-weight: 800; letter-spacing: -.04em; overflow-wrap: anywhere; } #what { font-size: 16px; color: var(--soft); }
 .waves { position: relative; display: grid; place-items: center; --d: min(120px, calc(17vh / var(--z))); width: var(--d); height: var(--d); margin-bottom: calc(var(--d) * .6); border-radius: 50%; background: linear-gradient(165deg, #fff, #E3EBFA); box-shadow: 0 8px 28px rgba(26, 63, 168, .18); }
 .waves::before, .waves::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 3px solid #2F62E6; scale: 1.5; opacity: .35; animation: wave 2s linear infinite; } .waves::after { border-color: #16A579; scale: 1.9; opacity: .18; animation-delay: -1s; }
+/* while the drawn one is not there, or too much for this device: the picture swings */
+.waves .logo:not(:has(canvas)) img { animation: swing .5s ease-in-out infinite alternate; }
+@keyframes swing { from { rotate: -14deg; } to { rotate: 14deg; } }
 @keyframes wave { from { scale: 1; opacity: .7; } to { scale: 2.1; opacity: 0; } }
 .answer { display: flex; justify-content: center; gap: min(calc(24vw / var(--z)), 120px); position: relative; }
 .phone .answer button { display: grid; justify-items: center; gap: 10px; padding: 0; background: none; color: var(--ink); border-radius: 20px; } .phone .answer button:focus-visible { outline-offset: 8px; }
@@ -122,7 +125,11 @@ html:has(.phone, .landing) { background: #EDF1F7; }
 .answer button { touch-action: none; user-select: none; transition: translate .2s ease-out; } .answer .moving { transition: none; } .answer .moving span { visibility: hidden; }
 .answer .far i { scale: 1.2; outline: 4px solid var(--ink); }
 #decline i { background: var(--end-fill); } #decline svg { rotate: 135deg; }
-@media (prefers-reduced-motion: reduce) { .waves::before, .waves::after, .phone dialog[open] { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .phone dialog[open] { animation: none; }
+  /* nothing turns or grows, but it can be seen that it rings: brighter and fainter */
+  .waves::before, .waves::after { animation: glow 1s ease-in-out infinite alternate; } .waves::after { animation-delay: -.5s; }
+  .waves .logo:not(:has(canvas)) img { animation: breathe 1s ease-in-out infinite alternate; } }
+@keyframes glow { from { opacity: .08; } to { opacity: .75; } }
 /* a phone set to a large display has few of our pixels: spend them on the content. Large text alone makes lines wrap, so nothing has a fixed height */
 :where(.mid) .phone .add { width: 44px; height: 44px; padding: 0; border-radius: 50%; } :where(.mid) .phone .add:not([hidden]) { display: grid; place-items: center; } :where(.mid) .phone .add svg { display: block; } :where(.mid) .phone .add span { display: none; }
 :where(.narrow) .customer #current { padding-top: 12px; padding-bottom: calc(12px + var(--safe-bottom)); } :where(.narrow) .customer #current p { display: none; } :where(.narrow) .customer #current b { display: block; margin-bottom: 8px; font-size: 20px; }

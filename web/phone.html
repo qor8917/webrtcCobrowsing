@@ -46,15 +46,16 @@
 import { mountLogo } from './logo.js';
 import { initZoom } from './zoom.js';
 import { askLeave, cameraTrouble, openCall as enter } from './ui.js';
-import { chromeLink, inApp, createRinger, createTones, groups, slidable, callKind, days, timeOf, history, settingRows, anyOff, appVersion, about, WHY } from './phone.js';
+import { chromeLink, inApp, notified, notify, ringerFor, ringings, createTones, groups, slidable, callKind, days, timeOf, history, settingRows, anyOff, appVersion, about, WHY } from './phone.js';
 const $ = id => document.getElementById(id), q = new URLSearchParams(location.search), code = q.get('code');
-const as = q.get('as') === 'agent' ? 'agent' : 'customer', ringer = createRinger(undefined, appVersion(navigator.userAgent) >= 5 ? on => window.CobrowseApp.postMessage(JSON.stringify({ type: 'bell', on })) : null), tones = createTones();
+const as = q.get('as') === 'agent' ? 'agent' : 'customer', tones = createTones();
 document.body.classList.add(as);
 initZoom({ button: $('zoom'), agent: as === 'agent' });
 // Only the ringing, over the lock screen (app/, IncomingActivity.kt): the phone's own ringtone plays, and the app closes this page
 const alone = q.has('ringing') && Boolean(window.CobrowseApp);
 document.body.classList.toggle('alone', alone);
 const toApp = (type, more) => window.CobrowseApp.postMessage(JSON.stringify({ type, ...more }));
+const ringer = ringerFor({ ua: navigator.userAgent, alone, post: m => window.CobrowseApp.postMessage(JSON.stringify(m)) });
 let quiet;
 // say: passes by at the top; tell: stays on the page, for what has to be done first
 const say = t => { clearTimeout(quiet); $('say').textContent = t; $('say').classList.toggle('on', Boolean(t)); quiet = setTimeout(() => $('say').classList.remove('on'), 3000 + t.length * 60); };
@@ -150,19 +151,26 @@ $('invite').onsubmit = async e => {
 
 // ---- being called
 const box = (who, what, answer) => { $('who').textContent = who; $('what').textContent = what; $('accept').hidden = $('hint').hidden = !answer; $('decline').querySelector('span').textContent = answer ? '거절' : '끊기'; for (const d of document.querySelectorAll('dialog[open]')) d.close(); $('ring').hidden = false; };
-function over(text) { if (mine) tones.end(); opening(false); call = null; mine = false; ringer.stop(); $('ring').hidden = true; if (text) say(text); }
+const unnotify = async () => { for (const n of await ringings(reg)) n.close(); };
+let answered = null; // a push for it may still be on its way: it must not ring again
+function over(text) { if (mine) tones.end(); opening(false); call = null; mine = false; ringer.stop(); unnotify(); $('ring').hidden = true; if (text) say(text); }
 function incoming(m) {
-  if (mine) return;
+  if (mine || m.call === answered) return;
   if (call !== m.call) { call = m.call; box(m.name, '전화가 왔어요', true); }
   if (alone) return toApp('ring-shown');
-  if (!ringer.start()) reg?.showNotification(`📞 ${m.name} 전화`, { tag: 'call', renotify: true, icon: '/icon-192.png?v=2', vibrate: [900, 400, 900], data: { call, as } }).catch(() => {}); // not allowed here
+  if (ringer.start() || !reg) return;
+  notify(reg, { call: m.call, as, name: m.name }).then(() => true, () => false) // false: not allowed here
+    .then(shown => { if (call !== m.call) unnotify(); // over meanwhile
+      return api('rang', { call: m.call, by: 'page', pages: document.hidden ? 0 : 1, shown, permission: Notification.permission,
+        logo: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'reduced motion' : document.querySelector('.waves canvas') ? 'drawn' : 'picture' }); }).catch(() => {});
 }
 async function answer(id, accept) {
+  answered = id;
   over();
   opening(accept);
   leaving = accept; // an old answer to `watch` must not ring again
-  for (const n of await reg?.getNotifications({ tag: 'call' }) ?? []) n.close();
-  const { url } = await api('answer', { call: id, accept, endpoint: sub?.endpoint }).catch(e => { leaving = false; opening(false); if (alone) toApp('ring-over'); throw e; });
+  await unnotify();
+  const { url } = await api('answer', { call: id, accept, endpoint: sub?.endpoint }).catch(e => { answered = null; leaving = false; opening(false); if (alone) toApp('ring-over'); throw e; });
   if (alone && !url) return toApp('ring-over');
   if (url) openCall(url); else { opening(false); await load(); }
 }
@@ -202,12 +210,14 @@ async function dial(p) {
 addEventListener('pagehide', () => { if (mine) navigator.sendBeacon(`/api/cancel?as=${as}`, JSON.stringify({ call })); });
 
 // ---- this device
+// without notifications; most pages then make no sound of its own (phone.js notified)
+const ONLY_HERE = notified(navigator.userAgent) ? '이 화면을 열어 둔 동안에만 전화가 보이고, 소리는 나지 않아요' : '이 화면을 열어 둔 동안에만 울려요';
 const HELLO = { agent: '고객이 전화하면 이 기기가 울려요.', customer: '상담사가 전화하면 이 폰이 울려요.' };
 function alarm() {
   const on = Boolean(app ? app.allowed && app.token : sub);
   $('alarm-title').textContent = on ? '전화 받기가 켜져 있어요' : '전화 받기가 꺼져 있어요';
   const small = on && app && !app.full; // Android 14 on: a permission of its own
-  $('alarm-note').textContent = app?.allowed && !app.token ? '구글 알림 서비스에 연결하지 못했어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.' : small ? '벨은 울려요. 잠금 화면에도 크게 나오게 하려면 한 번 더 허용해 주세요.' : on ? HELLO[as] : app ? '켜야 전화가 왔을 때 이 기기가 울려요.' : '지금은 이 화면을 열어 둔 동안에만 울려요. 켜면 다른 화면을 볼 때도 울려요.';
+  $('alarm-note').textContent = app?.allowed && !app.token ? '구글 알림 서비스에 연결하지 못했어요. 인터넷 연결을 확인하고 앱을 다시 열어 주세요.' : small ? '벨은 울려요. 잠금 화면에도 크게 나오게 하려면 한 번 더 허용해 주세요.' : on ? HELLO[as] : app ? '켜야 전화가 왔을 때 이 기기가 울려요.' : `지금은 ${ONLY_HERE}. 켜면 다른 화면을 볼 때도 울려요.`;
   $('on').textContent = small ? '잠금 화면에도 보이기' : '전화 받기 켜기';
   $('on').hidden = on && !small;
   if ($('gear').hidden) { $('gear').hidden = false; look().catch(() => {}); } // for the dot, before anyone goes in
@@ -276,7 +286,7 @@ $('on').onclick = async () => {
   const answer = await Notification.requestPermission().catch(() => 'default');
   if (answer !== 'granted') {
     $('on').disabled = false; $('on').textContent = '전화 받기 켜기';
-    return void ($('alarm-note').textContent = answer === 'denied' ? '알림이 막혀 있어서 이 화면을 열어 둔 동안에만 울려요. 크롬 주소창 왼쪽 버튼에서 이 사이트의 알림을 허용한 다음, 다시 눌러 주세요.' : '아직 허용하지 않았어요. 버튼을 다시 누르고 [허용]을 골라 주세요. 허용하기 전에는 이 화면을 열어 둔 동안에만 울려요.');
+    return void ($('alarm-note').textContent = answer === 'denied' ? `알림이 막혀 있어서 ${ONLY_HERE}. 크롬 주소창 왼쪽 버튼에서 이 사이트의 알림을 허용한 다음, 다시 눌러 주세요.` : `아직 허용하지 않았어요. 버튼을 다시 누르고 [허용]을 골라 주세요. 허용하기 전에는 ${ONLY_HERE}.`);
   }
   // the first time, the browser signs up with its push service: that can take a while
   $('on').disabled = true; $('on').textContent = '켜는 중…';

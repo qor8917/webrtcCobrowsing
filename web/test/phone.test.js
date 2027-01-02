@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { callKind, chromeLink, createRinger, createTones, days, timeOf } from '../phone.js';
+import { callKind, chromeLink, createRinger, createTones, days, notified, ringerFor, timeOf } from '../phone.js';
 
 test('아이폰의 카카오톡과 인스타그램에서도 크롬으로 연다', () => {
   const ios = app => `Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ${app}`, page = 'https://pc.ts.net:8443/phone.html?code=ab';
@@ -100,6 +100,32 @@ test('in our app the phone rings with its own ringtone, for as long as it is tol
   r.unlock();
   assert.equal(r.start(), true); assert.equal(r.start(), true); r.stop();
   assert.deepEqual(told, [true, true, false]);
+});
+
+test('the ringing over the lock screen opens no sound output when it is tapped: the call would go by the media volume', () => {
+  const Audio = class { constructor() { assert.fail('a sound output before the microphone'); } };
+  const told = [], post = m => told.push(m);
+  ringerFor({ ua: 'Linux; Android 17; Chrome/159.0.0.0 CobrowseApp/1', alone: true, post, Audio }).unlock();
+  const inFront = ringerFor({ ua: 'Linux; Android 17; Chrome/159.0.0.0 CobrowseApp/6', post, Audio });
+  inFront.unlock(); inFront.start(); inFront.stop();
+  assert.deepEqual(told, [{ type: 'bell', on: true }, { type: 'bell', on: false }]);
+});
+
+test('a browser rings by ordinary notifications only: no sound of the page, no shaking', t => {
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { vibrate: () => assert.fail('it shakes') } });
+  t.after(() => (before ? Object.defineProperty(globalThis, 'navigator', before) : delete globalThis.navigator));
+  const Audio = class { constructor() { assert.fail('a sound of the page'); } };
+  for (const ua of ['Linux; Android 10; K) Chrome/159.0.0.0', 'Macintosh; Intel Mac OS X 10_15_7) Chrome/159.0.0.0', 'Windows NT 10.0) Chrome/159.0.0.0', 'iPhone; CPU iPhone OS 18_7) Mobile/15E148']) {
+    const r = ringerFor({ ua, push: true, post: () => assert.fail('there is no app'), Audio });
+    r.unlock(); assert.equal(r.start(), false); r.stop();
+  }
+});
+
+test('where a browser has no notifications the page still rings, but never on Android: that goes by the media volume', () => {
+  assert.equal(notified('iPhone; CPU iPhone OS 18_7) Mobile/15E148', false), false);
+  assert.equal(notified('Linux; Android 10; K) Chrome/159.0.0.0', false), true);
+  assert.equal(notified('Linux; Android 17) CobrowseApp/5', true), false); // the app rings
 });
 
 // ---- the sounds of dialling and of the end
